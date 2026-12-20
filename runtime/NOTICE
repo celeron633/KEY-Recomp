@@ -10,6 +10,8 @@ DSP boot, audio DMA, IOS, STM, ES, DI, local NAND, Windows filesystem adapter,
 WPAD report layout, scheduler and continuation code and tests. The port uses
 checked KEY-Recomp memory, the existing FIFO, Win32 fibers and a separate
 DX11 display path. No external controller or audio backend is bundled.
+Keyboard bindings and sideways Remote semantics adapt runtime/include/kirby/
+input/bindings.h and runtime/native-src/input/wpad.cpp at the same revision.
 Boot fields reference Swiftshine/key (CC0-1.0) at
 7f2a9ab9ad66d8e2f6eac52acc2c01dff0bd03a2, revolution/OS/OSHardware.h.
 The IOS56 layout and console identifiers reference the Dolphin Emulator Project

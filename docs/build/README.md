@@ -38,7 +38,24 @@ cmake --workflow --preset game
 
 [配置脚本](../../runtime/game/translate.cmake)核对 DOL SHA-256，编译仓库内的 Translator.Cli，从 `runtime/native/` 生成原生索引，使用同一份索引翻译和分片。`generated/` 保存本地配置、注册表、分片和符号表，翻译日志在 `build/rk5/runtime/game/translate.log`。装载器从已核对的 DOL 逐段复制，游戏目标不链接生成的一次性数据初始化器。
 
-关闭窗口或按 Esc 退出。软件在 `saves/RK5E01/` 创建独立的 NAND 与 SRAM，NAND 元数据使用 NTFS 备用数据流。窗口启动与[离屏读回](../testing/README.md#本地游戏启动)均需在仓库根目录运行。`verify` 预设不构建或运行游戏。
+## 键盘与存档
+
+窗口模式下，键盘控制第一个横握的 Wii Remote。切换到其他窗口会释放所有按键。
+
+| 键盘 | Wii Remote | 常用操作 |
+| --- | --- | --- |
+| 方向键 | 横握方向 | 选择菜单项 |
+| 空格 | 2 | 确认、推进对话 |
+| Ctrl | 1 | 返回 |
+| Enter | ＋ | 打开跳过动画的确认框 |
+| Tab | － | 由游戏决定 |
+| X / Z | A / B | 由游戏决定 |
+| F1 | HOME | 发送按键，系统菜单待验证 |
+| Esc | 主机窗口 | 退出程序 |
+
+正常启动使用 `saves/RK5E01/` 下的 NAND 和 SRAM。NAND 元数据使用 NTFS 备用数据流。需要隔离验证时，从仓库根目录运行 `.\build\rk5\key_recomp.exe --test-profile`，存档放在 `local/test-profile/RK5E01/`，下次加同一参数即可复用。请等待游戏完成存档写入再退出。
+
+窗口启动与[离屏读回](../testing/README.md#本地游戏启动)均需在仓库根目录运行。`verify` 预设不构建或运行游戏。
 
 ## 合成指令如何参与构建
 

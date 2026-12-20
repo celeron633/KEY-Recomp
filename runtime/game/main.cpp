@@ -7,6 +7,7 @@
 #include "runtime/devices/ax_mailbox.h"
 #include "runtime/devices/interrupts.h"
 #include "runtime/devices/video_si.h"
+#include "runtime/devices/wpad.h"
 #include "runtime/gx_fifo.h"
 #include "runtime/memory.h"
 #include "runtime/services/ios_bridge.h"
@@ -62,11 +63,12 @@ uint8_t* PhysicalRam(uint32_t address, uint32_t size) {
     return address < 0x14000000 ? ResolveGuestRam(address, size) : nullptr;
 }
 
-void InitDevices(const fs::path& root, const BootLayout& boot) {
+void InitDevices(const fs::path& root, const fs::path& saves, const BootLayout& boot) {
     Interrupts().Reset();
     ResetDevices();
+    ResetWpad(true);
     Clock().Reset();
-    Ios().ConfigureNand("saves/RK5E01/nand", boot.titleId);
+    Ios().ConfigureNand(saves / "nand", boot.titleId);
     Ios().ConfigureDisc(root, key::runtime::rk5e01::DiscCapacity);
     Ios().ConfigureDiscTitle(root, boot.titleId);
     std::copy_n(Memory::GetPointer(rk5e01::DspInitCode, dspInit.size()), dspInit.size(), dspInit.begin());
@@ -85,7 +87,7 @@ void InitDevices(const fs::path& root, const BootLayout& boot) {
     [] { ax = {}; }, [] { return GetInterruptState().context != 0; });
     // Keep AID transfers and IRQ timing active without opening a host audio device.
     dsp.Audio().Configure(PhysicalRam, PPC_ReadTimeBase, [](const uint8_t*, uint32_t) { return true; });
-    Interrupts().ConfigureIpl("saves/RK5E01/sram.bin", [](uint32_t address, uint32_t size) {
+    Interrupts().ConfigureIpl(saves / "sram.bin", [](uint32_t address, uint32_t size) {
         if ((address & 0x3FFFFFFFu) >= Memory::kMem1Size) throw std::runtime_error("EXI DMA outside MEM1");
         return Memory::GetPointer(address, size);
     }, [] { return uint32_t(PPC_ReadTimeBase() / 60750000); });
@@ -96,6 +98,11 @@ struct Stop {};
 LRESULT CALLBACK WindowProc(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_CLOSE || (msg == WM_KEYDOWN && wp == VK_ESCAPE)) {
         PostQuitMessage(0);
+        return 0;
+    }
+    if (msg == WM_KILLFOCUS) ReleaseWpadKeys();
+    if (msg == WM_KEYDOWN || msg == WM_KEYUP) {
+        if (msg == WM_KEYUP || !(lp & (1u << 30))) WpadKey(uint32_t(wp), msg == WM_KEYDOWN);
         return 0;
     }
     return DefWindowProcW(window, msg, wp, lp);
@@ -150,21 +157,21 @@ void SaveFrame(const key::gx::XfbCopy& copy, std::span<const uint8_t> rgba) {
         throw std::runtime_error("Cannot save display copy");
 }
 
-void Run(CpuContext& cpu, unsigned limit) {
+void Run(CpuContext& cpu, unsigned limit, bool testProfile) {
     const fs::path root = "disc/DATA";
     TranslatedFunctionRegistry::Finalize();
     ResetCpu();
     const auto layout = Load(root);
-    InitDevices(root, layout);
+    InitDevices(root, testProfile ? "local/test-profile/RK5E01" : "saves/RK5E01", layout);
     Window window;
     key::gx::D3D11Renderer renderer(640, 480);
     if (!limit) {
         window.Open();
         renderer.AttachWindow(window.hwnd);
     }
-    unsigned frames = 0;
+    unsigned frames = 0, textureCopies = 0;
     const auto read = [](uint32_t at, uint32_t length) -> std::span<const uint8_t> {
-        if (auto* p = PhysicalRam(at, length)) return {p, length};
+        if (auto* p = ResolveGuestRam(at, length)) return {p, length};
         return {};
     };
     key::gx::Display display(renderer, {
@@ -178,7 +185,13 @@ void Run(CpuContext& cpu, unsigned limit) {
             if (frames == limit) SaveFrame(copy, rgba);
         },
         .token = [](uint16_t token, bool irq) { Pixels().SetToken(token, irq); },
-        .finish = [] { Pixels().Finish(); }
+        .finish = [] { Pixels().Finish(); },
+        .textureDestination = [&](uint32_t at, uint32_t length) -> std::span<uint8_t> {
+            auto* p = PhysicalRam(at, length);
+            if (!p) return {};
+            ++textureCopies;
+            return {p, length};
+        }
     });
     key::gx::CommandProcessor cp(read, [&](auto packet, const auto& vat) { display.Submit(packet, vat); });
     GraphicsFifo().Reset();
@@ -197,8 +210,8 @@ void Run(CpuContext& cpu, unsigned limit) {
     try {
         InvokeIndirectCpu(cpu.pc, &cpu);
     } catch (const Stop&) {
-        std::cout << std::format("[key] XFB copies={} draws={} vertices={} disc reads={} bytes={}\n",
-            frames, cp.Stats().draws, cp.Stats().vertices, Ios().Disc()->ReadCount(), Ios().Disc()->BytesRead());
+        std::cout << std::format("[key] XFB copies={} texture copies={} draws={} vertices={} disc reads={} bytes={}\n",
+            frames, textureCopies, cp.Stats().draws, cp.Stats().vertices, Ios().Disc()->ReadCount(), Ios().Disc()->BytesRead());
         return;
     }
     throw std::runtime_error("Unexpected return from __start");
@@ -207,19 +220,26 @@ void Run(CpuContext& cpu, unsigned limit) {
 
 int main(int argc, char** argv) {
     unsigned frames = 0;
-    if (argc == 3 && std::string_view(argv[1]) == "--frames") {
-        const auto* end = argv[2] + std::strlen(argv[2]);
-        const auto result = std::from_chars(argv[2], end, frames);
-        if (result.ec != std::errc{} || result.ptr != end) frames = 0;
-    }
-    if (argc != 1 && !frames) {
-        std::cerr << "Usage: key_recomp [--frames count]\n";
+    bool testProfile = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        if (arg == "--test-profile") {
+            testProfile = true;
+            continue;
+        }
+        if (arg == "--frames" && !frames && i + 1 < argc) {
+            const auto* begin = argv[++i];
+            const auto* end = begin + std::strlen(begin);
+            const auto result = std::from_chars(begin, end, frames);
+            if (result.ec == std::errc{} && result.ptr == end && frames) continue;
+        }
+        std::cerr << "Usage: key_recomp [--test-profile] [--frames count]\n";
         return 2;
     }
     auto& cpu = GetPersistentCpuContext();
     int result = 0;
     try {
-        Run(cpu, frames);
+        Run(cpu, frames, testProfile);
     } catch (const std::exception& error) {
         std::cerr << "[key] " << error.what() << '\n'
                   << std::format("pc={:08X} lr={:08X} r1={:08X} r2={:08X} r13={:08X}\n",

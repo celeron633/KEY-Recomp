@@ -9,14 +9,14 @@
 | runtime.startup | 三段翻译入口及直接 ABI 调用覆盖启动阶段的 13 个主机符号、SPR、时基回绕和量化访存 |
 | runtime.clock、runtime.audio_dma、runtime.ax_mailbox、runtime.dsp_boot | Hollywood 时钟写掩码、音频 DMA、AX 消息和截断列表、DSP 初始化与任务上传 |
 | runtime.ave_gpio、runtime.video_si、runtime.interrupts、runtime.exi_dma、runtime.ipl | AV 编码器应答、VI 扫描、SI 端口、PI 掩码、EXI 传输与 SRAM |
-| runtime.wpad | 未连接状态、回调交换、采样缓冲和越界保护 |
+| runtime.wpad | 连接与断开、未连接通道、横握方向、短按和释放、回调与自动采样环、越界保护 |
 | runtime.disc、runtime.es_metadata、runtime.ios_service、runtime.ios_nand、runtime.nand | 合成光盘范围、标题元数据、IOS 请求、独立临时存储及重解析点拒绝 |
-| gx.display | WARP 上的合成四边形、矩阵、RGBA8 分块、BP 掩码、PE 令牌与完成事件、显示复制后清屏 |
+| gx.display | WARP 上的直接四边形与索引三角带、调色板、CMPR、六级 TEV、PE 通知、同址纹理重采样与复制后清屏 |
 | runtime.fifo | 六个写入接口、大端序、环形队列、PE 中断 |
 | runtime.capture | 嵌套列表、同址多次读取、展开失败、错误差异与样本截断 |
 | gx.stream | 分片、嵌套列表、边界和失败处理 |
 | gx.command_processor | 顶点布局、格式切换、命令统计 |
-| gx.xfb | 复制尺寸、分块布局和 YUYV 转换 |
+| gx.xfb | 复制尺寸、分块布局、YUYV 转换、半尺寸 RGBA8 回写、边缘和行间填充、越界时不写入 |
 | runtime.dx11_warp | 软件渲染、像素回读、清空内存后回放与 BP 失败定位 |
 | runtime.translated | 通过生成的两张注册表调用绘制样本，检查寄存器与访存，逐字节比较 FIFO 样本和像素 |
 
@@ -31,7 +31,18 @@
 - 从 `__start` 进入 `main`，主机日志应出现 `entered main 0x80647640`，栈为 `0x809E4270`。检查 DSP 初始化、IOS 回调、中断和线程切换均实际发生。
 - `--frames` 按 XFB 显示复制次数结束。第 120 次读回为 640 × 480 的 DX11 彩色图像，应能看清英文腕带提示、手柄和安全距离插图。截图来自写入 YUYV 前的渲染目标。程序应返回 0。
 - Release 样本记录了 195 次光盘读取、12,121,408 字节、404 次 IOS 回调和 690 条绘制命令。设备按主机时间推进，帧内时序和计数可能变化。
-- 不带参数时，检查 DXGI 窗口显示和正常关闭。实测 960 × 540 窗口显示同一腕带提示，累计 840 次显示复制后按 Esc 正常退出。当前四个 WPAD 通道都报告未连接，AX 只处理邮箱与 DMA 时序。此项未覆盖标题、关卡或声音。
+- 窗口模式下核对 DXGI 呈现和 Esc 正常退出。AX 只处理邮箱与 DMA 时序，尚无声音输出。
+
+## 标题与跳过开场动画
+
+从仓库根目录运行 `.\build\rk5\key_recomp.exe --test-profile`。此参数将测试 NAND 与 SRAM 隔离在 `local/test-profile/RK5E01/`。再次运行会读回同一份测试存档。按键见[键盘与存档](../build/README.md#键盘与存档)。
+
+1. 经过腕带和横握说明。首次进入时确认创建存档，等游戏写入完成。实测生成 `FLF.bin`、30 份 `GF_*.jpg` 和 `banner.bin`。首次查询文件时 `-106` 表示文件不存在，重复创建目录时 `-105` 表示目录已存在。检查随后的文件创建和重命名结果。
+2. 在标题按 ↓ 选中 TWO PLAYERS，按 ↑ 回到 ONE PLAYER。空格进入选档，Ctrl 返回标题。重新进入，选择标有 New Game 的空档并确认。
+3. 等开场动画出现跳过提示，按 Enter 打开 “Stop watching?”，选中 OK 后按空格。应看到红幕转场、城堡和角色对话。不要只以第一条复制命令返回作为通过条件。
+4. 检查退出日志中 `texture copies` 和 `XFB copies` 都在增加。首次纹理复制是 BP `0x52 = 0x010263`，样本目标为 `0x10AE8EA0`，共 307,200 字节。地址和 FIFO 块号受运行状态影响。
+
+本机已用窗口核对建档、标题和选档。跳过动画的回归使用隔离存档副本，在本地离屏测试程序中将方向键、空格、Ctrl 和 Enter 的虚拟键码交给同一 `WpadKey` 入口。两次运行均完成 1,750 次显示复制并正常退出，其中一次完成 434 次纹理复制，读回画面显示城堡前的对话。常规游戏程序不自动发送按键。
 
 ## CPU 与设备验证
 

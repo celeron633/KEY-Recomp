@@ -3,6 +3,7 @@
 #include "runtime/rk5e01.h"
 #include "runtime/memory.h"
 #include "runtime/services/ios_bridge.h"
+#include "runtime/devices/wpad.h"
 #include "runtime/threading/scheduler.h"
 #include <deque>
 #include <stdexcept>
@@ -100,6 +101,7 @@ extern "C" void KirbyRestoreInterrupts(CpuContext* ctx) {
     // This audited SDK boundary has flushed the translated registers. Pending
     // device IRQs can run as EE is enabled, without waiting for scheduler idle.
     if ((ctx->msr & 0x8000) && Memory::Contains(0x800000D4, 4)) {
+        key::runtime::PollWpad(*ctx);
         const auto context = Memory::Read32(0x800000D4);
         // Returning with EE set and an asserted IRQ immediately re-enters
         // exception handling. Drain queued mailbox replies at this boundary.

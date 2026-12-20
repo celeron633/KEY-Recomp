@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gx/display.h"
+#include "gx/texture.h"
 #include <bit>
 #include <iostream>
 #include <stdexcept>
@@ -9,9 +10,25 @@ using namespace key::gx;
 void Check(bool ok, const char* reason) {
     if (!ok) throw std::runtime_error(reason);
 }
+void TestTextures() {
+    std::array<uint8_t,32> tile{};
+    tile[0] = 0x12;
+    std::array<uint8_t,6> palette{0,0,0xF8,0,0x07,0xE0};
+    auto indexed = TextureImage::Decode(0x800001);
+    Check(indexed.Rgba(tile,palette,1) == std::vector<uint8_t>({255,0,0,255,0,255,0,255}),
+          "C4 TLUT nibble order or RGB565 decoding");
+    auto compressed = TextureImage::Decode(0xE00003);
+    tile = {0xF8,0,0,0x1F,0x1B};
+    Check(compressed.Rgba(tile) == std::vector<uint8_t>({255,0,0,255,0,0,255,255,
+                                                        159,0,95,255,95,0,159,255}),
+          "CMPR selector order or interpolation");
+}
+
 void TestDisplay() {
     D3D11Renderer renderer(16, 16, Adapter::Warp);
     std::array<uint8_t,64> texture{};
+    // Interleaved XY and ST arrays, one byte per component.
+    const std::array<uint8_t,16> positions{254,1,0,0, 2,1,1,0, 254,255,0,1, 2,255,1,1};
     for (unsigned i = 0; i < 16; ++i) {
         texture[2*i] = 255;
         texture[2*i+1] = i < 8 ? 255 : 0;
@@ -21,6 +38,10 @@ void TestDisplay() {
     bool token = false, finish = false;
     Display display(renderer, {
         .read = [&](uint32_t at, uint32_t n) -> std::span<const uint8_t> {
+            if (at >= 0x400) {
+                if (at-0x400+n > positions.size()) return {};
+                return std::span(positions).subspan(at-0x400,n);
+            }
             Check(at == 0x100 && n == 64, "Texture address or tile size");
             return texture;
         },
@@ -31,7 +52,11 @@ void TestDisplay() {
             ++copies;
         },
         .token = [&](uint16_t value, bool irq) { token = irq && value == 0x1204; },
-        .finish = [&] { finish = true; }
+        .finish = [&] { finish = true; },
+        .textureDestination = [&](uint32_t at, uint32_t n) -> std::span<uint8_t> {
+            if (at != 0x100 || n != texture.size()) return {};
+            return texture;
+        }
     });
     CommandProcessor cp({}, [&](auto packet, const auto& vat) { display.Submit(packet, vat); });
     std::vector<uint8_t> stream;
@@ -48,18 +73,70 @@ void TestDisplay() {
     xf(0x101D, std::bit_cast<uint32_t>(350.f)); xf(0x101E, std::bit_cast<uint32_t>(350.f));
     bp(0xC008248F); bp(0xC1082A70); bp(0xE40FF0FF); bp(0xE50FF0FF);
     bp(0x88600C03); bp(0x94000008);
-    xf(0, 0x3F800000); xf(5, 0x3F800000);
+    xf(0x1040, 0x280); xf(0, 0x3F800000); xf(5, 0x3F800000);
     xf(0x1020, 0x3F000000); xf(0x1022, 0x3F800000); xf(0x1026, 1);
     reg(0x50, 0x200); reg(0x60, 1); reg(0x70, 0x41377008);
+    const auto drawStart = stream.size();
     stream.insert(stream.end(), {0x80, 0, 4});
     for (auto v : {0,1,3,2}) {
         for (float value : {(v & 1) ? 2.f : -2.f, (v & 2) ? -1.f : 1.f, float(v & 1), float(v >> 1)})
             word(std::bit_cast<uint32_t>(value));
     }
+    const std::vector<uint8_t> quad(stream.begin()+drawStart,stream.end());
     bp(0x4A003C0F); bp(0x4B000010); bp(0x4D000001); bp(0x4E000100); bp(0x52004803);
     cp.Feed(stream);
     Check(copies == 1 && token && finish && cp.Stats().draws == 1, "PE events or quad count");
     Check(renderer.ReadRgba8()[0] == 0, "Clear must follow display copy");
+
+    // The sixth stage samples the same texture through a separate, flipped
+    // coordinate. Exercise the second matrix index register and BP order pair 2.
+    stream.clear();
+    bp(0x00001416); bp(0x2A068000);
+    for (unsigned i = 0; i < 5; ++i) {
+        bp(((0xC0 + i*2) << 24) | 0x8FFF0);
+        bp(((0xC1 + i*2) << 24) | 0x8FFF0);
+    }
+    bp(0xCA08FFF8); bp(0xCB08FFC0);
+    for (unsigned i = 1; i < 6; ++i) xf(0x1040+i,0x280);
+    xf(0x1019,3<<6); xf(12,0x3F800000); xf(17,0xBF800000); xf(19,0x3F800000);
+    cp.Feed(stream);
+    cp.Feed(quad);
+    const auto flipped = renderer.ReadRgba8();
+    Check(flipped[2] == 255 && flipped[960] == 255, "Six-stage TEV texture coordinate");
+    stream.clear();
+    reg(0x50,0x400); reg(0x60,2); reg(0x70,(1<<21) | 2);
+    reg(0xA0,0x80000400); reg(0xB0,4); reg(0xA4,0x402); reg(0xB4,4);
+    stream.insert(stream.end(), {0x98,0,4, 0,0, 1,1, 2,2, 3,3});
+    reg(0x50,0x200); reg(0x60,1); reg(0x70,0x41377008);
+    renderer.Clear({0,0,0,1});
+    cp.Feed(stream);
+    Check(renderer.ReadRgba8() == flipped, "Indexed strip and direct quad disagree");
+
+    // The opening transition uses BP 0x52 = 0x010263, scaled down here
+    // from 640x480 -> 320x240 to an 8x8 source and one 4x4 RGBA8 tile.
+    renderer.Clear({0,1,0,0});
+    stream.clear();
+    bp(0x4A001C07); bp(0x4B000008); bp(0x4D000002); bp(0x52010263);
+    cp.Feed(stream);
+    Check(copies == 1 && texture[0] == 255 && texture[1] == 0 && texture[32] == 255 && texture[33] == 0,
+          "RGB8 EFB copy must write opaque AR/GB without presenting");
+    Check(renderer.ReadRgba8()[1] == 255, "Non-clearing texture copy changed the EFB");
+    renderer.Clear({0,0,0,1});
+    cp.Feed(quad);
+    Check(renderer.ReadRgba8()[1] == 255, "Same-address copy left a stale cached texture");
+    stream.clear();
+    bp(0x52010A63);
+    cp.Feed(stream);
+    Check(texture[32] == 255 && renderer.ReadRgba8()[1] == 0, "Texture clear happened before copy");
+    renderer.Clear({1,0,0,1});
+    const auto before = texture;
+    stream.clear();
+    bp(0x4B000009);
+    cp.Feed(stream);
+    bool outside = false;
+    try { display.Submit(std::array<uint8_t,5>{0x61,0x52,1,0xA,0x63}, {}); }
+    catch (const std::runtime_error&) { outside = true; }
+    Check(outside && texture == before && renderer.ReadRgba8()[0] == 255, "Failed copy modified RAM or EFB");
     bool rejected = false;
     try { display.Submit(std::array<uint8_t,5>{0x61,0x52,0,0,0}, {}); }
     catch (const std::runtime_error&) { rejected = true; }
@@ -68,6 +145,6 @@ void TestDisplay() {
 }
 
 int main() {
-    try { TestDisplay(); }
+    try { TestTextures(); TestDisplay(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

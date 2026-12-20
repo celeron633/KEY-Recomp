@@ -4,6 +4,7 @@
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <bit>
+#include <unordered_map>
 #include <cstring>
 #include <stdexcept>
 #include <sstream>
@@ -19,18 +20,69 @@ void Check(HRESULT hr, const char* operation) {
 }
 
 constexpr char shader[] = R"(
-struct Vertex { float4 pos : SV_POSITION; float4 color : COLOR0; float2 st : TEXCOORD0; };
-Vertex VS(float2 pos : POSITION, float4 color : COLOR0, float2 st : TEXCOORD0) {
+struct Vertex { float4 pos : SV_POSITION; float4 color : COLOR0; float2 st[8] : TEXCOORD0; };
+Vertex VS(float2 pos : POSITION, float4 color : COLOR0, float2 st[8] : TEXCOORD0, float z : DEPTH) {
     Vertex v;
-    v.pos = float4(pos, 0, 1);
+    v.pos = float4(pos, z, 1);
     v.color = color;
     v.st = st;
     return v;
 }
 float4 PS(Vertex v) : SV_TARGET { return v.color; }
-Texture2D image : register(t0);
-SamplerState linearClamp : register(s0);
-float4 Modulate(Vertex v) : SV_TARGET { return image.Sample(linearClamp, v.st) * v.color; }
+Texture2D images[8] : register(t0);
+SamplerState filters[8] : register(s0);
+cbuffer Tev : register(b0) {
+    float4 regs[4];
+    float4 konst[8];
+    uint4 stages[8];
+};
+float3 Color(uint sel, float4 r[4], float4 tex, float4 ras, float4 k) {
+    if (sel < 8) {
+        float4 val = r[sel>>1];
+        return (sel & 1) ? val.aaa : val.rgb;
+    }
+    if (sel == 8) return tex.rgb;
+    if (sel == 9) return tex.aaa;
+    if (sel == 10) return ras.rgb;
+    if (sel == 11) return ras.aaa;
+    if (sel == 12) return 1;
+    if (sel == 13) return 0.5;
+    if (sel == 14) return k.rgb;
+    return 0;
+}
+float Alpha(uint sel, float4 r[4], float4 tex, float4 ras, float4 k) {
+    if (sel < 4) return r[sel].a;
+    if (sel == 4) return tex.a;
+    if (sel == 5) return ras.a;
+    if (sel == 6) return k.a;
+    return 0;
+}
+float4 Input(uint rgb, uint a, float4 r[4], float4 tex, float4 ras, float4 k) {
+    return float4(Color(rgb & 15, r, tex, ras, k), Alpha(a & 7, r, tex, ras, k));
+}
+float4 Combine(uint4 op, float4 k, float4 r[4], float4 tex, float4 ras) {
+    uint c = op.x, a = op.y;
+    float4 src = Input(c>>12, a>>13, r, tex, ras, k);
+    float4 dst = Input(c>>8, a>>10, r, tex, ras, k);
+    float4 weight = Input(c>>4, a>>7, r, tex, ras, k);
+    float4 add = Input(c, a>>4, r, tex, ras, k);
+    float4 result = add + lerp(src, dst, weight);
+    if (c & 0x80000) result.rgb = saturate(result.rgb);
+    if (a & 0x80000) result.a = saturate(result.a);
+    return result;
+}
+float4 Modulate(Vertex v) : SV_TARGET {
+    float4 r[4] = {regs[0], regs[1], regs[2], regs[3]};
+    [unroll] for (uint i = 0; i < 8; ++i) {
+        uint4 op = stages[i];
+        [branch] if (!op.w) break;
+        float4 tex = images[i].SampleLevel(filters[i], v.st[i], 0);
+        float4 value = Combine(op, konst[i], r, tex, v.color);
+        r[op.x>>22].rgb = value.rgb;
+        r[op.y>>22].a = value.a;
+    }
+    return r[0];
+}
 )";
 
 ComPtr<ID3DBlob> Compile(const char* entry, const char* profile) {
@@ -43,8 +95,12 @@ ComPtr<ID3DBlob> Compile(const char* entry, const char* profile) {
 }
 
 constexpr UINT DirectStride = 12;
-static_assert(sizeof(ScreenVertex) == 20);
+static_assert(MaxTevStages == 8 && sizeof(ScreenVertex) == 80 && sizeof(TevParameters) == 320);
 }
+
+struct GpuTexture {
+    ComPtr<ID3D11ShaderResourceView> view;
+};
 
 struct D3D11Renderer::Impl {
     ComPtr<ID3D11Device> device;
@@ -53,7 +109,11 @@ struct D3D11Renderer::Impl {
     ComPtr<ID3D11RenderTargetView> view;
     ComPtr<ID3D11Buffer> buffer;
     ComPtr<ID3D11PixelShader> pixel, modulate;
-    ComPtr<ID3D11BlendState> blend;
+    ComPtr<ID3D11Buffer> uniforms;
+    ComPtr<ID3D11DepthStencilView> depthView;
+    std::unordered_map<unsigned,ComPtr<ID3D11BlendState>> blends;
+    std::unordered_map<unsigned,ComPtr<ID3D11DepthStencilState>> depths;
+    std::unordered_map<unsigned,ComPtr<ID3D11SamplerState>> samplers;
     ComPtr<IDXGISwapChain> swap;
     uint32_t width, height;
     UINT capacity = 0;
@@ -71,7 +131,13 @@ struct D3D11Renderer::Impl {
         desc.BindFlags = D3D11_BIND_RENDER_TARGET;
         Check(device->CreateTexture2D(&desc, nullptr, &target), "Create render target");
         Check(device->CreateRenderTargetView(target.Get(), nullptr, &view), "Create RTV");
-        context->OMSetRenderTargets(1, view.GetAddressOf(), nullptr);
+        auto z = desc;
+        z.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        z.Format = DXGI_FORMAT_D32_FLOAT;
+        ComPtr<ID3D11Texture2D> depth;
+        Check(device->CreateTexture2D(&z, nullptr, &depth), "Create depth buffer");
+        Check(device->CreateDepthStencilView(depth.Get(), nullptr, &depthView), "Create depth view");
+        context->OMSetRenderTargets(1, view.GetAddressOf(), depthView.Get());
         D3D11_VIEWPORT viewport{0,0,float(w),float(h),0,1};
         context->RSSetViewports(1, &viewport);
         D3D11_RASTERIZER_DESC raster{};
@@ -89,28 +155,84 @@ struct D3D11Renderer::Impl {
         context->VSSetShader(vertex.Get(), nullptr, 0);
         const auto tex = Compile("Modulate", "ps_5_0");
         Check(device->CreatePixelShader(tex->GetBufferPointer(), tex->GetBufferSize(), nullptr, &modulate), "Create textured PS");
-        D3D11_SAMPLER_DESC sampler{};
-        sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-        sampler.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
-        ComPtr<ID3D11SamplerState> linear;
-        Check(device->CreateSamplerState(&sampler, &linear), "Create sampler");
-        context->PSSetSamplers(0, 1, linear.GetAddressOf());
-        D3D11_BLEND_DESC alpha{};
-        alpha.RenderTarget[0] = {TRUE, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD,
-                                D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL};
-        Check(device->CreateBlendState(&alpha, &blend), "Create alpha blend state");
-        const D3D11_INPUT_ELEMENT_DESC fields[]{
+        D3D11_BUFFER_DESC params{};
+        params.ByteWidth = sizeof(TevParameters);
+        params.Usage = D3D11_USAGE_DEFAULT;
+        params.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        Check(device->CreateBuffer(&params, nullptr, &uniforms), "Create TEV constants");
+        context->PSSetConstantBuffers(0, 1, uniforms.GetAddressOf());
+        D3D11_INPUT_ELEMENT_DESC fields[3 + MaxTevStages]{
             {"POSITION",0,DXGI_FORMAT_R32G32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
             {"COLOR",0,DXGI_FORMAT_R8G8B8A8_UNORM,0,8,D3D11_INPUT_PER_VERTEX_DATA,0},
-            {"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,12,D3D11_INPUT_PER_VERTEX_DATA,0}
+            {"DEPTH",0,DXGI_FORMAT_R32_FLOAT,0,12,D3D11_INPUT_PER_VERTEX_DATA,0}
         };
+        for (unsigned i=0; i<MaxTevStages; ++i)
+            fields[i+3] = {"TEXCOORD",i,DXGI_FORMAT_R32G32_FLOAT,0,16+i*8,D3D11_INPUT_PER_VERTEX_DATA,0};
         ComPtr<ID3D11InputLayout> input;
-        Check(device->CreateInputLayout(fields, 3, vs->GetBufferPointer(), vs->GetBufferSize(), &input), "Create input layout");
+        Check(device->CreateInputLayout(fields, std::size(fields), vs->GetBufferPointer(), vs->GetBufferSize(), &input), "Create input layout");
         context->IASetInputLayout(input.Get());
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     }
 
-    void Draw(std::span<const ScreenVertex> vertices, ID3D11ShaderResourceView* texture = nullptr) {
+    ID3D11SamplerState* Sampler(unsigned mode) {
+        auto& sampler = samplers[mode & 31];
+        if (!sampler) {
+            const D3D11_TEXTURE_ADDRESS_MODE wrap[]{D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_WRAP,
+                D3D11_TEXTURE_ADDRESS_MIRROR};
+            if ((mode & 3) == 3 || ((mode >> 2) & 3) == 3) throw std::runtime_error("Invalid GX wrap mode");
+            D3D11_SAMPLER_DESC s{};
+            s.AddressU = wrap[mode & 3];
+            s.AddressV = wrap[(mode >> 2) & 3];
+            s.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+            s.Filter = mode & 16 ? D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT : D3D11_FILTER_MIN_MAG_MIP_POINT;
+            Check(device->CreateSamplerState(&s, &sampler), "Create sampler");
+        }
+        return sampler.Get();
+    }
+
+    void Bind(const GxDrawState& state) {
+        const auto b = state.blend;
+        auto& blend = blends[b & 0xFFF];
+        if (!blend) {
+            const D3D11_BLEND factors[]{D3D11_BLEND_ZERO,D3D11_BLEND_ONE,D3D11_BLEND_SRC_COLOR,
+                D3D11_BLEND_INV_SRC_COLOR,D3D11_BLEND_SRC_ALPHA,D3D11_BLEND_INV_SRC_ALPHA,
+                D3D11_BLEND_DEST_ALPHA,D3D11_BLEND_INV_DEST_ALPHA};
+            const unsigned src = b>>8 & 7, dst = b>>5 & 7;
+            D3D11_BLEND_DESC desc{};
+            auto& rt = desc.RenderTarget[0];
+            rt.BlendEnable = b & 1;
+            rt.SrcBlend = src == 2 ? D3D11_BLEND_DEST_COLOR : src == 3 ? D3D11_BLEND_INV_DEST_COLOR : factors[src];
+            rt.DestBlend = factors[dst];
+            rt.BlendOp = D3D11_BLEND_OP_ADD;
+            rt.SrcBlendAlpha = D3D11_BLEND_ONE;
+            rt.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+            rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+            rt.RenderTargetWriteMask = ((b & 8) ? 7 : 0) | ((b & 16) ? 8 : 0);
+            Check(device->CreateBlendState(&desc, &blend), "Create blend state");
+        }
+        auto& depth = depths[state.depth & 31];
+        if (!depth) {
+            D3D11_DEPTH_STENCIL_DESC desc{};
+            desc.DepthEnable = state.depth & 1;
+            desc.DepthWriteMask = (state.depth & 16) ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
+            desc.DepthFunc = D3D11_COMPARISON_FUNC(1 + ((state.depth >> 1) & 7));
+            Check(device->CreateDepthStencilState(&desc, &depth), "Create depth state");
+        }
+        context->OMSetDepthStencilState(depth.Get(), 0);
+        context->OMSetBlendState(blend.Get(), nullptr, 0xFFFFFFFF);
+        context->UpdateSubresource(uniforms.Get(), 0, nullptr, &state.tev, 0, 0);
+        ID3D11ShaderResourceView* srvs[MaxTevStages]{};
+        ID3D11SamplerState* filters[MaxTevStages]{};
+        for (unsigned i=0; i<MaxTevStages; ++i) {
+            if (!state.tev.stages[i][3]) break;
+            if (state.images[i]) srvs[i] = state.images[i]->view.Get();
+            filters[i] = Sampler(state.modes[i]);
+        }
+        context->PSSetShaderResources(0, MaxTevStages, srvs);
+        context->PSSetSamplers(0, MaxTevStages, filters);
+    }
+
+    void Draw(std::span<const ScreenVertex> vertices, const GxDrawState* state = nullptr) {
         const UINT count = vertices.size();
         if (!count) return;
         if (count > capacity) {
@@ -128,9 +250,12 @@ struct D3D11Renderer::Impl {
         Check(context->Map(buffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped), "Map vertices");
         std::memcpy(mapped.pData, vertices.data(), vertices.size_bytes());
         context->Unmap(buffer.Get(), 0);
-        context->PSSetShader(texture ? modulate.Get() : pixel.Get(), nullptr, 0);
-        context->PSSetShaderResources(0, 1, &texture);
-        context->OMSetBlendState(texture ? blend.Get() : nullptr, nullptr, 0xFFFFFFFF);
+        context->PSSetShader(state ? modulate.Get() : pixel.Get(), nullptr, 0);
+        if (state) Bind(*state);
+        else {
+            context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+            context->OMSetDepthStencilState(nullptr, 0);
+        }
         const UINT stride = sizeof(ScreenVertex), offset = 0;
         context->IASetVertexBuffers(0, 1, buffer.GetAddressOf(), &stride, &offset);
         context->Draw(count, 0);
@@ -144,6 +269,7 @@ uint32_t D3D11Renderer::Width() const { return impl_->width; }
 uint32_t D3D11Renderer::Height() const { return impl_->height; }
 
 void D3D11Renderer::Clear(const std::array<float,4>& color) {
+    impl_->context->ClearDepthStencilView(impl_->depthView.Get(), D3D11_CLEAR_DEPTH, 1, 0);
     impl_->context->ClearRenderTargetView(impl_->view.Get(), color.data());
 }
 
@@ -177,8 +303,7 @@ void D3D11Renderer::Submit(std::span<const uint8_t> packet, const VertexLayout& 
     impl_->Draw(vertices);
 }
 
-void D3D11Renderer::DrawQuad(const std::array<ScreenVertex,4>& v, uint32_t w, uint32_t h,
-                            std::span<const uint8_t> rgba) {
+std::shared_ptr<GpuTexture> D3D11Renderer::Upload(uint32_t w, uint32_t h, std::span<const uint8_t> rgba) {
     if (!w || !h || w > 1024 || h > 1024 || rgba.size() != w * h * 4)
         throw std::runtime_error("Invalid GX quad texture extent");
     D3D11_TEXTURE2D_DESC desc{};
@@ -190,10 +315,14 @@ void D3D11Renderer::DrawQuad(const std::array<ScreenVertex,4>& v, uint32_t w, ui
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
     const D3D11_SUBRESOURCE_DATA data{rgba.data(), w * 4, 0};
     ComPtr<ID3D11Texture2D> image;
-    ComPtr<ID3D11ShaderResourceView> srv;
+    auto texture = std::make_shared<GpuTexture>();
     Check(impl_->device->CreateTexture2D(&desc, &data, &image), "Upload GX texture");
-    Check(impl_->device->CreateShaderResourceView(image.Get(), nullptr, &srv), "Bind GX texture");
-    impl_->Draw(std::array{v[0],v[1],v[2],v[0],v[2],v[3]}, srv.Get());
+    Check(impl_->device->CreateShaderResourceView(image.Get(), nullptr, &texture->view), "Bind GX texture");
+    return texture;
+}
+
+void D3D11Renderer::DrawTriangles(std::span<const ScreenVertex> vertices, const GxDrawState& state) {
+    impl_->Draw(vertices, &state);
 }
 
 void D3D11Renderer::AttachWindow(void* hwnd) {

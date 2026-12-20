@@ -6,10 +6,26 @@
 
 namespace key::gx {
 enum class Adapter { Hardware, Warp };
+inline constexpr unsigned MaxTevStages = 8;
 struct ScreenVertex {
     float x, y;
     std::array<uint8_t,4> rgba;
-    float s, t;
+    float z;
+    std::array<std::array<float,2>,MaxTevStages> uv;
+};
+
+struct GpuTexture;
+struct TevParameters {
+    std::array<std::array<float,4>,4> registers{};
+    std::array<std::array<float,4>,MaxTevStages> constants{};
+    // Color equation, alpha equation, texture coordinate and enabled flag.
+    std::array<std::array<uint32_t,4>,MaxTevStages> stages{};
+};
+struct GxDrawState {
+    TevParameters tev;
+    std::array<std::shared_ptr<GpuTexture>,MaxTevStages> images;
+    std::array<uint32_t,MaxTevStages> modes{};
+    uint32_t blend{}, depth{};
 };
 
 // The synthetic triangle path and the game display processor share a render
@@ -22,8 +38,8 @@ public:
     uint32_t Height() const;
     void Clear(const std::array<float,4>& color);
     void Submit(std::span<const uint8_t> packet, const VertexLayout& layout);
-    void DrawQuad(const std::array<ScreenVertex,4>& vertices, uint32_t textureWidth,
-                  uint32_t textureHeight, std::span<const uint8_t> rgba);
+    std::shared_ptr<GpuTexture> Upload(uint32_t width, uint32_t height, std::span<const uint8_t> rgba);
+    void DrawTriangles(std::span<const ScreenVertex> vertices, const GxDrawState& state);
     void AttachWindow(void* hwnd);
     void Present();
     std::vector<uint8_t> ReadRgba8();

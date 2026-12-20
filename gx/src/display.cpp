@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gx/display.h"
+#include "gx/texture.h"
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <format>
 #include <stdexcept>
 #include <utility>
@@ -9,32 +11,82 @@
 namespace key::gx {
 namespace {
 using Bytes = std::span<const uint8_t>;
-float Float(const uint8_t* bytes) { return std::bit_cast<float>(GxBig32(bytes)); }
+using Color = std::array<float,4>;
+unsigned Word(const uint8_t* p) { return (unsigned(p[0])<<8) | p[1]; }
 
-std::vector<uint8_t> Texture(const GxStream::Resolve& read, uint32_t base, uint32_t format,
-                             uint32_t width, uint32_t height) {
-    if (format != 0 && format != 6) throw std::runtime_error("Unsupported GX startup texture format");
-    const auto tileWidth = format ? 4u : 8u;
-    const auto tileHeight = format ? 4u : 8u;
-    const auto pitch = (width + tileWidth - 1) / tileWidth;
-    const auto bytes = pitch * ((height + tileHeight - 1) / tileHeight) * (format ? 64 : 32);
-    const auto data = read(base, bytes);
-    if (data.size() != bytes) throw std::runtime_error("GX texture exceeds RAM");
-    std::vector<uint8_t> rgba(width * height * 4);
-    for (unsigned y = 0; y < height; ++y) for (unsigned x = 0; x < width; ++x) {
-        const auto tile = (y / tileHeight) * pitch + x / tileWidth;
-        auto* out = rgba.data() + (y * width + x) * 4;
-        if (format == 6) {
-            // GX RGBA8 has separate AR and GB planes per 4x4 tile.
-            const auto i = tile * 64 + ((y % 4) * 4 + x % 4) * 2;
-            out[0] = data[i+1]; out[1] = data[i+32]; out[2] = data[i+33]; out[3] = data[i];
-        } else {
-            const auto packed = data[tile * 32 + (y % 8) * 4 + (x % 8) / 2];
-            std::fill_n(out, 4, ((x & 1) ? packed & 15 : packed >> 4) * 17);
-        }
-    }
-    return rgba;
+Color Register(const uint32_t* pair) {
+    const auto number = [](unsigned v) { return float(int((v & 2047) ^ 1024) - 1024) / 255; };
+    return {number(pair[0]), number(pair[1] >> 12), number(pair[1]), number(pair[0] >> 12)};
 }
+
+float Constant(const uint32_t* regs, unsigned selector, unsigned channel) {
+    if (selector < 8) return 1.f - float(selector)/8;
+    if (selector < 12) return 0;
+    const auto color = Register(regs + (selector & 3)*2);
+    return color[selector < 16 ? channel : (selector - 16)/4];
+}
+
+unsigned ScalarSize(unsigned type) {
+    if (type > 4) throw std::runtime_error("Invalid GX component format");
+    return 1u << (type/2);
+}
+
+float Component(const uint8_t* p, unsigned type, unsigned shift) {
+    if (type == 4) return std::bit_cast<float>(GxBig32(p));
+    int value = type == 0 ? int(p[0]) : type == 1 ? int(int8_t(p[0])) :
+                type == 2 ? int(Word(p)) : int(int16_t(Word(p)));
+    return std::ldexp(float(value), -int(shift));
+}
+}
+
+Bytes Display::Array(unsigned slot, unsigned index, unsigned size) const {
+    const auto base = cp_[0xA0+slot] & 0x1FFFFFFF;
+    const auto offset = index * (cp_[0xB0+slot] & 255);
+    auto data = callbacks_.read(base + offset, size);
+    if (data.size() != size)
+        throw std::runtime_error(std::format("GX array {} index {} outside RAM",slot,index));
+    return data;
+}
+
+std::shared_ptr<GpuTexture> Display::Texture(unsigned slot) {
+    const auto image = bp_[0x88+slot], address = bp_[0x94+slot] << 5;
+    const auto desc = TextureImage::Decode(image);
+    const auto source = callbacks_.read(address, desc.bytes);
+    if (source.size() != desc.bytes) throw std::runtime_error("GX texture outside RAM");
+    Bytes colors;
+    uint32_t tlut = 0;
+    if (desc.format == 8 || desc.format == 9) {
+        tlut = bp_[0x98+slot];
+        const auto offset = (tlut & 1023) * 512;
+        const auto size = desc.format == 8 ? 32u : 512u;
+        if (offset + size > palette_.size() ||
+            std::find(valid_.begin()+offset/32,valid_.begin()+(offset+size)/32,0) != valid_.begin()+(offset+size)/32)
+            throw std::runtime_error("Unloaded GX palette");
+        colors = Bytes(palette_).subspan(offset, size);
+    }
+    // Guest RAM is mutable, including at the same address within a frame.
+    // Bound both tiny image counts and the RGBA storage of expanded images.
+    if (images_.size() >= 2048 || cachedBytes_ >= 128 * 1024 * 1024) {
+        images_.clear();
+        cachedBytes_ = 0;
+    }
+    auto& item = images_[address];
+    if (item.texture && image == item.image && item.palette == tlut &&
+        std::ranges::equal(source, item.source) && std::ranges::equal(colors,item.colors))
+        return item.texture;
+    const auto pixels = desc.Rgba(source, colors, (tlut >> 10) & 3);
+    auto texture = renderer_.Upload(desc.width, desc.height, pixels);
+    if (item.texture) {
+        const auto old = TextureImage::Decode(item.image);
+        cachedBytes_ -= item.source.size() + item.colors.size() + old.width * old.height * 4;
+    }
+    item.image = image;
+    item.palette = tlut;
+    item.texture = texture;
+    item.source.assign(source.begin(), source.end());
+    item.colors.assign(colors.begin(), colors.end());
+    cachedBytes_ += pixels.size() + source.size() + colors.size();
+    return texture;
 }
 
 Display::Display(D3D11Renderer& renderer, Callbacks callbacks)
@@ -47,7 +99,18 @@ void Display::Submit(Bytes packet, const VertexLayout& layout) {
     if (packet.empty()) throw std::invalid_argument("Missing GX command");
     const auto op = packet[0];
     if ((op == 0 || op == 0x48) && packet.size() == 1) return;
-    if (op == 0x08 && packet.size() == 6) return; // CP tracks VCD/VAT for each draw.
+    if (op == 0x08 && packet.size() == 6) {
+        cp_[packet[1]] = GxBig32(packet.data()+2);
+        return;
+    }
+    if (op >= 0x20 && op <= 0x38 && !(op & 7) && packet.size() == 5) {
+        const auto header = Word(packet.data()+3);
+        const auto start = header & 0xFFF, count = 1 + (header >> 12);
+        if (start + count > 0x1000) throw std::runtime_error("Invalid indexed XF destination");
+        auto data = Array(12+(op-0x20)/8,Word(packet.data()+1),count*4);
+        for (unsigned i=0; i<count; ++i) xf_[start+i] = GxBig32(data.data()+i*4);
+        return;
+    }
     if (op == 0x61 && packet.size() == 5) return WriteBp(GxBig32(packet.data() + 1));
     if (op == 0x10 && packet.size() >= 5) {
         const auto header = GxBig32(packet.data() + 1);
@@ -57,7 +120,9 @@ void Display::Submit(Bytes packet, const VertexLayout& layout) {
         for (unsigned i = 0; i < count; ++i) xf_[start + i] = GxBig32(packet.data() + 5 + i * 4);
         return;
     }
-    if ((op & 0xF8) == 0x80 && packet.size() >= 3) return Draw(packet, layout);
+    const auto primitive = op & 0xF8;
+    if ((primitive == 0x80 || primitive == 0x90 || primitive == 0x98 || primitive == 0xA0) &&
+        packet.size() >= 3) return Draw(packet, layout);
     throw std::runtime_error(std::format("Unsupported display opcode 0x{:02X}", op));
 }
 
@@ -66,34 +131,56 @@ void Display::WriteBp(uint32_t word) {
     const auto mask = reg == 0xFE ? 0xFFFFFF : bp_[0xFE];
     const auto value = bp_[reg] = (bp_[reg] & ~mask) | (word & mask);
     if (reg != 0xFE) bp_[0xFE] = 0xFFFFFF;
-    if (reg >= 0xE0 && reg < 0xE8 && !(value & 0x800000)) tev_[reg - 0xE0] = value;
+    if (reg >= 0xE0 && reg < 0xE8) tev_[reg - 0xE0 + (value >> 23)*8] = value;
+    if (reg == 0x65) {
+        const auto offset = (value & 1023) * 512, size = ((value>>10)&2047)*32;
+        if (!size || offset + size > 0x80000) throw std::runtime_error("Invalid GX palette load");
+        const auto data = callbacks_.read(bp_[0x64] << 5, size);
+        if (data.size() != size) throw std::runtime_error("GX palette exceeds RAM");
+        palette_.resize(0x80000);
+        valid_.resize(0x80000/32);
+        std::ranges::copy(data,palette_.begin()+offset);
+        std::fill_n(valid_.begin()+offset/32,size/32,1);
+    }
     if (reg == 0x47 || reg == 0x48) callbacks_.token(value & 0xFFFF, reg == 0x48);
     if (reg == 0x45 && (value & 0xFF) == 2) callbacks_.finish();
-    if (reg != 0x52) return;
-    const auto copy = XfbCopy::Decode(bp_, value);
-    if (bp_[0x49] || copy.width != renderer_.Width() || copy.height != renderer_.Height())
-        throw std::runtime_error("Display copy must cover the render target");
-    auto frame = renderer_.ReadRgba8();
-    callbacks_.copy(copy, frame);
-    renderer_.Present();
-    if (value & 0x800) {
+    if (reg == 0x52) CopyEfb(value);
+}
+
+void Display::CopyEfb(uint32_t control) {
+    const auto width = renderer_.Width(), height = renderer_.Height();
+    if (control & 0x4000) {
+        const auto copy = XfbCopy::Decode(bp_, control);
+        if (bp_[0x49] || copy.width != width || copy.height != height)
+            throw std::runtime_error("Display copy must cover the render target");
+        callbacks_.copy(copy, renderer_.ReadRgba8());
+        renderer_.Present();
+    } else {
+        const auto pixelFormat = bp_[0x43] & 7;
+        const auto copy = TextureCopy::Decode(bp_, control, pixelFormat == 3);
+        if (copy.format != 6 || pixelFormat > 1)
+            throw std::runtime_error(std::format("Unsupported GX texture copy: EFB {} format 0x{:X} control 0x{:X}",
+                                                 pixelFormat, copy.format, control));
+        if (!callbacks_.textureDestination) throw std::runtime_error("No GX texture destination");
+        auto dst = callbacks_.textureDestination(copy.address, copy.bytes);
+        if (dst.size() != copy.bytes) throw std::runtime_error("GX texture copy outside RAM");
+        // Commit synchronously, before the next FIFO command or PE interrupt.
+        // Texture() compares RAM snapshots even on a cache hit at this address.
+        copy.WriteRgba8(renderer_.ReadRgba8(), width, height, pixelFormat == 1, dst);
+    }
+    if (control & 0x800) {
         const auto ar = bp_[0x4F], gb = bp_[0x50];
         renderer_.Clear({(ar & 255)/255.f, ((gb >> 8)&255)/255.f, (gb & 255)/255.f, ((ar >> 8)&255)/255.f});
     }
 }
 
 void Display::Draw(Bytes packet, const VertexLayout& layout) {
-    const auto count = (unsigned(packet[1]) << 8) | packet[2];
-    const auto stride = layout.Stride();
-    if ((count % 4) || packet.size() != 3 + count * stride)
-        throw std::runtime_error("Malformed GX quads");
-    // Depth-only clears have no color effect. Color draws in this subset
-    // disable depth testing, so no later draw can depend on the Z buffer.
-    if (!(bp_[0x41] & 8)) {
-        if (bp_[0x40] != 0x1F || layout.low != 0x200 || layout.high || (layout.a & 15) != 9)
-            throw std::runtime_error("Unsupported depth-only GX draw");
-        return;
-    }
+    const auto count = Word(packet.data()+1), stride = layout.Stride();
+    const auto primitive = packet[0] & 0xF8;
+    if (packet.size() != 3 + count * stride || (primitive == 0x80 && count%4) ||
+        (primitive == 0x90 && count%3))
+        throw std::runtime_error("Malformed GX vertex packet");
+    if (count < 3) return;
     const auto xf = [&](unsigned i) { return std::bit_cast<float>(xf_[i]); };
     const float halfWidth = renderer_.Width() * 0.5f, halfHeight = renderer_.Height() * 0.5f;
     const unsigned left = (bp_[0x59] & 1023) * 2, top = ((bp_[0x59] >> 10) & 1023) * 2;
@@ -103,49 +190,130 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
         (bp_[0x21] >> 12) + 1 != left + renderer_.Width() ||
         (bp_[0x21] & 0xFFF) + 1 != top + renderer_.Height())
         throw std::runtime_error("Unsupported partial GX viewport or scissor");
-    const bool color = layout.low == 0x2200;
-    if ((!color && layout.low != 0x200) || layout.high != 1 || stride != (color ? 20 : 16) ||
-        (layout.a & 15) != 8 || ((layout.a >> 21) & 15) != 9 ||
-        (color && ((layout.a >> 14) & 7) != 5) || xf_[0x1026] != 1 ||
-        (bp_[0x40] & 1) || (bp_[0x41] & 0xFE3) != 0x4A1 || bp_[0xF3] != 0x3F0000)
-        throw std::runtime_error("Unsupported GX quad layout, depth, projection or blend");
-    // TEV stage 0 selects register 1, or interpolates registers 0 and 1
-    // with texture 0. The second stage multiplies by the rasterized color.
-    const bool textured = bp_[0x28] & 0x40;
+    if (xf_[0x1026] != 1 || (bp_[0x41] & 0x802) ||
+        (bp_[0xF3] != 0x3F0000 && bp_[0xF3] != 0x7F0000))
+        throw std::runtime_error("Unsupported GX projection, logic op or alpha test");
+    GxDrawState state{};
+    state.blend = bp_[0x41];
+    state.depth = bp_[0x40];
     const auto stages = 1 + ((bp_[0] >> 10) & 15);
-    if (textured ? ((bp_[0x28] & 63) || bp_[0xC0] != 0x8248F || bp_[0xC1] != 0x82A70 ||
-                    tev_[2] || tev_[3] || (stages == 2 && (bp_[0xC2] != 0x8F0AF || bp_[0xC3] != 0x8E2F0)) ||
-                    stages > 2)
-                 : (stages != 1 || bp_[0xC0] != 0x8F4AF || bp_[0xC1] != 0x8EAF0))
-        throw std::runtime_error("Unsupported GX TEV combiner");
-    const auto image = bp_[0x88];
-    const auto w = textured ? (image & 1023) + 1 : 1;
-    const auto h = textured ? ((image >> 10) & 1023) + 1 : 1;
-    auto pixels = textured ? Texture(callbacks_.read, (bp_[0x94] & 0xFFFFFF) << 5, image >> 20, w, h)
-                           : std::vector<uint8_t>(4, 255);
-    const std::array<uint8_t,4> reg1{uint8_t(tev_[4]), uint8_t(tev_[5] >> 12),
-                                     uint8_t(tev_[5]), uint8_t(tev_[4] >> 12)};
-    const auto matrix = (xf_[0x1018] & 63) * 4;
-    const auto texMatrix = ((xf_[0x1018] >> 6) & 63) * 4;
-    const auto row = [&](unsigned i, float x, float y) { return xf(i)*x + xf(i+1)*y + xf(i+3); };
-    std::array<ScreenVertex,4> vertices{};
-    for (unsigned i = 0; i < count; ++i) {
-        const auto* p = packet.data() + 3 + stride * i;
-        const float x = Float(p), y = Float(p + 4);
-        auto& v = vertices[i % 4];
-        v.x = xf(0x1020)*row(matrix, x, y) + xf(0x1021);
-        v.y = xf(0x1022)*row(matrix + 4, x, y) + xf(0x1023);
-        const auto* uv = p + stride - 8;
-        v.s = row(texMatrix, Float(uv), Float(uv + 4));
-        v.t = row(texMatrix + 4, Float(uv), Float(uv + 4));
-        v.rgba = reg1;
-        if (!textured || stages == 2) {
-            for (unsigned j = 0; j < 4; ++j) {
-                const auto channel = color ? p[8+j] : (xf_[0x100C] >> (24 - j*8)) & 255;
-                v.rgba[j] = (reg1[j] * channel + 127) / 255;
-            }
+    const auto generators = bp_[0] & 15;
+    if (stages > MaxTevStages || generators > 8)
+        throw std::runtime_error(std::format("Unsupported GX pipeline: {} stages, {} generators", stages, generators));
+    std::array<std::shared_ptr<GpuTexture>,8> bound{};
+    for (unsigned i=0; i<4; ++i) state.tev.registers[i] = Register(tev_.data()+2*i);
+    for (unsigned i=0; i<stages; ++i) {
+        const auto c = bp_[0xC0 + 2*i], a = bp_[0xC1 + 2*i];
+        if (((c | a) & 0x370000) || (a & 15))
+            throw std::runtime_error(std::format("Unsupported TEV arithmetic {:06X}/{:06X}",c,a));
+        const auto order = (bp_[0x28+i/2] >> (12*(i%2))) & 0xFFF;
+        const auto map = order & 7, coord = (order >> 3) & 7;
+        if (order & 64) {
+            const auto unit = (map & 3) + (map >= 4 ? 0x20 : 0);
+            if (!bound[map]) bound[map] = Texture(unit);
+            state.images[i] = bound[map];
+            state.modes[i] = bp_[0x80+unit];
         }
-        if (i % 4 == 3) renderer_.DrawQuad(vertices, w, h, pixels);
+        state.tev.stages[i] = {c, a, coord, 1};
+        const auto selects = bp_[0xF6+i/2] >> (4+10*(i%2));
+        for (unsigned j=0; j<4; ++j)
+            state.tev.constants[i][j] = Constant(tev_.data()+8, (selects >> (j==3 ? 5 : 0)) & 31,j);
     }
+    if ((layout.low & 0x181FE) || (layout.high & ~0xFFFFu) || !(layout.low & 0x600))
+        throw std::runtime_error("Unsupported GX vertex descriptor");
+    const auto row = [&](unsigned i, float x, float y, float z) {
+        return xf(i)*x + xf(i+1)*y + xf(i+2)*z + xf(i+3);
+    };
+    std::vector<ScreenVertex> vertices;
+    vertices.reserve(count * 3);
+    const auto* p = packet.data() + 3;
+    ScreenVertex first{}, prev{}, before{};
+    for (unsigned i=0; i<count; ++i) {
+        const auto end = p + stride;
+        const auto matrix = ((layout.low & 1 ? *p++ : xf_[0x1018]) & 63) * 4;
+        auto field = [&](unsigned slot, unsigned mode, unsigned size) -> const uint8_t* {
+            if (mode == 1) { auto* data = p; p += size; return data; }
+            const auto index = mode == 2 ? unsigned(*p) : Word(p);
+            p += mode == 2 ? 1 : 2;
+            return Array(slot,index,size).data();
+        };
+        auto vector = [&](unsigned slot, unsigned mode, unsigned fmt, unsigned n) {
+            const auto type = (fmt >> 1) & 7, size = ScalarSize(type);
+            const auto shift = type < 2 && !(layout.a & (1u<<30)) ? 0u : (fmt>>4) & 31;
+            const auto* data = field(slot,mode,size*n);
+            std::array<float,3> v{};
+            for (unsigned j=0;j<n;++j) v[j] = Component(data+j*size,type,shift);
+            return v;
+        };
+        const auto xyz = vector(0,(layout.low >> 9)&3,layout.a,2+(layout.a&1));
+        ScreenVertex v{};
+        v.x = xf(0x1020)*row(matrix,xyz[0],xyz[1],xyz[2]) + xf(0x1021);
+        v.y = xf(0x1022)*row(matrix+4,xyz[0],xyz[1],xyz[2]) + xf(0x1023);
+        v.z = std::clamp(1 + xf(0x1024)*row(matrix+8,xyz[0],xyz[1],xyz[2]) + xf(0x1025),0.f,1.f);
+        std::array<float,3> normal{};
+        if (const auto mode = (layout.low >> 11)&3) {
+            if (layout.a & 0x200) throw std::runtime_error("Unsupported GX NBT normals");
+            const auto type = (layout.a>>10)&7, size = ScalarSize(type);
+            const auto* data = field(1,mode,3*size);
+            for (unsigned j=0; j<3; ++j)
+                normal[j] = Component(data+j*size,type,size == 1 ? 6 : 14);
+        }
+        const auto colorMode = (layout.low >> 13)&3;
+        if (colorMode && ((layout.a>>14)&7) != 5) throw std::runtime_error("Expected RGBA8 vertex color");
+        const auto* color = colorMode ? field(2,colorMode,4) : nullptr;
+        for (unsigned j=0; j<4; ++j) {
+            const auto control = xf_[j == 3 ? 0x1010 : 0x100E];
+            const auto material = color && (control & 1) ? color[j] : (xf_[0x100C] >> (24-j*8)) & 255;
+            const auto ambient = (xf_[0x100A] >> (24-j*8)) & 255;
+            v.rgba[j] = (control & 2) && !(control & 0x783C) ? material*ambient/255 : material;
+        }
+        // TEX4 crosses the VAT B/C boundary. All coordinates have a
+        // count bit, a three-bit component format and a five-bit shift.
+        const uint32_t formats[]{layout.a>>21, layout.b, layout.b>>9, layout.b>>18,
+            (layout.b>>27 & 15) | (layout.c<<4), layout.c>>5, layout.c>>14, layout.c>>23};
+        std::array<std::array<float,3>,8> uv{};
+        for (unsigned j=0; j<8; ++j) {
+            const auto mode = (layout.high >> (2*j)) & 3;
+            if (mode) uv[j] = vector(4+j,mode,formats[j],1+(formats[j]&1));
+        }
+        if (p != end) throw std::runtime_error("GX vertex stride mismatch");
+        std::array<std::array<float,2>,8> generated{};
+        for (unsigned j=0; j<generators; ++j) {
+            const auto generator = xf_[0x1040+j];
+            const unsigned source = (generator >> 7) & 31;
+            if (source != 1 && (source < 5 || source > 12))
+                throw std::runtime_error("Unsupported GX texture coordinate generator");
+            const auto& coords = source == 1 ? normal : uv[source-5];
+            const auto base = ((j < 4 ? xf_[0x1018] >> (6+j*6) : xf_[0x1019] >> ((j-4)*6)) & 63)*4;
+            const float z = (generator & 4) ? coords[2] : 1;
+            float s = row(base,coords[0],coords[1],z), t = row(base+4,coords[0],coords[1],z);
+            float q = (generator & 2) ? row(base+8,coords[0],coords[1],z) : 1;
+            if (xf_[0x1012]) {
+                const auto post = 0x500 + (xf_[0x1050+j]&63)*4;
+                const auto u = row(post,s,t,q);
+                const auto vPost = row(post+4,s,t,q);
+                q = row(post+8,s,t,q);
+                s = u;
+                t = vPost;
+            }
+            if (q != 0) { s /= q; t /= q; }
+            generated[j] = {s,t};
+        }
+        for (unsigned j=0; j<stages; ++j) v.uv[j] = generated[state.tev.stages[j][2]];
+        if (primitive == 0x90) vertices.push_back(v);
+        else if (primitive == 0x80) {
+            if (i%4 == 0) first = v;
+            if (i%4 >= 2) vertices.insert(vertices.end(), {first,prev,v});
+        } else if (primitive == 0xA0) {
+            if (i == 0) first = v;
+            if (i >= 2) vertices.insert(vertices.end(), {first,prev,v});
+        } else if (i >= 2) {
+            if (i & 1) vertices.insert(vertices.end(), {prev,before,v});
+            else vertices.insert(vertices.end(), {before,prev,v});
+        }
+        before = prev;
+        prev = v;
+    }
+    renderer_.DrawTriangles(vertices,state);
 }
 }

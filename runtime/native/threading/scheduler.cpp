@@ -7,6 +7,7 @@
 #include "runtime/threading/continuations.h"
 #include "runtime/devices/interrupts.h"
 #include "runtime/devices/video_si.h"
+#include "runtime/devices/wpad.h"
 #include "runtime/services/ios_bridge.h"
 #include <bit>
 #include <chrono>
@@ -159,6 +160,7 @@ extern "C" void KirbySelectThread(CpuContext* cpu) {
         cpu->msr |= 0x8000;
         while (!Memory::Read32(C::RunQueueBits)) {
             key::runtime::DrainIosCompletions(cpu);
+            key::runtime::PollWpad(*cpu);
             key::runtime::DispatchAlarm(*cpu, C::IdleContext, C::SelectThread + 0x150);
             key::runtime::DispatchInterrupt(*cpu, C::IdleContext, C::SelectThread + 0x150);
             if (std::chrono::steady_clock::now() >= deadline)

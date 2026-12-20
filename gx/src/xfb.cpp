@@ -5,7 +5,7 @@
 
 namespace key::gx {
 XfbCopy XfbCopy::Decode(const std::array<uint32_t, 256>& bp, uint32_t control) {
-    if (!(control & 0x4000)) throw std::runtime_error("GX texture-copy destination adapter is not implemented");
+    if (!(control & 0x4000)) throw std::runtime_error("Expected a GX display copy");
     if (control & ((3u << 7) | (3u << 12) | (1u << 9)))
         throw std::runtime_error("GX display-copy gamma, field or half-scale mode is not implemented");
     const auto width = (bp[0x4A] & 0x3FF) + 1, height = ((bp[0x4A] >> 10) & 0x3FF) + 1;
@@ -63,6 +63,43 @@ TextureCopy TextureCopy::Decode(const std::array<uint32_t,256>& bp, uint32_t con
         throw std::runtime_error("GX texture-copy destination overflows physical memory");
     return {address,format,x,y,sw,sh,width,height,rowBytes,stride,rows,uint32_t(bytes)};
 }
+
+void TextureCopy::WriteRgba8(std::span<const uint8_t> efb, uint32_t efbWidth, uint32_t efbHeight,
+                             bool hasAlpha, std::span<uint8_t> destination) const {
+    if (format != 6 || !width || !height || width > 1024 || height > 1024 ||
+        rowBytes != ((width + 3) / 4) * 64 || rows != (height + 3) / 4 ||
+        (rows > 1 && stride < rowBytes) || uint64_t(rows - 1) * stride + rowBytes > destination.size())
+        throw std::runtime_error("Invalid RGBA8 texture-copy destination");
+    const unsigned scale = sourceWidth == width ? 1 : 2;
+    if (sourceWidth / scale != width || sourceHeight / scale != height ||
+        uint64_t(x) + sourceWidth > efbWidth || uint64_t(y) + sourceHeight > efbHeight ||
+        uint64_t(efbWidth) * efbHeight > efb.size() / 4)
+        throw std::runtime_error("Invalid RGBA8 texture-copy source");
+
+    // Validate both spans before the first store. Half scale averages one
+    // 2x2 block per texel. Repeat the edge inside a partial 4x4 tile.
+    for (unsigned ty = 0; ty < rows; ++ty) {
+        auto* row = destination.data() + size_t(ty) * stride;
+        for (unsigned tx = 0; tx < rowBytes / 64; ++tx) {
+            auto* tile = row + tx * 64;
+            for (unsigned i = 0; i < 16; ++i) {
+                const auto sx = x + scale * std::min(tx * 4 + i % 4, width - 1);
+                const auto sy = y + scale * std::min(ty * 4 + i / 4, height - 1);
+                const auto* p = efb.data() + (size_t(sy) * efbWidth + sx) * 4;
+                const auto channel = [&](unsigned c) -> uint8_t {
+                    if (scale == 1) return p[c];
+                    const auto* q = p + size_t(efbWidth) * 4;
+                    return (p[c] + p[c+4] + q[c] + q[c+4] + 2) / 4;
+                };
+                tile[2*i] = hasAlpha ? channel(3) : 255;
+                tile[2*i+1] = channel(0);
+                tile[2*i+32] = channel(1);
+                tile[2*i+33] = channel(2);
+            }
+        }
+    }
+}
+
 template<bool Linear>
 static std::vector<uint8_t> Encode(const XfbCopy& c, std::span<const uint8_t> input) {
     if (!c.width || !c.height || c.width > 1024 || c.height > 1024 || (c.width & 1) ||
