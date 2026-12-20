@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "runtime/gx_capture.h"
-#include "guest_abi/gx_fifo.h"
+#include "guest_abi/guest_abi.h"
+#include "runtime/memory.h"
 #include "gx/d3d11_renderer.h"
 #include <algorithm>
 #include <filesystem>
@@ -11,9 +12,36 @@
 #include <string_view>
 
 namespace {
-std::array<uint8_t, 256> ram{};
-uint8_t* Resolve(uint32_t address, uint32_t size) {
-    return uint64_t(address) + size <= ram.size() ? ram.data() + address : nullptr;
+constexpr uint32_t Draw = 0x80000040, Flush = 0x80000060;
+
+// Hand-written guest bodies use the same Win64 entry / SysV body contract
+// as the translator. r3 holds the write pipe and r4 selects the failing frame.
+MKW_TRANSLATED_ENTRY(SyntheticDraw)
+MKW_DECLARE_TRANSLATED_BODY(SyntheticDraw) {
+    PPC_WriteSpr(921, 0x0C008000);
+    Memory::Write16(0xCC000024, 32);
+    Memory::Write32(0xCC003010, 32);
+    Memory::Write16(0xCC000002, 0x11);
+
+    // A 64-byte ring and a separate list written through the cached alias.
+    MemoryInline::FlatWriteRam32(0x80000080, 0x08500000);
+    MemoryInline::FlatWriteRam32(0x80000084, 0x22000870);
+    MemoryInline::FlatWriteRam32(0x80000088, 0x00016008);
+    GX_HLE_FIFO_WriteCommand(0x40, 128, 32);
+    const auto pipe = ctx->gpr[3];
+    MemoryInline::FlatWrite8(pipe, 0x90);
+    MemoryInline::FlatWrite16(pipe, 3);
+    for (auto xy : {std::array{-0.8f,-0.8f}, std::array{0.8f,-0.8f}, std::array{0.f,0.8f}}) {
+        MemoryInline::FlatWriteFloat32(pipe, xy[0]);
+        MemoryInline::FlatWriteFloat32(pipe, xy[1]);
+        MemoryInline::FlatWrite32(pipe, 0xFF4000FF);
+    }
+}
+
+MKW_TRANSLATED_ENTRY(SyntheticFlush)
+MKW_DECLARE_TRANSLATED_BODY(SyntheticFlush) {
+    Memory::Write64(ctx->gpr[3], ctx->gpr[4] ? 0x6152000000000000ull : 0);
+    Memory::Write64(ctx->gpr[3], 0);
 }
 void Check(bool ok, const char* reason) {
     if (!ok) throw std::runtime_error(reason);
@@ -24,34 +52,22 @@ constexpr unsigned width = 65, height = 63;
 void Run(key::gx::D3D11Renderer& renderer, bool injectBp, bool save) {
     const auto submit = [&](auto packet, const auto& layout) { renderer.Submit(packet, layout); };
     std::stringstream capture;
-    key::runtime::GxRecorder recorder(capture, Resolve, submit);
+    Memory::Init(256);
+    key::runtime::GxRecorder recorder(capture, key::runtime::ResolveGuestRam, submit);
     const auto& cp = recorder.Processor();
     auto& fifo = key::runtime::GraphicsFifo();
     fifo.Reset();
-    fifo.SetWritePipeAddress(0x0C008000);
-    fifo.Configure(Resolve, [&](auto bytes) { recorder.Feed(bytes); });
-    // One 64-byte ring and a separate 32-byte display list containing VCD/VAT writes.
-    fifo.Write16(0xCC000024, 32);
-    fifo.Write32(0xCC003010, 32);
-    fifo.Write16(0xCC000002, 0x11);
-    constexpr uint8_t list[]{0x08,0x50,0,0,0x22,0, 0x08,0x70,0,1,0x60,8};
-    std::copy(std::begin(list), std::end(list), ram.begin()+128);
+    fifo.Configure(key::runtime::ResolveGuestRam, [&](auto bytes) { recorder.Feed(bytes); });
     renderer.Clear({0,0,1,1});
-    GX_HLE_FIFO_WriteCommand(0x40,128,32);
-    GX_HLE_FIFO_Write8(0x90);
-    GX_HLE_FIFO_Write16(3);
-    for (auto xy : {std::array{-0.8f,-0.8f}, std::array{0.8f,-0.8f}, std::array{0.f,0.8f}}) {
-        GX_HLE_FIFO_WriteFloat(xy[0]);
-        GX_HLE_FIFO_WriteFloat(xy[1]);
-        GX_HLE_FIFO_Write32(0xFF4000FF);
-    }
+    CpuContext cpu{};
+    cpu.gpr[3] = 0xCC008000;
+    cpu.gpr[4] = injectBp;
+    InvokeDirectCpu<Draw>(&cpu);
     Check(fifo.ConsumedBursts() == 1 && cp.Stream().PendingBytes() == 23 && cp.Stats().draws == 0,
           "Draw must wait for the second burst");
-    std::array<uint8_t,16> padding{};
-    if (injectBp) padding = {0x61,0x52,0,0,0};
     std::string failure;
     try {
-        GX_HLE_FIFO_WriteBurst(padding.data(), static_cast<uint32_t>(padding.size()));
+        InvokeIndirectCpu(Flush, &cpu);
         recorder.Finish();
     } catch (const std::runtime_error& error) {
         if (!injectBp) throw;
@@ -71,6 +87,7 @@ void Run(key::gx::D3D11Renderer& renderer, bool injectBp, bool save) {
           cp.Stats().draws == 1 && cp.Stats().vertices == 3,
           "Wrong packet boundaries or counters");
     fifo.Reset();
+    Memory::Reset();
     const auto pixels = renderer.ReadRgba8();
     const auto center = (width * (height/2) + width/2) * 4;
     constexpr uint8_t orange[]{255,64,0,255}, blue[]{0,0,255,255};
@@ -84,7 +101,6 @@ void Run(key::gx::D3D11Renderer& renderer, bool injectBp, bool save) {
         file.close();
         Check(bool(file), "Could not save synthetic capture");
     }
-    ram.fill(0);
     renderer.Clear({0,0,1,1});
     std::string replayFailure;
     try {
@@ -119,6 +135,14 @@ int main(int argc, char** argv) {
         }
         const bool save = arg + 1 == argc && std::string_view(argv[arg]) == "--capture";
         Check(save || arg == argc, "Usage: runtime_dx11_test [--hardware] [--capture | --replay FILE]");
+        const BulkTranslatedFunctionRecord functions[]{
+            {Draw, "draw", SyntheticDraw, FunctionKind::BaseTranslated, true, 0,
+             0, 0, false, MKW_TRANSLATED_BODY_POINTER(SyntheticDraw)},
+            {Flush, "flush", SyntheticFlush, FunctionKind::BaseTranslated, true, 0,
+             0, 0, false, MKW_TRANSLATED_BODY_POINTER(SyntheticFlush)}
+        };
+        RegisterBulkTranslatedFunctions(functions, std::size(functions));
+        TranslatedFunctionRegistry::Finalize();
         Run(renderer, false, save);
         Run(renderer, true, save);
     } catch (const std::exception& error) {

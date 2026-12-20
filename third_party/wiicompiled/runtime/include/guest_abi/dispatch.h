@@ -2,7 +2,9 @@
 
 #include "guest_abi/cpu_context.h"
 #include "guest_abi/exec_guard.h"
+#if !defined(WIICOMPILED_CHECKED_HOST)
 #include "guest_abi/guest_region.h"
+#endif
 #include "isa/ppc_isa_config.h"
 #include "isa/ppc_isa_cr.h"
 
@@ -20,6 +22,11 @@ namespace RuntimeCrash {
 class IndirectDispatchSite;
 inline void InvokeIndirectCpu(uint32_t target, CpuContext* ctx, IndirectDispatchSite* site = nullptr);
 
+#if defined(WIICOMPILED_CHECKED_HOST)
+// No title-specific region mapping, call filters or native replacements.
+inline bool HasRuntimeCallOptions(uint32_t) { return false; }
+inline void ApplyRuntimeCallOptions(uint32_t, CpuContext*) {}
+#else
 uint32_t FilterScnRendererPathMaskOption(uint32_t pathMask) noexcept;
 
 // Some game-facing runtime options alter arguments at well-defined ABI
@@ -40,6 +47,8 @@ inline void ApplyRuntimeCallOptions(uint32_t target, CpuContext* ctx) {
         ctx->gpr[4] = FilterScnRendererPathMaskOption(ctx->gpr[4]);
     }
 }
+
+#endif
 
 // Persistent per-thread CPU context used across translated function calls.
 CpuContext& GetPersistentCpuContext();
@@ -335,7 +344,11 @@ private:
 // the full guest register file instead of returning like a normal ABI call. It
 // can never be guarded.
 inline bool ShouldPreserveNonvolatileGprsForRawCpuCall(const TranslatedFunctionInfo* info) noexcept {
+#if defined(WIICOMPILED_CHECKED_HOST)
+    return info->kind == FunctionKind::Native;
+#else
     return info->kind == FunctionKind::Native && info->address != MKW_GADDR(801A1F58);
+#endif
 }
 
 inline uint32_t NonvolatileFprGuardMaskFor(const TranslatedFunctionInfo* info) noexcept {
@@ -395,7 +408,9 @@ struct IsPureTypedNativeCpuCall : std::false_type {};
 template <typename T>
 struct IsPureTypedNativeCpuCall<T, std::void_t<decltype(T::kPure)>> : std::bool_constant<T::kPure> {};
 
+#if !defined(WIICOMPILED_CHECKED_HOST)
 #include "guest_abi/native_cpu_calls.inc"
+#endif
 
 // Only the same pure native that wins InvokeDirectCpu may bypass CpuContext.
 template <uint32_t Target, typename... Args>
@@ -658,11 +673,15 @@ inline void DispatchKnownTranslatedCpuTargetStatic(CpuContext* cpu) {
     }
 }
 
+#if defined(WIICOMPILED_CHECKED_HOST)
+[[noreturn]] void ReportMissingCpuTarget(uint32_t target, CpuContext* cpu);
+#else
 [[noreturn]] inline void ReportMissingCpuTarget(uint32_t target, CpuContext* cpu) {
     // Centralized crash path: stderr diagnostics, heuristics, crash artifacts
     // in the run's log folder, popup, exit.
     RuntimeCrash::FatalMissingGuestTarget(target, cpu);
 }
+#endif
 
 template <uint32_t Target>
 inline const TranslatedFunctionInfo* ResolveDirectCpuTargetInfo() {

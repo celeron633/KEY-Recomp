@@ -6,4 +6,7 @@ CP, PI, PE and WPAR behavior references the Dolphin Emulator Project
 (GPL-2.0-or-later), db2afcbdf8f5175a6b8414d9f5e21c978775f651,
 VideoCommon/{CommandProcessor,PixelEngine}, Core/HW/{ProcessorInterface,GPFifo}
 and Core/PowerPC/Interpreter/Interpreter_SystemRegisters.cpp.
-GX_HLE_FIFO_Write* follows WiiCompiled's guest ABI, see ../third_party/wiicompiled/LICENSE.
+CPU dispatch, register access, memory helpers and GX_HLE_FIFO_Write* follow
+WiiCompiled at e91045b399c1bffae8f5859ef7eb747c254d95da, including adaptations
+from runtime/src/{abi_bridge,memory,ppc_helpers}.cpp.
+See ../third_party/wiicompiled/LICENSE and ../third_party/wiicompiled/README.md.

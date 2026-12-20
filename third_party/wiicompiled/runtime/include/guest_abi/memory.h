@@ -88,7 +88,13 @@ public:
         }
     }
 
+#if defined(WIICOMPILED_CHECKED_HOST)
+    // A synchronous FIFO consumer can throw a device error. Only mapping
+    // failures should become false; the original device error must propagate.
+    static bool TryWrite32(uint32_t addr, uint32_t value) {
+#else
     static bool TryWrite32(uint32_t addr, uint32_t value) noexcept {
+#endif
         try {
             Write32(addr, value);
             return true;

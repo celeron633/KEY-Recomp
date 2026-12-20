@@ -3,10 +3,15 @@
   "configurePresets": [
     {
       "name": "windows",
-      "displayName": "Windows x64",
-      "architecture": "x64",
-      "binaryDir": "${sourceDir}/build",
+      "displayName": "Windows x64 (LLVM-MinGW)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/llvm",
+      "environment": {
+        "PATH": "${sourceDir}/local/llvm-mingw/bin;$penv{PATH}"
+      },
       "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "x86_64-w64-mingw32-clang++",
+        "CMAKE_BUILD_TYPE": "Release",
         "BUILD_TESTING": "ON"
       }
     }
@@ -15,14 +20,13 @@
     {
       "name": "release",
       "configurePreset": "windows",
-      "configuration": "Release"
+      "jobs": 4
     }
   ],
   "testPresets": [
     {
       "name": "release",
       "configurePreset": "windows",
-      "configuration": "Release",
       "output": {
         "outputOnFailure": true
       },

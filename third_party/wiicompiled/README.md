@@ -11,7 +11,16 @@
 
 本地改动将六个 `GX_HLE_FIFO_Write*` 声明从 `guest_abi/memory_access.h` 拆到 [guest_abi/gx_fifo.h](runtime/include/guest_abi/gx_fifo.h)，原头文件包含它。升级时保留此接口并核对调用约定。项目专用实现放在根目录的 [runtime](../../runtime/README.md) 和 [gx](../../gx/README.md)。
 
-根构建只通过 `wiicompiled_abi` 引用头文件。当前验证不编译 .NET 翻译器，也不引入上游游戏工程、主机运行时或图形子模块。参见[构建说明](../../docs/build/README.md)。
+## 带检查的主机适配
+
+`wiicompiled_abi` 统一定义 `WIICOMPILED_CHECKED_HOST`。当前验证编译 guest ABI，由 [runtime](../../runtime/README.md) 提供主机实现。构建不引入上游游戏工程或图形子模块。参见[CPU 与访存](../../docs/architecture/cpu.md)。
+
+| 本地改动 | 目的 |
+| --- | --- |
+| [dispatch.h](runtime/include/guest_abi/dispatch.h) | 关闭上游游戏专用的地址映射、调用参数过滤和原生替换。缺失目标交给主机报告 |
+| [flat_memory.h](runtime/include/guest_abi/flat_memory.h) | 令 `RequiresCheckedAccess()` 返回真，避免使用尚未映射的 4 GiB 地址区 |
+| [memory_access.h](runtime/include/guest_abi/memory_access.h) | 使已证明为 RAM 的写入及其位移形式也遵循检查模式 |
+| [memory.h](runtime/include/guest_abi/memory.h) | 允许 `TryWrite32` 传播同步设备异常，地址错误仍返回 false |
 
 ## 更新源码
 

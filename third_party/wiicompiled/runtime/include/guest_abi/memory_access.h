@@ -806,6 +806,8 @@ MKW_MEMORY_FORCE_INLINE T FlatLoad(uint32_t address) {
 
 template <typename T>
 MKW_MEMORY_FORCE_INLINE void FlatStore(uint32_t address, T value) {
+    // Proven-RAM stores also reach this helper without a flat mapping.
+    if (GuestFlat::RequiresCheckedAccess()) return WriteGuestScalar(address, value);
     const T swapped = MaybeByteSwap(value);
     std::memcpy(MKW_FLAT_GUEST_BASE + address, &swapped, sizeof(T));
 }
@@ -1109,6 +1111,7 @@ MKW_MEMORY_FORCE_INLINE T FlatLoadD(uint32_t base) {
 
 template <typename T, int32_t D>
 MKW_MEMORY_FORCE_INLINE void FlatStoreD(uint32_t base, T value) {
+    if (GuestFlat::RequiresCheckedAccess()) return WriteGuestScalar(FlatDispAddress<D>(base), value);
     const T swapped = MaybeByteSwap(value);
     std::memcpy(FlatDispHost<D>(base), &swapped, sizeof(T));
 }

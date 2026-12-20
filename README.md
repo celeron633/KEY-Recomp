@@ -1,14 +1,14 @@
 # KEY-Recomp
 
-Kirby’s Epic Yarn（美版 RK5E01）的 Windows x64 原生重编译项目。当前已用合成 FIFO 验证 Direct3D 11 离屏渲染、采集和回放，尚未接入游戏启动。
+Kirby’s Epic Yarn（美版 RK5E01）的 Windows x64 原生重编译项目。已用合成函数验证 WiiCompiled CPU 分发、访存、MMIO、FIFO 和 Direct3D 11 离屏渲染与回放，尚未接入游戏启动。
 
-安装 Visual Studio C++ 桌面开发工具、Windows SDK 和 CMake 3.25+ 后，在仓库根目录运行
+按[构建说明](docs/build/README.md)准备 LLVM-MinGW、Ninja 和 CMake 3.25+ 后，在仓库根目录运行
 
 ```powershell
 cmake --workflow --preset verify
 ```
 
-该命令构建 `gx.lib` 和 `runtime.lib`，并运行 6 项测试。无需游戏文件或 Git 子模块。
+该命令在 `build/llvm/` 构建 `libgx.a` 和 `libruntime.a`，并运行 7 项测试。无需游戏文件或 Git 子模块。
 
 | 目录 | 用途 |
 | --- | --- |

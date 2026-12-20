@@ -11,7 +11,7 @@ git status -sb
 cmake --workflow --preset verify
 ```
 
-预期 6 项通过，静态库和测试程序在 `build/Release/`。见[构建说明](../build/README.md)和[显卡测试与样本回放](../testing/README.md)。
+预期 7 项通过，静态库和测试程序在 `build/llvm/`。见[LLVM-MinGW 构建说明](../build/README.md)和[显卡测试与样本回放](../testing/README.md)。
 
 ## 提交约定
 
@@ -33,10 +33,12 @@ git config --local core.hooksPath .githooks
 
 ## 第一段读什么代码
 
-从 [runtime/tests/dx11_fifo_test.cpp](../../runtime/tests/dx11_fifo_test.cpp) 的 `Run` 开始。它用 256 字节模拟内存把 FIFO、命令处理器和渲染器串起来。主机侧接口在 [key::runtime](../../runtime/include/runtime)，图形接口在 [key::gx](../../gx/include/gx)。
+从 [runtime/tests/dx11_fifo_test.cpp](../../runtime/tests/dx11_fifo_test.cpp) 的 `Run` 开始。它通过 `SyntheticDraw` 和 `SyntheticFlush` 用 256 字节模拟内存把 CPU、FIFO 和渲染器串起来。主机侧接口在 [key::runtime](../../runtime/include/runtime)，图形接口在 [key::gx](../../gx/include/gx)。
 
 | 想查什么 | 从哪里读 |
 | --- | --- |
+| CPU 上下文、注册表、间接分发和 SPR | [runtime/src/cpu.cpp](../../runtime/src/cpu.cpp) 和 [runtime/tests/cpu_test.cpp](../../runtime/tests/cpu_test.cpp) |
+| 内存别名、越界和 MMIO 分流 | [runtime/src/memory.cpp](../../runtime/src/memory.cpp) |
 | 翻译代码调用的六个写入函数 | [WiiCompiled 声明](../../third_party/wiicompiled/runtime/include/guest_abi/gx_fifo.h) → [runtime/src/gx_bridge.cpp](../../runtime/src/gx_bridge.cpp) |
 | FIFO 环形队列、断点和中断 | [runtime/src/gx_fifo.cpp](../../runtime/src/gx_fifo.cpp) |
 | 原始数据块、内存快照、展开命令和失败定位 | [runtime/src/gx_capture.cpp](../../runtime/src/gx_capture.cpp) 的 `GxRecorder` 与 `ReplayGxCapture` |
@@ -46,6 +48,6 @@ git config --local core.hooksPath .githooks
 
 ## 下一步从哪里开始
 
-先读[架构](../architecture/README.md)和[开发顺序](../roadmap/README.md)。下一步梳理 WiiCompiled 的 CPU 运行时依赖，用合成代码验证访存、MMIO 和 FIFO 接线。采集与回放沿用 `GxRecorder` 和 `ReplayGxCapture`。等游戏能通过 FIFO 正常运行，再测 SDK 热点。
+先读[CPU 与访存](../architecture/cpu.md)和[开发顺序](../roadmap/README.md)。下一步用翻译器生成的小样本核对注册表、辅助符号和调用约定。采集与回放沿用 `GxRecorder` 和 `ReplayGxCapture`。等游戏能通过 FIFO 正常运行，再测 SDK 热点。
 
 旧工程仅供对照，验收以本仓库的构建和测试为准。光盘数据、生成代码、存档和抓帧分别放在根目录的 `disc/`、`generated/`、`saves/` 和 `captures/`，本地配置放在 `local/`。这些目录都由[根目录忽略规则](../../.gitignore)排除。

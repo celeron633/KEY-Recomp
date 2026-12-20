@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "guest_abi/guest_abi.h"
+#include "runtime/gx_fifo.h"
+#include "runtime/memory.h"
+#include <iostream>
+#include <stdexcept>
+#include <string_view>
+
+namespace {
+void Check(bool ok, const char* reason) {
+    if (!ok) throw std::runtime_error(reason);
+}
+
+template<class E, class F>
+void Throws(F run, std::string_view expected) {
+    try { run(); }
+    catch (const E& e) {
+        if (std::string_view(e.what()).find(expected) != std::string_view::npos) return;
+        throw;
+    }
+    throw std::runtime_error("Expected failure was not reported");
+}
+
+constexpr uint32_t Outer = 0x80001000, Inner = 0x80001004;
+
+MKW_TRANSLATED_ENTRY(InnerBody)
+MKW_DECLARE_TRANSLATED_BODY(InnerBody) {
+    Check(TryGetCpuContext() == ctx && RecompMod::g_currentTranslatedExecutionAddress == Inner,
+          "Wrong context or indirect target");
+    Check(PPC_ReadSpr(8) == 0xDEAD && PPC_ReadSpr(9) == Inner, "SPR state lost");
+    ctx->fpr[15].raw = 11;
+    ctx->fpr[16].raw = 12;
+    PPC_WriteSpr(915, 7);
+    ctx->gpr[3] = MemoryInline::FlatRead32D<-4>(ctx->gpr[3]);
+}
+
+MKW_TRANSLATED_ENTRY(OuterBody)
+MKW_DECLARE_TRANSLATED_BODY(OuterBody) {
+    Check(g_mkwHostNiActive && TryGetCpuContext() == ctx, "FPSCR or active context missing");
+    PPC_WriteSpr(8, 0xDEAD);
+    PPC_WriteSpr(9, Inner);
+    InvokeIndirectCpu(ctx->ctr, ctx);
+    Check(RecompMod::g_currentTranslatedExecutionAddress == Outer &&
+          ctx->fpr[15].raw == 5 && ctx->fpr[16].raw == 12 && PPC_ReadSpr(915) == 7,
+          "Nested dispatch did not restore the selected registers");
+}
+
+void TestCpu() {
+    Check(!TranslatedFunctionRegistry::FindByAddressPtr(Inner), "Unexpected guest entry");
+    static RawDispatchRecord entries[]{
+        MKW_GUARDED_INDIRECT_RECORD(Inner, InnerBody, 1u << 15)
+    };
+    static const StaticIndirectDispatchPage page{0, 1};
+    static StaticIndirectDispatchSegment segments[256]{};
+    segments[0x80] = {&page, 1, 1};
+    static const StaticIndirectDispatchTable table{"synthetic", segments, entries, 1};
+    const StaticIndirectDispatchTableRegistrar indirect(&table);
+    const BulkTranslatedFunctionRecord records[]{
+        {Outer, "outer", OuterBody, FunctionKind::BaseTranslated, false, 1u << 16,
+         0, 0, false, MKW_TRANSLATED_BODY_POINTER(OuterBody)},
+        {Inner, "inner", InnerBody, FunctionKind::BaseTranslated, false, 1u << 15,
+         0, 0, false, MKW_TRANSLATED_BODY_POINTER(InnerBody)}
+    };
+    const BulkTranslatedFunctionRegistrar bulk(records, 2);
+    Throws<std::invalid_argument>([&] { RegisterBulkTranslatedFunctions(records, 1); }, "Duplicate");
+    Check(!TranslatedFunctionRegistry::FindRawByAddressPtr(Inner), "Published before Finalize");
+    segments[0x80].firstPage = 2;
+    Throws<std::invalid_argument>([] { TranslatedFunctionRegistry::Finalize(); }, "Stale");
+    Check(!TranslatedFunctionRegistry::IsLookupPublished(), "Published mismatched table");
+    segments[0x80].firstPage = 1;
+    entries[0].body = MKW_TRANSLATED_BODY_POINTER(OuterBody);
+    Throws<std::invalid_argument>([] { TranslatedFunctionRegistry::Finalize(); }, "Stale");
+    entries[0].body = MKW_TRANSLATED_BODY_POINTER(InnerBody);
+    TranslatedFunctionRegistry::Finalize();
+    Check(TranslatedFunctionRegistry::FindRawByAddressPtr(Inner) == entries, "Missing raw entry");
+    Throws<std::logic_error>([&] { RegisterBulkTranslatedFunctions(records, 1); }, "finalized");
+
+    CpuContext cpu{};
+    cpu.fpscr = 4;
+    cpu.gpr[3] = 0xC0000014;
+    cpu.fpr[15].raw = 5;
+    Memory::Write32(0x10, 0x12345678);
+    const auto saved = MkwGetHostFpControl();
+    InvokeDirectCpu<Outer>(&cpu);
+    Check(cpu.gpr[3] == 0x12345678 && cpu.fpr[16].raw == 0, "Bad return value or FPR guard");
+    cpu.gpr[3] = 0xDEAD0004;
+    Throws<Memory::AccessViolation>([&] { InvokeDirectCpu<Outer>(&cpu); }, "guest 0x80001004");
+    Check(!TryGetCpuContext() && RecompMod::g_currentTranslatedExecutionAddress == 0 &&
+          cpu.fpr[15].raw == 5 && cpu.fpr[16].raw == 0 && MkwGetHostFpControl() == saved,
+          "Failed call leaked guest state");
+    Throws<std::runtime_error>([&] { InvokeIndirectCpu(Inner + 1, &cpu); }, "0x80001005");
+    Throws<std::logic_error>([] { PPC_ReadSpr(8); }, "outside");
+}
+
+void TestRam() {
+    constexpr uint32_t page = MemoryInline::kPageSize;
+    Memory::Init(key::runtime::RamConfig(page + 16, 64));
+    MemoryInline::FlatWriteRam32D<1>(0x80000000, 0xAABBCCDD);
+    Check(Memory::Read8(1) == 0xAA && Memory::Read16(0xC0000002) == 0xBBCC &&
+          Memory::Read32(0x80000001) == 0xAABBCCDD, "MEM1 aliases or big endian");
+    Memory::Write64(0xD0000001, 0x0123456789ABCDEFull);
+    Check(Memory::Read32(0x10000001) == 0x01234567 &&
+          Memory::Read64(0x90000001) == 0x0123456789ABCDEFull &&
+          Memory::Read8(1) == 0xAA, "MEM2 alias or bank separation");
+
+    Memory::Write64(page - 3, 0xFFEEDDCCBBAA9988ull);
+    Check(Memory::Read64(0x80000000 + page - 3) == 0xFFEEDDCCBBAA9988ull,
+          "Cross-page access failed");
+    MemoryInline::FlatWriteFloat32(0x80000020, 1.0 + 0x1.8p-24);
+    Check(Memory::Read32(32) == 0x3F800000 && Memory::ReadFloat32(32) == 1.0f,
+          "stfs must use guest narrowing");
+    Memory::WriteFloat64(40, -2.5);
+    Check(Memory::ReadFloat64(40) == -2.5 && Memory::Read32(40) == 0xC0040000, "Double bits");
+
+    auto* range = MemoryInline::ResolveRangeHost(48, 0, 4, true, true);
+    MemoryInline::WriteResolved32(range, 0, 48, 17);
+    Check(!range && MemoryInline::ReadResolved32(range, 0, 48) == 17, "Checked range fallback");
+    Check(Memory::Contains(page + 15) && !Memory::Contains(page + 15, 2) &&
+          !Memory::Contains(1, SIZE_MAX) && !Memory::Contains(0, 0) &&
+          !key::runtime::ResolveGuestRam(UINT32_MAX, 2), "Invalid RAM span accepted");
+    Memory::Write8(page + 15, 0x55);
+    Check(!Memory::TryWrite32(page + 15, 0) && Memory::Read8(page + 15) == 0x55,
+          "Partial out-of-bounds write");
+    auto bad = key::runtime::RamConfig(64, 0);
+    bad.regions.back().sizeBytes = 32;
+    Throws<std::invalid_argument>([&] { Memory::Init(bad); }, "alias");
+    Check(Memory::Read8(page + 15) == 0x55, "Failed Init replaced RAM");
+}
+
+void TestDevices() {
+    constexpr uint32_t cp = 0xCC000000, pe = 0xCC001000, pi = 0xCC00300C, pipe = 0xCC008000;
+    auto& fifo = key::runtime::GraphicsFifo();
+    fifo.Reset();
+    key::runtime::Pixels() = {};
+    Memory::Init(64);
+    Check(!Memory::Contains(MemoryInline::kPageSize) && Memory::Read8(1) == 0, "Stale mapping");
+    Memory::Write16(cp + 0x24, 63);
+    Memory::Write32(pi + 4, 63);
+    Check(Memory::Read16(cp + 0x24) == 32 && Memory::Read32(pi + 4) == 32, "CP/PI masks");
+    Memory::Write16(pe + 10, 1);
+    key::runtime::Pixels().SetToken(0xABCD, true);
+    Check(key::runtime::Pixels().TokenInterrupt() && Memory::Read16(pe + 14) == 0xABCD, "PE token");
+    Memory::Write16(pe + 10, 5);
+    Check(!key::runtime::Pixels().TokenInterrupt(), "PE ACK");
+    uint32_t value = 7;
+    Check(!Memory::TryRead32(cp, value) && value == 7 && !Memory::TryWrite32(pe, 1) &&
+          !Memory::TryRead32(pipe, value) && !Memory::TryWrite32(0xCD000000, 1) &&
+          !key::runtime::ResolveGuestRam(cp, 2), "Bad MMIO width, register or RAM pointer");
+    Throws<Memory::AccessViolation>([&] { Memory::Write16(cp + 1, 0); }, "0xCC000001");
+    Throws<Memory::AccessViolation>([&] { Memory::Write8(pipe + 0x100, 1); }, "MMIO");
+    Throws<std::runtime_error>([&] { Memory::TryWrite32(pipe, 0); }, "SPR 921");
+    PPC_WriteSpr(921, 0x0C008001);
+    Check(PPC_ReadSpr(921) == 0x0C008000, "Wrong WPAR");
+    fifo.Configure(key::runtime::ResolveGuestRam);
+    Memory::Write32(pipe + 4, 0xAABBCCDD);
+    for (int i = 0; i < 27; ++i) Memory::Write8(pipe, 0);
+    Check(!fifo.Bursts(), "Short gather committed");
+    GX_HLE_FIFO_Write8(0x55);
+    Check(fifo.Bursts() == 1 && Memory::Read32(0) == 0xAABBCCDD &&
+          Memory::Read8(31) == 0x55 && Memory::Read32(pi + 8) == 32,
+          "Direct and MMIO writes did not share the gather pipe");
+    fifo.Reset();
+    Memory::Reset();
+    Check(!Memory::Contains(0) && !Memory::TryRead32(0, value), "Reset retained guest RAM");
+}
+
+}
+
+int main() {
+    try {
+        TestRam();
+        TestCpu();
+        TestDevices();
+        std::cout << "WiiCompiled guest dispatch, RAM, MMIO and gather passed\n";
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

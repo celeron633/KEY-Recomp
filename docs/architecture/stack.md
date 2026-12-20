@@ -6,8 +6,8 @@
 
 | 环节 | 选择 | 原因 |
 | --- | --- | --- |
-| 主机构建 | C++20、MSVC、Windows SDK、CMake、CTest | 用一个预设构建两个库并运行测试。完整翻译产物的编译兼容性待验证 |
-| 翻译与 ABI | [WiiCompiled 源码子集](../../third_party/wiicompiled/README.md) | 复用 PowerPC 翻译和调用约定。当前只编译依赖独立 FIFO 头的主机侧接口 |
+| 主机构建 | C++20、LLVM-MinGW、Ninja、CMake、CTest | 沿用 WiiCompiled 的 Windows x64 编译器和调用约定，使用一个验证预设 |
+| 翻译与 ABI | [WiiCompiled 源码子集](../../third_party/wiicompiled/README.md) | 已验证 CPU 上下文、直接与间接调用、带边界检查的访存和 GX 设备接线。完整翻译产物待验证 |
 | 渲染 | `gx`、Direct3D 11、功能级别 11_0 | GX 的顶点布局、混合、深度和纹理可映射到 D3D11 状态。当前用即时上下文顺序提交 |
 | 着色器 | HLSL Shader Model 5.0、D3DCompile | 直接编译顶点和像素着色器。当前只有固定颜色传递，TEV 纹理合成待实现 |
 | 验证 | WARP 软件设备和硬件显卡 | 自动测试用 WARP，显卡另跑同一组像素回读与回放检查 |
@@ -24,6 +24,6 @@
 
 ## 依赖约束
 
-KEY 构建直接使用 D3D11。Aurora 仅供行为对照，主构建不引入 WebGPU、Dawn 或 Vulkan。接入 CPU 运行时时按需引入 WiiCompiled 源文件，保持 `runtime/src/gx_bridge.cpp` 为 `GX_HLE_FIFO_Write*` 的唯一实现。
+KEY 构建直接使用 D3D11。Aurora 仅供行为对照，主构建不引入 WebGPU、Dawn 或 Vulkan。`wiicompiled_abi` 提供 guest 头文件及编译选项，`runtime/src/gx_bridge.cpp` 是 `GX_HLE_FIFO_Write*` 的唯一实现。
 
 SDL3 和 Dear ImGui 计划作为第三方依赖管理。
