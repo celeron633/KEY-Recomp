@@ -12,5 +12,5 @@ XFB coefficients and copy fields reference Dolphin Emulator Project
 VideoCommon/TextureConversionShader.cpp and BPMemory.h.
 GX cull modes, alpha comparisons and TEV scales also reference that
 revision's VideoCommon/BPMemory.h and VideoBackends/D3D/D3DState.cpp.
-XF light registers, normal transforms and channel arithmetic reference
+XF light registers, normal transforms, texture generation and channel arithmetic reference
 VideoCommon/{XFMemory.h,LightingShaderGen.cpp,VertexShaderGen.cpp} there.

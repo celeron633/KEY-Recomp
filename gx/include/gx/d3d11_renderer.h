@@ -11,7 +11,8 @@ struct ScreenVertex {
     float x, y;
     std::array<uint8_t,4> rgba;
     float z;
-    std::array<std::array<float,2>,MaxTevStages> uv;
+    // Keep Q through interpolation for projected textures.
+    std::array<std::array<float,3>,MaxTevStages> stq;
 };
 
 struct GpuTexture;

@@ -18,7 +18,7 @@
 cmake --workflow --preset verify
 ```
 
-根目录的 `CMakePresets.json` 依次配置 Windows x64、编译 Release 并运行 [26 项测试](../testing/README.md)。产物在 `build/llvm/`，包括 `libgx.a`、`libruntime.a` 和测试程序。
+根目录的 `CMakePresets.json` 依次配置 Windows x64、编译 Release 并运行 [27 项测试](../testing/README.md)。产物在 `build/llvm/`，包括 `libgx.a`、`libruntime.a` 和测试程序。
 
 ## 本地游戏构建
 
@@ -46,7 +46,7 @@ cmake --workflow --preset game
 | --- | --- | --- |
 | 方向键 | 横握方向 | 选择菜单项 |
 | 空格 | 2 | 确认、推进对话 |
-| Ctrl | 1 | 返回 |
+| Ctrl | 1 | 菜单返回、甩出毛线。按住可卷起敌人，再按投掷 |
 | Enter | ＋ | 打开跳过动画的确认框 |
 | Tab | － | 由游戏决定 |
 | X / Z | A / B | 由游戏决定 |

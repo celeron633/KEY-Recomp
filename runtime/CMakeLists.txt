@@ -1,4 +1,4 @@
-add_library(runtime STATIC src/cpu.cpp src/ppc_helpers.cpp src/ppc_quantized.cpp
+add_library(runtime STATIC src/cpu.cpp src/ppc_helpers.cpp src/ppc_quantized.cpp src/crash_report.cpp
     src/memory.cpp src/boot_memory.cpp src/gx_fifo.cpp src/gx_bridge.cpp src/gx_capture.cpp
     src/boot/clock.cpp src/devices/audio_dma.cpp src/devices/ax_mailbox.cpp src/devices/dsp.cpp src/devices/interrupts.cpp
     src/devices/ipl.cpp src/devices/video_si.cpp src/devices/wpad.cpp src/services/disc.cpp src/services/es_metadata.cpp
@@ -11,6 +11,10 @@ if(BUILD_TESTING)
     add_executable(runtime_cpu_test tests/cpu_test.cpp)
     target_link_libraries(runtime_cpu_test PRIVATE runtime)
     add_test(NAME runtime.cpu COMMAND runtime_cpu_test)
+
+    add_executable(runtime_crash_report_test tests/crash_report_test.cpp)
+    target_link_libraries(runtime_crash_report_test PRIVATE runtime)
+    add_test(NAME runtime.crash_report COMMAND runtime_crash_report_test)
 
     add_executable(runtime_boot_memory_test tests/boot_memory_test.cpp)
     target_link_libraries(runtime_boot_memory_test PRIVATE runtime)

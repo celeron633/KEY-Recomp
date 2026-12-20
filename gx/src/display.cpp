@@ -14,6 +14,10 @@ using Bytes = std::span<const uint8_t>;
 using Color = std::array<float,4>;
 unsigned Word(const uint8_t* p) { return (unsigned(p[0])<<8) | p[1]; }
 
+unsigned TextureMatrix(uint32_t low, uint32_t high, unsigned index) {
+    return (index < 4 ? low >> (6+index*6) : high >> ((index-4)*6)) & 63;
+}
+
 Color Register(const uint32_t* pair) {
     const auto number = [](unsigned v) { return float(int((v & 2047) ^ 1024) - 1024) / 255; };
     return {number(pair[0]), number(pair[1] >> 12), number(pair[1]), number(pair[0] >> 12)};
@@ -171,6 +175,44 @@ Display::Display(D3D11Renderer& renderer, Callbacks callbacks)
     renderer_.Clear({0,0,0,1});
 }
 
+std::string Display::DescribeState() const {
+    const auto generators = bp_[0] & 15;
+    const auto stages = 1 + ((bp_[0] >> 10) & 15);
+    std::string out = std::format(
+        "BP genmode={:06X} depth={:06X} blend={:06X} alpha_test={:06X} pixel_format={:06X} copy={:06X}\n"
+        "CP vcd={:08X}/{:08X} XF projection={:08X} matrix_index={:08X}/{:08X} dual={} texgens={} stages={}\n",
+        bp_[0], bp_[0x40], bp_[0x41], bp_[0xF3], bp_[0x43], bp_[0x52],
+        cp_[0x50], cp_[0x60], xf_[0x1026], xf_[0x1018], xf_[0x1019], xf_[0x1012], generators, stages);
+    for (unsigned i = 0; i < std::min(generators, 8u); ++i) {
+        const auto gen = xf_[0x1040+i];
+        const auto matrix = TextureMatrix(xf_[0x1018],xf_[0x1019],i);
+        out += std::format("texgen[{}] XF[0x{:04X}]=0x{:08X} type={} source={} matrix={} post=0x{:08X}\n",
+            i, 0x1040+i, gen, (gen>>4)&7, (gen>>7)&31, matrix, xf_[0x1050+i]);
+        for (unsigned k = 0; k < 3; ++k) {
+            const auto base = (matrix+k)*4;
+            out += std::format("  row[{}]={:08X} {:08X} {:08X} {:08X}", k, xf_[base], xf_[base+1],
+                               xf_[base+2], xf_[base+3]);
+            if (xf_[0x1012]) {
+                const auto post = 0x500 + ((xf_[0x1050+i]+k)&63)*4;
+                out += std::format(" post={:08X} {:08X} {:08X} {:08X}", xf_[post], xf_[post+1],
+                                   xf_[post+2], xf_[post+3]);
+            }
+            out += '\n';
+        }
+    }
+    for (unsigned i = 0; i < stages; ++i) {
+        const auto order = (bp_[0x28+i/2] >> (12*(i%2))) & 0xFFF;
+        out += std::format("tev[{}] color={:06X} alpha={:06X} order={:03X}", i, bp_[0xC0+2*i], bp_[0xC1+2*i], order);
+        if (order & 64) {
+            const auto unit = (order & 3) + (order & 4 ? 0x20 : 0);
+            out += std::format(" map={} coord={} image={:06X} address=0x{:08X} mode={:06X}",
+                               order&7, (order>>3)&7, bp_[0x88+unit], bp_[0x94+unit]<<5, bp_[0x80+unit]);
+        }
+        out += '\n';
+    }
+    return out;
+}
+
 void Display::Submit(Bytes packet, const VertexLayout& layout) {
     if (packet.empty()) throw std::invalid_argument("Missing GX command");
     const auto op = packet[0];
@@ -223,14 +265,20 @@ void Display::WriteBp(uint32_t word) {
     if (reg == 0x52) CopyEfb(value);
 }
 
+std::vector<uint8_t> Display::TakeLastFrame() {
+    return std::move(lastFrame_);
+}
+
 void Display::CopyEfb(uint32_t control) {
     const auto width = renderer_.Width(), height = renderer_.Height();
     if (control & 0x4000) {
         const auto copy = XfbCopy::Decode(bp_, control);
         if (bp_[0x49] || copy.width != width || copy.height != height)
             throw std::runtime_error("Display copy must cover the render target");
-        callbacks_.copy(copy, renderer_.ReadRgba8());
+        auto frame = renderer_.ReadRgba8();
+        callbacks_.copy(copy, frame);
         renderer_.Present();
+        lastFrame_ = std::move(frame);
     } else {
         const auto pixelFormat = bp_[0x43] & 7;
         const auto copy = TextureCopy::Decode(bp_, control, pixelFormat == 3);
@@ -356,29 +404,37 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
             if (mode) uv[j] = vector(4+j,mode,formats[j],1+(formats[j]&1));
         }
         if (p != end) throw std::runtime_error("GX vertex stride mismatch");
-        std::array<std::array<float,2>,8> generated{};
+        std::array<Vec3,8> generated{};
         for (unsigned j=0; j<generators; ++j) {
             const auto generator = xf_[0x1040+j];
+            const unsigned type = (generator >> 4) & 7;
             const unsigned source = (generator >> 7) & 31;
-            if (source != 1 && (source < 5 || source > 12))
-                throw std::runtime_error("Unsupported GX texture coordinate generator");
-            const auto& coords = source == 1 ? normal : uv[source-5];
-            const auto base = ((j < 4 ? xf_[0x1018] >> (6+j*6) : xf_[0x1019] >> ((j-4)*6)) & 63)*4;
+            if (type != 0 || (source > 1 && (source < 5 || source > 12)))
+                throw std::runtime_error(std::format(
+                    "Unsupported GX texgen[{}] XF[0x{:04X}]=0x{:08X} type={} source={}",
+                    j, 0x1040+j, generator, type, source));
+            // Geometry texgen uses the original position, not the vertex
+            // transformed for the screen. The selected XF matrix applies once.
+            const auto& coords = source == 0 ? xyz : source == 1 ? normal : uv[source-5];
+            const auto base = TextureMatrix(xf_[0x1018],xf_[0x1019],j)*4;
             const float z = (generator & 4) ? coords[2] : 1;
             float s = row(base,coords[0],coords[1],z), t = row(base+4,coords[0],coords[1],z);
             float q = (generator & 2) ? row(base+8,coords[0],coords[1],z) : 1;
             if (xf_[0x1012]) {
-                const auto post = 0x500 + (xf_[0x1050+j]&63)*4;
-                const auto u = row(post,s,t,q);
-                const auto vPost = row(post+4,s,t,q);
-                q = row(post+8,s,t,q);
-                s = u;
-                t = vPost;
+                const auto post = xf_[0x1050+j];
+                Vec3 input{s,t,q};
+                if (post & 0x100) input = Unit(input);
+                for (unsigned k=0; k<3; ++k)
+                    generated[j][k] = row(0x500 + ((post+k)&63)*4, input[0], input[1], input[2]);
+            } else {
+                generated[j] = {s,t,q};
             }
-            if (q != 0) { s /= q; t /= q; }
-            generated[j] = {s,t};
+            if (!generated[j][2]) {
+                for (unsigned k=0; k<2; ++k)
+                    generated[j][k] = std::clamp(generated[j][k]*0.5f,-1.f,1.f);
+            }
         }
-        for (unsigned j=0; j<stages; ++j) v.uv[j] = generated[state.tev.stages[j][2]];
+        for (unsigned j=0; j<stages; ++j) v.stq[j] = generated[state.tev.stages[j][2]];
         if (primitive == 0x90) vertices.push_back(v);
         else if (primitive == 0x80) {
             if (i%4 == 0) first = v;

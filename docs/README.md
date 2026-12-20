@@ -13,6 +13,6 @@ Windows x64 · Kirby’s Epic Yarn（KEY）· 美版 RK5E01
 | [技术选型](architecture/stack.md) | 已采用和待接入的组件、选择理由 |
 | [编译](build/README.md) | 工具链、第三方依赖和根目录构建 |
 | [WiiCompiled](../third_party/wiicompiled/README.md) | 源码范围、固定版本、FIFO 接口差异和更新步骤 |
-| [测试](testing/README.md) | 自动测试和硬件验证 |
+| [测试](testing/README.md) | 自动测试、硬件验证和[运行时错误报告](testing/README.md#运行时错误报告) |
 | [帧耗时](testing/performance.md) | 帧日志、Patch Castle 实测和旧工程优化对照 |
 | [路线图](roadmap/README.md) | 已验证的游戏流程、图形限制和后续里程碑 |

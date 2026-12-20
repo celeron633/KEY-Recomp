@@ -22,6 +22,7 @@
 | DOL 段、低内存和重置后装载 | [boot_memory.cpp](../../runtime/src/boot_memory.cpp) 和 [boot_memory_test.cpp](../../runtime/tests/boot_memory_test.cpp) |
 | 翻译代码调用的六个写入函数 | [WiiCompiled 声明](../../third_party/wiicompiled/runtime/include/guest_abi/gx_fifo.h) → [runtime/src/gx_bridge.cpp](../../runtime/src/gx_bridge.cpp) |
 | FIFO 环形队列、断点和中断 | [runtime/src/gx_fifo.cpp](../../runtime/src/gx_fifo.cpp) |
+| 报错现场、符号化和调用栈 | [crash_report.cpp](../../runtime/src/crash_report.cpp) 和 [运行时错误报告](../testing/README.md#运行时错误报告) |
 | 原始数据块、内存快照、展开命令和失败定位 | [runtime/src/gx_capture.cpp](../../runtime/src/gx_capture.cpp) 的 `GxRecorder` 与 `ReplayGxCapture` |
 | 半包、显示列表和顶点步长 | [gx/src/gx_stream.cpp](../../gx/src/gx_stream.cpp) → [gx/src/command_processor.cpp](../../gx/src/command_processor.cpp) |
 | 游戏绘制状态与 DX11 | [display.cpp](../../gx/src/display.cpp) 和 [d3d11_renderer.cpp](../../gx/src/d3d11_renderer.cpp) |

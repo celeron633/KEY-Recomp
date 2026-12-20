@@ -2,6 +2,7 @@
 #pragma once
 #include "gx/d3d11_renderer.h"
 #include "gx/xfb.h"
+#include <string>
 #include <unordered_map>
 
 namespace key::gx {
@@ -17,6 +18,9 @@ public:
     };
     Display(D3D11Renderer& renderer, Callbacks callbacks);
     void Submit(std::span<const uint8_t> packet, const VertexLayout& layout);
+    // Format only on failure, while the FIFO consumer still owns the state.
+    std::string DescribeState() const;
+    std::vector<uint8_t> TakeLastFrame();
 private:
     void WriteBp(uint32_t word);
     void CopyEfb(uint32_t control);
@@ -35,6 +39,7 @@ private:
     std::array<uint32_t,0x1058> xf_{};
     std::array<uint32_t,16> tev_{};
     std::vector<uint8_t> palette_, valid_;
+    std::vector<uint8_t> lastFrame_;
     std::unordered_map<uint32_t,CachedImage> images_;
     size_t cachedBytes_{};
 };

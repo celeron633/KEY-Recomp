@@ -4,6 +4,7 @@
 #include "runtime/boot_memory.h"
 #include "runtime/boot/clock.h"
 #include "runtime/cpu.h"
+#include "runtime/crash_report.h"
 #include "runtime/devices/ax_mailbox.h"
 #include "runtime/devices/interrupts.h"
 #include "runtime/devices/video_si.h"
@@ -26,6 +27,13 @@
 #include <fstream>
 #include <iostream>
 #include <string_view>
+
+// The generated game target already links this sorted guest address map.
+extern "C" {
+extern const uint32_t kGuestMapSymbolCount;
+extern const uint32_t kGuestMapSymbolAddresses[];
+extern const char* const kGuestMapSymbolNames[];
+}
 
 namespace {
 using namespace key::runtime;
@@ -137,13 +145,14 @@ struct Window {
     ~Window() { if (hwnd) DestroyWindow(hwnd); }
 };
 
-void SaveFrame(const key::gx::XfbCopy& copy, std::span<const uint8_t> rgba) {
-    fs::create_directories("captures");
-    std::ofstream out("captures/boot.bmp", std::ios::binary);
+void SaveFrame(const fs::path& path, unsigned width, unsigned height, std::span<const uint8_t> rgba) {
+    if (rgba.size() != size_t(width)*height*4) throw std::runtime_error("Invalid frame size");
+    fs::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary);
     BITMAPINFOHEADER info{};
     info.biSize = sizeof(info);
-    info.biWidth = copy.width;
-    info.biHeight = -LONG(copy.height);
+    info.biWidth = width;
+    info.biHeight = -LONG(height);
     info.biPlanes = 1;
     info.biBitCount = 32;
     BITMAPFILEHEADER file{};
@@ -197,7 +206,35 @@ struct FrameLog {
     }
 };
 
-void Run(CpuContext& cpu, const Options& options) {
+struct Diagnostics {
+    CrashReport report{GuestSymbols{{kGuestMapSymbolAddresses,kGuestMapSymbolCount},
+                                    {kGuestMapSymbolNames,kGuestMapSymbolCount}}};
+    std::string gx;
+    std::vector<uint8_t> lastFrame;
+    unsigned width{}, height{};
+
+    void Save(const CpuContext& cpu, const Options& options, std::string_view reason) const noexcept {
+        try {
+            auto text = report.Format(cpu, reason);
+            text += std::format("\n[Session]\ntest_profile={} frames_limit={} vsync={} frame_log={}\n"
+                                "DSP init={} IOS callbacks={} IRQ={} switches={} FIFO bursts={} consumed={}\n",
+                options.testProfile,options.frames,options.vsync,options.frameLog,Interrupts().Dsp().InitCount(),
+                CompletedIosCallbacks(),DeliveredInterrupts(),ThreadStackSwitches(),GraphicsFifo().Bursts(),
+                GraphicsFifo().ConsumedBursts());
+            auto path = report.Save("captures/crashes", text + gx);
+            std::cerr << "[key] Crash report: " << path.string() << '\n';
+            if (!lastFrame.empty()) {
+                path.replace_extension(".bmp");
+                SaveFrame(path,width,height,lastFrame);
+                std::cerr << "[key] Last complete frame: " << path.string() << '\n';
+            }
+        } catch (const std::exception& e) {
+            std::cerr << "[key] Cannot save crash diagnostics: " << e.what() << '\n';
+        }
+    }
+};
+
+void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     const unsigned limit = options.frames;
     const fs::path root = "disc/DATA";
     TranslatedFunctionRegistry::Finalize();
@@ -225,7 +262,7 @@ void Run(CpuContext& cpu, const Options& options) {
             auto pixels = key::gx::EncodeLinearXfb(copy, rgba);
             std::ranges::copy(pixels, dst);
             ++frames;
-            if (frames == limit) SaveFrame(copy, rgba);
+            if (frames == limit) SaveFrame("captures/boot.bmp",copy.width,copy.height,rgba);
         },
         .token = [](uint16_t token, bool irq) { Pixels().SetToken(token, irq); },
         .finish = [] { Pixels().Finish(); },
@@ -237,20 +274,29 @@ void Run(CpuContext& cpu, const Options& options) {
         }
     });
     key::gx::CommandProcessor cp(read, [&](auto packet, const auto& vat) {
-        if (!options.frameLog || packet[0] != 0x61 || packet[1] != 0x52)
-            return display.Submit(packet, vat);
-        const auto previous = frames;
-        const auto start = FrameLog::Clock::now();
-        display.Submit(packet, vat);
-        auto& duration = frames == previous ? log.textureUs : log.displayUs;
-        duration += std::chrono::duration_cast<std::chrono::microseconds>(FrameLog::Clock::now()-start).count();
-        if (frames != previous) log.Record(frames, textureCopies, cp.Stats());
+        try {
+            if (!options.frameLog || packet[0] != 0x61 || packet[1] != 0x52)
+                return display.Submit(packet, vat);
+            const auto previous = frames;
+            const auto start = FrameLog::Clock::now();
+            display.Submit(packet, vat);
+            auto& duration = frames == previous ? log.textureUs : log.displayUs;
+            duration += std::chrono::duration_cast<std::chrono::microseconds>(FrameLog::Clock::now()-start).count();
+            if (frames != previous) log.Record(frames, textureCopies, cp.Stats());
+        } catch (const std::exception&) {
+            diagnostics.report.CapturePacket(packet, vat);
+            throw;
+        }
     });
     GraphicsFifo().Reset();
     GraphicsFifo().Configure(PhysicalRam, [&](auto burst) {
         const auto previous = frames;
+        diagnostics.report.RecordBurst(burst);
         try { cp.Feed(burst); }
         catch (const std::exception& e) {
+            // Capture before a nested guest call or a Fiber unwind restores the caller.
+            if (const auto* active = TryGetCpuContext())
+                diagnostics.report.CaptureCpu(*active, RecompMod::g_currentTranslatedExecutionAddress);
             throw std::runtime_error(std::format("XFB #{} FIFO burst #{}: {}", frames + 1,
                                      GraphicsFifo().ConsumedBursts() + 1, e.what()));
         }
@@ -264,12 +310,24 @@ void Run(CpuContext& cpu, const Options& options) {
     std::cout << "[key] RK5E01 Rev 0 __start 0x" << std::hex << cpu.pc << std::dec << std::endl;
     try {
         InvokeIndirectCpu(cpu.pc, &cpu);
+        throw std::runtime_error("Unexpected return from __start");
     } catch (const Stop&) {
         std::cout << std::format("[key] XFB copies={} texture copies={} draws={} vertices={} disc reads={} bytes={}\n",
             frames, textureCopies, cp.Stats().draws, cp.Stats().vertices, Ios().Disc()->ReadCount(), Ios().Disc()->BytesRead());
-        return;
+    } catch (const std::exception&) {
+        diagnostics.lastFrame = display.TakeLastFrame();
+        diagnostics.width = renderer.Width();
+        diagnostics.height = renderer.Height();
+        try {
+            const auto& fifo = GraphicsFifo();
+            diagnostics.gx = std::format("\n[GX]\ncompleted_xfb={} texture_copies={} draws={} vertices={} "
+                "packets={} pending_bytes={} display_lists={}\nFIFO base={:08X} end={:08X} distance={} control={:04X}\n",
+                frames,textureCopies,cp.Stats().draws,cp.Stats().vertices,cp.Stream().Packets(),
+                cp.Stream().PendingBytes(),cp.Stream().DisplayLists(),fifo.Base(),fifo.End(),fifo.Distance(),fifo.Control());
+            diagnostics.gx += display.DescribeState();
+        } catch (...) {} // Preserve the fault even if formatting runs out of memory.
+        throw;
     }
-    throw std::runtime_error("Unexpected return from __start");
 }
 }
 
@@ -290,13 +348,15 @@ int main(int argc, char** argv) {
         return 2;
     }
     auto& cpu = GetPersistentCpuContext();
+    Diagnostics diagnostics;
     int result = 0;
     try {
-        Run(cpu, options);
+        Run(cpu, options, diagnostics);
     } catch (const std::exception& error) {
         std::cerr << "[key] " << error.what() << '\n'
                   << std::format("pc={:08X} lr={:08X} r1={:08X} r2={:08X} r13={:08X}\n",
                                  cpu.pc, cpu.lr, cpu.gpr[1], cpu.gpr[2], cpu.gpr[13]);
+        diagnostics.Save(cpu,options,error.what());
         result = 1;
     }
     std::cout << std::format("[key] DSP init={} IOS callbacks={} IRQ={} switches={} FIFO bursts={}\n",

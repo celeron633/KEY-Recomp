@@ -21,12 +21,12 @@ void Check(HRESULT hr, const char* operation) {
 }
 
 constexpr char shader[] = R"(
-struct Vertex { float4 pos : SV_POSITION; float4 color : COLOR0; float2 st[8] : TEXCOORD0; };
-Vertex VS(float2 pos : POSITION, float4 color : COLOR0, float2 st[8] : TEXCOORD0, float z : DEPTH) {
+struct Vertex { float4 pos : SV_POSITION; float4 color : COLOR0; float3 stq[8] : TEXCOORD0; };
+Vertex VS(float2 pos : POSITION, float4 color : COLOR0, float3 stq[8] : TEXCOORD0, float z : DEPTH) {
     Vertex v;
     v.pos = float4(pos, z, 1);
     v.color = color;
-    v.st = st;
+    v.stq = stq;
     return v;
 }
 float4 PS(Vertex v) : SV_TARGET { return v.color; }
@@ -107,7 +107,9 @@ float4 Modulate(Vertex v) : SV_TARGET {
     [unroll] for (uint i = 0; i < TEV_LIMIT; ++i) {
         uint4 op = stages[i];
         [branch] if (!op.w) break;
-        float4 tex = images[i].SampleLevel(filters[i], v.st[i], 0);
+        float3 coord = v.stq[i];
+        float2 uv = coord.z == 0 ? coord.xy : coord.xy / coord.z;
+        float4 tex = images[i].SampleLevel(filters[i], uv, 0);
         float4 value = Combine(op, konst[i], r, tex, v.color);
         r[op.x>>22].rgb = value.rgb;
         r[op.y>>22].a = value.a;
@@ -128,7 +130,7 @@ ComPtr<ID3DBlob> Compile(const char* entry, const char* profile, const char* sta
 }
 
 constexpr UINT DirectStride = 12;
-static_assert(MaxTevStages == 8 && sizeof(ScreenVertex) == 80);
+static_assert(MaxTevStages == 8 && sizeof(ScreenVertex) == 112);
 static_assert(offsetof(TevParameters, alphaTest) == 320 && sizeof(TevParameters) == 336);
 }
 
@@ -211,7 +213,7 @@ struct D3D11Renderer::Impl {
             {"DEPTH",0,DXGI_FORMAT_R32_FLOAT,0,12,D3D11_INPUT_PER_VERTEX_DATA,0}
         };
         for (unsigned i=0; i<MaxTevStages; ++i)
-            fields[i+3] = {"TEXCOORD",i,DXGI_FORMAT_R32G32_FLOAT,0,16+i*8,D3D11_INPUT_PER_VERTEX_DATA,0};
+            fields[i+3] = {"TEXCOORD",i,DXGI_FORMAT_R32G32B32_FLOAT,0,16+i*12,D3D11_INPUT_PER_VERTEX_DATA,0};
         ComPtr<ID3D11InputLayout> input;
         Check(device->CreateInputLayout(fields, std::size(fields), vs->GetBufferPointer(), vs->GetBufferSize(), &input), "Create input layout");
         context->IASetInputLayout(input.Get());

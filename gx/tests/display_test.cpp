@@ -87,6 +87,43 @@ void TestDisplay() {
     cp.Feed(stream);
     Check(copies == 1 && token && finish && cp.Stats().draws == 1, "PE events or quad count");
     Check(renderer.ReadRgba8()[0] == 0, "Clear must follow display copy");
+    const auto last = display.TakeLastFrame();
+    Check(last.size() == 16*16*4 && last[0] == 255 && last[962] == 255, "Lost pre-clear crash frame");
+
+    // The thrown enemy effect reads XYZ even though the packet also has
+    // an indexed texture attribute. Generate T=1-Y and Q=Z, then apply a
+    // postmatrix. At the midpoint T/Q crosses 0.5. Dividing per vertex
+    // would incorrectly move the red/blue boundary down to row 12.
+    stream.clear();
+    reg(0x60,2); reg(0x70,0x40377009); reg(0xA4,0x402); reg(0xB4,4);
+    xf(0x1040,6); xf(0x1018,3<<6); xf(0x1012,1);
+    xf(12,0x3F800000); xf(17,0xBF800000); xf(22,0x3F800000);
+    xf(0x500,0x3F800000); xf(0x505,0x3F800000); xf(0x507,0x3F800000); xf(0x50A,0x3F800000);
+    stream.insert(stream.end(), {0x80,0,4});
+    for (auto v : {0,1,3,2}) {
+        for (float value : {(v&1) ? 2.f : -2.f, (v&2) ? -1.f : 1.f, (v&2) ? 3.f : 1.f})
+            word(std::bit_cast<uint32_t>(value));
+        stream.push_back(0);
+    }
+    cp.Feed(stream);
+    const auto projected = renderer.ReadRgba8();
+    Check(projected[7*64] == 255 && projected[8*64+2] == 255, "Position-based projective texgen");
+    Check(display.DescribeState().find("XF[0x1040]=0x00000006 type=0 source=0 matrix=3") != std::string::npos,
+          "Missing texture generator diagnostics");
+    stream.clear();
+    xf(0x1040,0x180); // Unsupported tangent source must give an actionable diagnostic.
+    cp.Feed(stream);
+    bool badGenerator = false;
+    try { display.Submit(quad, {0x200,1,0x41377008}); }
+    catch (const std::runtime_error& e) {
+        badGenerator = std::string_view(e.what()).find("texgen[0] XF[0x1040]=0x00000180 type=0 source=3")
+                       != std::string_view::npos;
+    }
+    Check(badGenerator, "Missing failing texgen source or register");
+    stream.clear();
+    reg(0x60,1); reg(0x70,0x41377008);
+    xf(0x1040,0x280); xf(0x1018,0); xf(0x1012,0); xf(22,0);
+    cp.Feed(stream);
 
     // The sixth stage samples the same texture through a separate, flipped
     // coordinate. Exercise the second matrix index register and BP order pair 2.
