@@ -11,7 +11,7 @@
 | runtime.ave_gpio、runtime.video_si、runtime.interrupts、runtime.exi_dma、runtime.ipl | AV 编码器应答、VI 扫描、SI 端口、PI 掩码、EXI 传输与 SRAM |
 | runtime.wpad | 连接与断开、未连接通道、横握方向、短按和释放、回调与自动采样环、越界保护 |
 | runtime.disc、runtime.es_metadata、runtime.ios_service、runtime.ios_nand、runtime.nand | 合成光盘范围、标题元数据、IOS 请求、独立临时存储及重解析点拒绝 |
-| gx.display | WARP 上的直接四边形与索引三角带、调色板、CMPR、六级 TEV、PE 通知、同址纹理重采样、复制后清屏、面剔除、透明度比较与 TEV 缩放 |
+| gx.display | WARP 上的直接与索引绘制、纹理、TEV、PE、面剔除、透明度比较、XF 光照、顶点缓冲区回绕和扩容 |
 | runtime.fifo | 六个写入接口、大端序、环形队列、PE 中断 |
 | runtime.capture | 嵌套列表、同址多次读取、展开失败、错误差异与样本截断 |
 | gx.stream | 分片、嵌套列表、边界和失败处理 |
@@ -50,6 +50,7 @@
 2. 在 Quilty Square 读入位于 Patch Castle 门口的存档，等上方向提示出现。按 ↑，再用空格确认进入。看到关卡名片或红幕时继续等待，检查 READY?、宝石计数、场地和可操控角色。
 3. 本机用独立存档副本和离屏按键序列复现了 `pc=806B02E0 lr=8077679C` 的退出点，修复后同一路径完成 2,150 次显示复制并正常退出。另一轮完成 2,250 次显示复制，能看到角色向右跳跃、背景滚动和前方的宝石。使用新档另行复测了对话画面。存档数据、按键序列与截图只保存在本机。
 4. 自动测试 [gx.display](../../gx/tests/display_test.cpp) 通过 WARP 检查透明度 127、128、129 的边界，覆盖八种比较、四种逻辑组合、颜色与透明度独立缩放和四种面剔除模式。全部剔除时，检查 FIFO 绘制计数前进且渲染目标逐字节不变。
+5. 向右移动到第一块教学牌，确认能辨认角色轮廓与圆圈中的 2。合成测试用法线矩阵、背向灯光、距离衰减和环境光叠加核对像素，另在一次读回前连续提交小批和大批顶点，验证追加、回绕与扩容后的图形位置。实测方法见[帧耗时](performance.md)。
 
 ## CPU 与设备验证
 

@@ -14,9 +14,28 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#define NOMINMAX
+#include <windows.h>
 
 namespace {
 namespace C = key::runtime::rk5e01;
+// A normal Sleep(1) can consume a whole field at the default Windows timer
+// resolution. Use a one-shot timer local to this scheduler thread, without
+// changing the system-wide clock period.
+void WaitForDevices(uint64_t ns) {
+    if (!ns) return;
+    struct Timer {
+        HANDLE handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                               TIMER_MODIFY_STATE | SYNCHRONIZE);
+        ~Timer() { if (handle) CloseHandle(handle); }
+    };
+    static thread_local Timer timer;
+    LARGE_INTEGER due{};
+    due.QuadPart = -static_cast<LONGLONG>((ns + 99) / 100);
+    if (timer.handle && SetWaitableTimer(timer.handle, &due, 0, nullptr, nullptr, FALSE) &&
+        WaitForSingleObject(timer.handle, INFINITE) == WAIT_OBJECT_0) return;
+    std::this_thread::sleep_for(std::chrono::nanoseconds(ns));
+}
 constexpr uint32_t CurrentContext = 0x800000D4, CurrentThread = 0x800000E4;
 constexpr uint32_t State = 0x2C8, Priority = 0x2D0, Queue = 0x2DC, Next = 0x2E0, Prev = 0x2E4;
 struct InterruptReturn { CpuContext restored; };
@@ -166,14 +185,10 @@ extern "C" void KirbySelectThread(CpuContext* cpu) {
             if (std::chrono::steady_clock::now() >= deadline)
                 throw std::runtime_error("Scheduler idle: no runnable thread after five seconds of device/IRQ polling");
             if (!Memory::Read32(C::RunQueueBits)) {
-                // The idle loop services VI through DispatchInterrupt. If a
-                // field is already due, let the next poll deliver it now.
-                if (key::runtime::Devices().ObservingVideo() && !interruptState.context && (cpu->msr & 0x8000)) {
-                    const auto ns = key::runtime::IdleVideoWaitNs();
-                    if (ns) std::this_thread::sleep_for(std::chrono::nanoseconds(ns));
-                    continue;
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                // VI interrupts run even when XFB copies are presented
+                // directly and there is no scanout observer.
+                const bool canDispatch = !interruptState.context && (cpu->msr & 0x8000);
+                WaitForDevices(canDispatch ? key::runtime::IdleVideoWaitNs() : 1'000'000);
             }
         }
         cpu->msr &= ~0x8000u;

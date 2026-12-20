@@ -19,6 +19,7 @@
 #include <bcrypt.h>
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <format>
@@ -157,18 +158,60 @@ void SaveFrame(const key::gx::XfbCopy& copy, std::span<const uint8_t> rgba) {
         throw std::runtime_error("Cannot save display copy");
 }
 
-void Run(CpuContext& cpu, unsigned limit, bool testProfile) {
+struct Options {
+    unsigned frames = 0;
+    bool testProfile = false, frameLog = false, vsync = true;
+};
+
+// CPU wall time between completed XFB copies, including any blocking Present.
+// Count FIFO packets and bursts separately; neither is an SDK call count.
+struct FrameLog {
+    using Clock = std::chrono::steady_clock;
+    std::ofstream file;
+    Clock::time_point last{};
+    uint64_t lastBursts = 0, lastDraws = 0, lastVertices = 0;
+    unsigned lastTextures = 0;
+    int64_t textureUs = 0, displayUs = 0;
+
+    void Open() {
+        fs::create_directories("captures");
+        file.exceptions(std::ios::failbit | std::ios::badbit);
+        file.open("captures/frame-times.csv");
+        file << "xfb,interval_us,display_copy_us,texture_copy_us,texture_copies,draws,vertices,bursts\n";
+    }
+    void Record(unsigned frames, unsigned textures, const key::gx::Counters& stats) {
+        const auto now = Clock::now();
+        const auto bursts = GraphicsFifo().ConsumedBursts();
+        if (frames > 1) {
+            file << frames << ',' << std::chrono::duration_cast<std::chrono::microseconds>(now-last).count()
+                 << ',' << displayUs << ',' << textureUs << ',' << textures-lastTextures
+                 << ',' << stats.draws-lastDraws << ',' << stats.vertices-lastVertices
+                 << ',' << bursts-lastBursts << '\n';
+        }
+        last = now;
+        lastBursts = bursts;
+        lastTextures = textures;
+        lastDraws = stats.draws;
+        lastVertices = stats.vertices;
+        textureUs = displayUs = 0;
+    }
+};
+
+void Run(CpuContext& cpu, const Options& options) {
+    const unsigned limit = options.frames;
     const fs::path root = "disc/DATA";
     TranslatedFunctionRegistry::Finalize();
     ResetCpu();
     const auto layout = Load(root);
-    InitDevices(root, testProfile ? "local/test-profile/RK5E01" : "saves/RK5E01", layout);
+    InitDevices(root, options.testProfile ? "local/test-profile/RK5E01" : "saves/RK5E01", layout);
     Window window;
     key::gx::D3D11Renderer renderer(640, 480);
     if (!limit) {
         window.Open();
-        renderer.AttachWindow(window.hwnd);
+        renderer.AttachWindow(window.hwnd, options.vsync);
     }
+    FrameLog log;
+    if (options.frameLog) log.Open();
     unsigned frames = 0, textureCopies = 0;
     const auto read = [](uint32_t at, uint32_t length) -> std::span<const uint8_t> {
         if (auto* p = ResolveGuestRam(at, length)) return {p, length};
@@ -193,16 +236,28 @@ void Run(CpuContext& cpu, unsigned limit, bool testProfile) {
             return {p, length};
         }
     });
-    key::gx::CommandProcessor cp(read, [&](auto packet, const auto& vat) { display.Submit(packet, vat); });
+    key::gx::CommandProcessor cp(read, [&](auto packet, const auto& vat) {
+        if (!options.frameLog || packet[0] != 0x61 || packet[1] != 0x52)
+            return display.Submit(packet, vat);
+        const auto previous = frames;
+        const auto start = FrameLog::Clock::now();
+        display.Submit(packet, vat);
+        auto& duration = frames == previous ? log.textureUs : log.displayUs;
+        duration += std::chrono::duration_cast<std::chrono::microseconds>(FrameLog::Clock::now()-start).count();
+        if (frames != previous) log.Record(frames, textureCopies, cp.Stats());
+    });
     GraphicsFifo().Reset();
     GraphicsFifo().Configure(PhysicalRam, [&](auto burst) {
+        const auto previous = frames;
         try { cp.Feed(burst); }
         catch (const std::exception& e) {
             throw std::runtime_error(std::format("XFB #{} FIFO burst #{}: {}", frames + 1,
                                      GraphicsFifo().ConsumedBursts() + 1, e.what()));
         }
         if (limit && frames >= limit) throw Stop{};
-        if (window.hwnd) window.Pump();
+        // A scene can contain more than 10,000 bursts per frame.
+        if (window.hwnd && (previous != frames || (GraphicsFifo().ConsumedBursts() & 127) == 0))
+            window.Pump();
     });
     cpu.lr = 0xFFFFFFFF;
     cpu.pc = layout.entry;
@@ -219,27 +274,25 @@ void Run(CpuContext& cpu, unsigned limit, bool testProfile) {
 }
 
 int main(int argc, char** argv) {
-    unsigned frames = 0;
-    bool testProfile = false;
+    Options options;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
-        if (arg == "--test-profile") {
-            testProfile = true;
-            continue;
-        }
-        if (arg == "--frames" && !frames && i + 1 < argc) {
+        if (arg == "--test-profile") { options.testProfile = true; continue; }
+        if (arg == "--no-vsync") { options.vsync = false; continue; }
+        if (arg == "--frame-log") { options.frameLog = true; continue; }
+        if (arg == "--frames" && !options.frames && i + 1 < argc) {
             const auto* begin = argv[++i];
             const auto* end = begin + std::strlen(begin);
-            const auto result = std::from_chars(begin, end, frames);
-            if (result.ec == std::errc{} && result.ptr == end && frames) continue;
+            const auto result = std::from_chars(begin, end, options.frames);
+            if (result.ec == std::errc{} && result.ptr == end && options.frames) continue;
         }
-        std::cerr << "Usage: key_recomp [--test-profile] [--frames count]\n";
+        std::cerr << "Usage: key_recomp [--test-profile] [--frames count] [--no-vsync] [--frame-log]\n";
         return 2;
     }
     auto& cpu = GetPersistentCpuContext();
     int result = 0;
     try {
-        Run(cpu, frames, testProfile);
+        Run(cpu, options);
     } catch (const std::exception& error) {
         std::cerr << "[key] " << error.what() << '\n'
                   << std::format("pc={:08X} lr={:08X} r1={:08X} r2={:08X} r13={:08X}\n",

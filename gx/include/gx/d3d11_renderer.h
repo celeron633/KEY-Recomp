@@ -43,7 +43,7 @@ public:
     void Submit(std::span<const uint8_t> packet, const VertexLayout& layout);
     std::shared_ptr<GpuTexture> Upload(uint32_t width, uint32_t height, std::span<const uint8_t> rgba);
     void DrawTriangles(std::span<const ScreenVertex> vertices, const GxDrawState& state);
-    void AttachWindow(void* hwnd);
+    void AttachWindow(void* hwnd, bool vsync = true);
     void Present();
     std::vector<uint8_t> ReadRgba8();
 private:

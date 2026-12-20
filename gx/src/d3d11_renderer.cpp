@@ -3,6 +3,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <bit>
 #include <unordered_map>
 #include <cstring>
@@ -103,7 +104,7 @@ float4 Combine(uint4 op, float4 k, float4 r[4], float4 tex, float4 ras) {
 }
 float4 Modulate(Vertex v) : SV_TARGET {
     float4 r[4] = {regs[0], regs[1], regs[2], regs[3]};
-    [unroll] for (uint i = 0; i < 8; ++i) {
+    [unroll] for (uint i = 0; i < TEV_LIMIT; ++i) {
         uint4 op = stages[i];
         [branch] if (!op.w) break;
         float4 tex = images[i].SampleLevel(filters[i], v.st[i], 0);
@@ -116,9 +117,10 @@ float4 Modulate(Vertex v) : SV_TARGET {
 }
 )";
 
-ComPtr<ID3DBlob> Compile(const char* entry, const char* profile) {
+ComPtr<ID3DBlob> Compile(const char* entry, const char* profile, const char* stages = "8") {
     ComPtr<ID3DBlob> code, errors;
-    HRESULT hr = D3DCompile(shader, sizeof(shader)-1, "gx", nullptr, nullptr, entry,
+    const D3D_SHADER_MACRO defines[]{{"TEV_LIMIT",stages}, {nullptr,nullptr}};
+    HRESULT hr = D3DCompile(shader, sizeof(shader)-1, "gx", defines, nullptr, entry,
                            profile, D3DCOMPILE_ENABLE_STRICTNESS, 0, &code, &errors);
     if (FAILED(hr) && errors) throw std::runtime_error(static_cast<const char*>(errors->GetBufferPointer()));
     Check(hr, "D3DCompile");
@@ -140,7 +142,8 @@ struct D3D11Renderer::Impl {
     ComPtr<ID3D11Texture2D> target, staging;
     ComPtr<ID3D11RenderTargetView> view;
     ComPtr<ID3D11Buffer> buffer;
-    ComPtr<ID3D11PixelShader> pixel, modulate;
+    ComPtr<ID3D11PixelShader> pixel;
+    std::array<ComPtr<ID3D11PixelShader>,3> modulate;
     ComPtr<ID3D11Buffer> uniforms;
     ComPtr<ID3D11DepthStencilView> depthView;
     std::array<ComPtr<ID3D11RasterizerState>,3> rasterizers;
@@ -148,8 +151,9 @@ struct D3D11Renderer::Impl {
     std::unordered_map<unsigned,ComPtr<ID3D11DepthStencilState>> depths;
     std::unordered_map<unsigned,ComPtr<ID3D11SamplerState>> samplers;
     ComPtr<IDXGISwapChain> swap;
+    UINT syncInterval = 1;
     uint32_t width, height;
-    UINT capacity = 0;
+    UINT capacity = 0, cursor = 0;
 
     Impl(uint32_t w, uint32_t h, Adapter adapter) : width(w), height(h) {
         constexpr D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
@@ -187,8 +191,14 @@ struct D3D11Renderer::Impl {
         Check(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &vertex), "Create VS");
         Check(device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &pixel), "Create PS");
         context->VSSetShader(vertex.Get(), nullptr, 0);
-        const auto tex = Compile("Modulate", "ps_5_0");
-        Check(device->CreatePixelShader(tex->GetBufferPointer(), tex->GetBufferSize(), nullptr, &modulate), "Create textured PS");
+        // Compile the common short pipelines up front. Identical TEV math,
+        // but the driver can discard unused texture samples and registers.
+        constexpr const char* limits[]{"1","2","8"};
+        for (size_t i = 0; i < modulate.size(); ++i) {
+            const auto tex = Compile("Modulate", "ps_5_0", limits[i]);
+            Check(device->CreatePixelShader(tex->GetBufferPointer(), tex->GetBufferSize(), nullptr, &modulate[i]),
+                  "Create textured PS");
+        }
         D3D11_BUFFER_DESC params{};
         params.ByteWidth = sizeof(TevParameters);
         params.Usage = D3D11_USAGE_DEFAULT;
@@ -273,7 +283,9 @@ struct D3D11Renderer::Impl {
         context->RSSetState(rasterizers.at(static_cast<size_t>(cull)).Get());
         if (count > capacity) {
             D3D11_BUFFER_DESC desc{};
-            desc.ByteWidth = UINT(sizeof(ScreenVertex)) * std::bit_ceil(count);
+            // Reserve room for many small GX packets. Do not rename a large
+            // dynamic resource for every subsequent three-vertex draw.
+            desc.ByteWidth = UINT(sizeof(ScreenVertex)) * std::bit_ceil(std::max(count, 32768u));
             desc.Usage = D3D11_USAGE_DYNAMIC;
             desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
             desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
@@ -281,20 +293,30 @@ struct D3D11Renderer::Impl {
             Check(device->CreateBuffer(&desc, nullptr, &next), "Create vertex buffer");
             buffer = std::move(next);
             capacity = desc.ByteWidth / sizeof(ScreenVertex);
+            cursor = 0;
+            const UINT stride = sizeof(ScreenVertex), offset = 0;
+            context->IASetVertexBuffers(0, 1, buffer.GetAddressOf(), &stride, &offset);
         }
+        // Only append to unused storage. At wrap, DISCARD allows the driver
+        // to keep the old contents alive for draws still in flight.
+        if (count > capacity - cursor) cursor = 0;
+        const auto mode = cursor ? D3D11_MAP_WRITE_NO_OVERWRITE : D3D11_MAP_WRITE_DISCARD;
         D3D11_MAPPED_SUBRESOURCE mapped{};
-        Check(context->Map(buffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped), "Map vertices");
-        std::memcpy(mapped.pData, vertices.data(), vertices.size_bytes());
+        Check(context->Map(buffer.Get(), 0, mode, 0, &mapped), "Map vertices");
+        std::memcpy(static_cast<ScreenVertex*>(mapped.pData) + cursor, vertices.data(), vertices.size_bytes());
         context->Unmap(buffer.Get(), 0);
-        context->PSSetShader(state ? modulate.Get() : pixel.Get(), nullptr, 0);
-        if (state) Bind(*state);
-        else {
+        if (state) {
+            const auto& stages = state->tev.stages;
+            const auto variant = !stages[1][3] ? 0 : !stages[2][3] ? 1 : 2;
+            context->PSSetShader(modulate[variant].Get(), nullptr, 0);
+            Bind(*state);
+        } else {
+            context->PSSetShader(pixel.Get(), nullptr, 0);
             context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
             context->OMSetDepthStencilState(nullptr, 0);
         }
-        const UINT stride = sizeof(ScreenVertex), offset = 0;
-        context->IASetVertexBuffers(0, 1, buffer.GetAddressOf(), &stride, &offset);
-        context->Draw(count, 0);
+        context->Draw(count, cursor);
+        cursor += count;
     }
 };
 
@@ -361,7 +383,7 @@ void D3D11Renderer::DrawTriangles(std::span<const ScreenVertex> vertices, const 
     impl_->Draw(vertices, &state);
 }
 
-void D3D11Renderer::AttachWindow(void* hwnd) {
+void D3D11Renderer::AttachWindow(void* hwnd, bool vsync) {
     ComPtr<IDXGIDevice> device;
     ComPtr<IDXGIAdapter> adapter;
     ComPtr<IDXGIFactory> factory;
@@ -380,6 +402,7 @@ void D3D11Renderer::AttachWindow(void* hwnd) {
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     Check(factory->CreateSwapChain(impl_->device.Get(), &desc, &impl_->swap), "Create swap chain");
     Check(factory->MakeWindowAssociation(desc.OutputWindow, DXGI_MWA_NO_ALT_ENTER), "Set window options");
+    impl_->syncInterval = vsync ? 1 : 0;
 }
 
 void D3D11Renderer::Present() {
@@ -387,7 +410,7 @@ void D3D11Renderer::Present() {
     ComPtr<ID3D11Texture2D> back;
     Check(impl_->swap->GetBuffer(0, IID_PPV_ARGS(&back)), "Acquire back buffer");
     impl_->context->CopyResource(back.Get(), impl_->target.Get());
-    Check(impl_->swap->Present(1, 0), "Present GX display copy");
+    Check(impl_->swap->Present(impl_->syncInterval, 0), "Present GX display copy");
 }
 
 std::vector<uint8_t> D3D11Renderer::ReadRgba8() {

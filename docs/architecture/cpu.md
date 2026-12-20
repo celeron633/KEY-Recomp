@@ -57,4 +57,6 @@ Windows 上游默认直接访问固定的 4 GiB 主机映射。本项目使用[�
 
 [调度器](../../runtime/native/threading/scheduler.cpp)在恢复中断、DSP 任务上传和空闲等边界检查设备 IRQ。投递前保存异常上下文，执行原 SDK 分发函数，通过 `OSLoadContext` 恢复。空闲时检查闹钟队列、IOS 完成队列和 IRQ，持续五秒没有就绪线程则报告错误。
 
+窗口直接呈现 XFB 时，VI 仍负责视频中断。等待下一场的时间由 VI 寄存器和最近一次轮询时间决定，最长请求 1 毫秒，给音频、IOS 和闹钟留出轮询机会。Windows 使用调度线程自己的高精度单次计时器，系统不支持时回退到标准睡眠。没有修改全局计时器分辨率。
+
 [线程切换](../../runtime/src/threading/continuations.cpp)为每个已核对的 SDK 线程建立 Windows Fiber，主线程首次切换时转换为 Fiber。交接当前 CPU 指针、翻译执行地址、浮点控制和中断状态。工作线程失败后切回主栈再重抛异常。游戏进程每次运行一个会话，退出时断开 FIFO 回调并释放 Fiber 和 RAM。

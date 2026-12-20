@@ -203,6 +203,67 @@ void TestDisplay() {
     cp.Feed(quad);
     const auto scaled = renderer.ReadRgba8();
     Check(scaled[1] == 255 && scaled[3] == 96, "TEV independent color and alpha scale");
+
+    // Patch Castle's sign adds a lit highlight. Its effective color must
+    // come from ambient + enabled lights, not the white material alone.
+    stream.clear();
+    bp(0x00000010); bp(0x28000000);
+    bp(0xC008FFFA); bp(0xC108FFD0); bp(0x4100343D);
+    reg(0x50,0xA00); reg(0x60,0); reg(0x70,(4<<10) | 8);
+    xf(0x100C,0xFFFFFFFF); xf(0x100A,0x10203000);
+    xf(0x100E,0x71E); xf(0x1010,0x71C);
+    const auto number = [&](unsigned address, float value) { xf(address,std::bit_cast<uint32_t>(value)); };
+    number(0x402,2); // Map a unit Z normal to +X, then normalize.
+    for (unsigned i=0; i<3; ++i) {
+        const auto light = 0x600 + i*16;
+        xf(light+3,0x402010FF);
+        number(light+4,1);
+        number(light+7,i == 1 ? 2 : 1);
+        number(light+10,i == 2 ? -1e10f : 1e10f); // Third light faces away.
+    }
+    const auto litStart = stream.size();
+    stream.insert(stream.end(), {0xA0,0,4});
+    for (auto v : {0,1,3,2}) {
+        for (float value : {(v & 1) ? 2.f : -2.f, (v & 2) ? -1.f : 1.f, 0.f,0.f,1.f})
+            word(std::bit_cast<uint32_t>(value));
+    }
+    renderer.Clear({0,0,0,1});
+    cp.Feed(stream);
+    const auto lit = renderer.ReadRgba8();
+    // Below 128, the XF product uses (255 * accumulated light) >> 8.
+    Check(lit[0] == 111 && lit[1] == 79 && lit[2] == 71 && lit[3] == 255,
+          "XF light mask, transformed normal, attenuation or channel independence");
+    const std::vector<uint8_t> face(stream.begin()+litStart,stream.end());
+    stream.clear();
+    xf(0x100E,0x702);
+    cp.Feed(stream);
+    cp.Feed(face);
+    const auto sum = renderer.ReadRgba8();
+    Check(sum[0] == 126 && sum[1] == 110 && sum[2] == 118, "Ambient-only additive layer");
+
+    // Verify previous draws survive both a stream wrap and buffer growth.
+    // A nonzero first vertex must not make the next draw reuse old geometry.
+    renderer.Clear({0,0,0,1});
+    GxDrawState state{};
+    state.blend = 0x18;
+    state.tev.stages[0] = {0x8FFFA,0x8FFD0,0,1};
+    const auto triangle = [&](float x, float y, unsigned channel, unsigned count) {
+        std::vector<ScreenVertex> data(count);
+        for (unsigned i=0; i<3; ++i) {
+            data[i].x = x + (i == 1);
+            data[i].y = y - (i == 2);
+            data[i].rgba[channel] = 255;
+            data[i].rgba[3] = 255;
+        }
+        renderer.DrawTriangles(data,state);
+    };
+    triangle(-1,1,0,3);
+    triangle(0,1,1,3);
+    triangle(-1,0,2,32766);
+    triangle(0,0,0,32769);
+    const auto quadrants = renderer.ReadRgba8();
+    Check(quadrants[68] == 255 && quadrants[101] == 255 &&
+          quadrants[582] == 255 && quadrants[612] == 255, "Streamed vertex offsets, wrap or growth");
 }
 }
 
