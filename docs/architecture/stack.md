@@ -7,7 +7,7 @@
 | 环节 | 选择 | 原因 |
 | --- | --- | --- |
 | 主机构建 | C++20、LLVM-MinGW、Ninja、CMake、CTest | 沿用 WiiCompiled 的 Windows x64 编译器和调用约定，使用一个验证预设 |
-| 翻译与 ABI | [WiiCompiled 源码子集](../../third_party/wiicompiled/README.md)、.NET 8 SDK | 配置时翻译合成指令，验证生成的注册表、直接与间接调用、访存和 GX 设备接线。游戏翻译产物待验证 |
+| 翻译与 ABI | [WiiCompiled 源码子集](../../third_party/wiicompiled/README.md)、.NET 8 SDK | 配置时翻译合成指令，验证生成的注册表、直接与间接调用、访存和 GX 设备接线。[RK5E01 本地产物](rk5e01.md)已通过完整链接，运行待验证 |
 | 渲染 | `gx`、Direct3D 11、功能级别 11_0 | GX 的顶点布局、混合、深度和纹理可映射到 D3D11 状态。当前用即时上下文顺序提交 |
 | 着色器 | HLSL Shader Model 5.0、D3DCompile | 直接编译顶点和像素着色器。当前只有固定颜色传递，TEV 纹理合成待实现 |
 | 验证 | WARP 软件设备和硬件显卡 | 自动测试用 WARP，显卡另跑同一组像素回读与回放检查 |

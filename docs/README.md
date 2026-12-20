@@ -8,7 +8,7 @@ Windows x64 · Kirby’s Epic Yarn（KEY）· 美版 RK5E01
 | --- | --- |
 | [架构](architecture/README.md) | 目标架构、当前调用链、模块边界 |
 | [CPU 与访存](architecture/cpu.md) | 函数注册、RAM 别名、设备寄存器和检查范围 |
-| [RK5E01 启动前核对](architecture/rk5e01.md) | 本地翻译产物、DOL 入口、内存布局、已验证的主机符号和未注册目标 |
+| [RK5E01 启动前核对](architecture/rk5e01.md) | 空替换清单、完整链接、DOL 入口、内存布局和低地址调试钩子 |
 | [技术选型](architecture/stack.md) | 已采用和待接入的组件、选择理由 |
 | [编译](build/README.md) | 工具链、第三方依赖和根目录构建 |
 | [WiiCompiled](../third_party/wiicompiled/README.md) | 源码范围、固定版本、FIFO 接口差异和更新步骤 |

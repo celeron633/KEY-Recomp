@@ -50,6 +50,21 @@ git config --local core.hooksPath .githooks
 
 ## 下一步从哪里开始
 
-先读[RK5E01 启动前核对](../architecture/rk5e01.md)和[开发顺序](../roadmap/README.md)。13 个主机符号已通过合成测试。下一步重建基础分片和注册表，复查旧清单排除的 31 个原生替换入口及低地址目标。注意 DOL 的 BSS 总范围与已装载的 `_sdata2` 重叠。采集与回放沿用 `GxRecorder` 和 `ReplayGxCapture`。
+先读[RK5E01 启动前核对](../architecture/rk5e01.md)和[开发顺序](../roadmap/README.md)。空清单全量翻译已通过两种配置的完整链接，未运行游戏。接下来验证装载、低内存和重置。DOL 的 BSS 总范围与已装载的 `_sdata2` 重叠。采集与回放沿用 `GxRecorder` 和 `ReplayGxCapture`。
+
+本机诊断结果在 `local/rk5-link/`。`reference/generated/build_shards/shards.cmake` 对应从翻译阶段就启用空清单的结果，`verified.json` 列出原 32 个目标的逐项复查和 PE 检查结果。`shards/` 仅作旧逐函数源码重新分片的对照。链接映射见 `build/empty-Debug/full.map` 和 `build/empty-Release/full.map`。这些本地产物均不参与常规构建。
+
+## 旧工程可复用的实现和测试
+
+下表路径相对旧工程 `kirby-epic-yarn-recomp`（`2e9a279` 加本地修改）。先核对测试和调用约定，移入实现时保留许可和来源，按当前模块接口接线。
+
+| 优先级 | 对照源码 | 复用范围 |
+| --- | --- | --- |
+| 启动数据 | `runtime/src/boot/boot_memory.cpp`、`tests/unit/boot/boot_memory_test.cpp` | 沿用先校验后写入的顺序、受保护栈上界、FST/BI2 对齐、TMD 和 apploader 版本检查。用本项目的 RAM 写入接口适配 `BootWriter`，补充重置后再次装载和 `_sdata2` 保护 |
+| 设备 | `runtime/src/boot/clock.cpp`、`runtime/src/devices/interrupts.cpp`、`tests/unit/devices/` | 对照 Hollywood 音频时钟写掩码、PI 中断、EXI DMA 和 DSP 邮箱样本。保留本项目的 MMIO 宽度和越界检查，避免重复实现 PI 的 FIFO 寄存器 |
+| 中断与调度 | `runtime/native-src/services/ios.cpp`、`runtime/native-src/threading/scheduler.cpp`、`runtime/src/threading/continuations.cpp` | 核对恢复中断时投递完成回调的顺序。切换主机栈时同步当前 CPU 指针、浮点控制和中断状态。旧代码依赖 `HostContext`，本项目计划使用 Windows Fiber。启用原生入口前须重查完整上下文和内联情况 |
+| GX 数据与性能 | `runtime/src/graphics/pos_matrix.cpp`、`gx_draw.cpp`、`docs/scene-bench.md` | 矩阵上传要先写 5 字节头，再读 48 字节矩阵，保留量化与访存回退。索引数组按最大引用下标限定读取范围，纹理和调色板比较内容快照。在 DX11 上分别测量不变状态、状态切换和同步读回，旧后端耗时仅作实验设计参考 |
+
+已用本项目 LLVM-MinGW 独立编译旧工程的启动内存和 Hollywood 时钟合成测试，分别通过 63 和 10 项检查。两组都不依赖旧图形后端，尚未纳入本项目 CTest。旧工程的 `tools/kirby.py` 与 `tools/audits/` 已用于本次静态核对。后续仍可用其函数地址、长度、摘要和对象位置检查来复核同版输入。
 
 旧工程仅供对照，验收以本仓库的构建和测试为准。光盘数据、生成代码、存档和抓帧分别放在根目录的 `disc/`、`generated/`、`saves/` 和 `captures/`，本地配置放在 `local/`。这些目录都由[根目录忽略规则](../../.gitignore)排除。
