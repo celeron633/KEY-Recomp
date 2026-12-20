@@ -6,7 +6,7 @@ Windows x64 · RK5E01 · Direct3D 11
 
 | 入口 | 内容 |
 | --- | --- |
-| [架构](架构/README.md) | 四个仓库的分工和数据流 |
-| [编译](编译/README.md) | 环境、版本和一键构建 |
-| [测试](测试/README.md) | 自动测试和硬件验证 |
-| [计划](计划/README.md) | 从 FIFO 到 SDK 原生替换 |
+| [架构](architecture/README.md) | 四个仓库的分工和数据流 |
+| [编译](build/README.md) | 环境、版本和一键构建 |
+| [测试](testing/README.md) | 自动测试和硬件验证 |
+| [计划](roadmap/README.md) | 从 FIFO 到 SDK 原生替换 |
