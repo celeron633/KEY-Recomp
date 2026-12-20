@@ -2,6 +2,13 @@ The KEY-Recomp runtime library is GPL-3.0-only. See ../LICENSE.
 The FIFO transport, PE registers, bridge and tests derive from
 kirby-epic-yarn-recomp at 2e9a279a62063a2c47fc64b29f602999e2537681
 including the local combined WriteCommand bridge and test.
+Boot memory and its synthetic tests adapt the same revision's boot_memory.h,
+boot_memory.cpp, boot_memory_test.cpp and DOL checks in tools/kirby.py.
+Boot fields reference Swiftshine/key (CC0-1.0) at
+7f2a9ab9ad66d8e2f6eac52acc2c01dff0bd03a2, revolution/OS/OSHardware.h.
+The IOS56 layout and console identifiers reference the Dolphin Emulator Project
+(GPL-2.0-or-later) at the revision below, IOS/{VersionInfo,IOS}.cpp,
+Boot/Boot_BS2Emu.cpp and Core.h.
 CP, PI, PE and WPAR behavior references the Dolphin Emulator Project
 (GPL-2.0-or-later), db2afcbdf8f5175a6b8414d9f5e21c978775f651,
 VideoCommon/{CommandProcessor,PixelEngine}, Core/HW/{ProcessorInterface,GPFifo}

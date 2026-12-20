@@ -8,7 +8,7 @@ Kirby’s Epic Yarn（美版 RK5E01）的 Windows x64 原生重编译项目。�
 cmake --workflow --preset verify
 ```
 
-该命令在 `build/llvm/` 构建 `libgx.a` 和 `libruntime.a`，并运行 9 项测试。CPU 需支持 SSSE3 和 SSE4.1。无需游戏文件或 Git 子模块。
+该命令在 `build/llvm/` 构建 `libgx.a` 和 `libruntime.a`，并运行 10 项测试。CPU 需支持 SSSE3 和 SSE4.1。无需游戏文件或 Git 子模块。
 
 | 目录 | 用途 |
 | --- | --- |
