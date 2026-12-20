@@ -1,17 +1,18 @@
 # 测试
 
-先运行[一键构建](../build/README.md)。自动测试使用合成数据，八项均应通过。
+先运行[一键构建](../build/README.md)。自动测试使用合成数据，九项均应通过。
 
 | CTest | 检查内容 |
 | --- | --- |
 | runtime.cpu | 嵌套分发、寄存器和浮点环境恢复、RAM 别名、跨页边界、MMIO 宽度和写管道 |
+| runtime.startup | 三段翻译入口及直接 ABI 调用覆盖启动阶段的 13 个主机符号、SPR、时基回绕和量化访存 |
 | runtime.fifo | 六个写入接口、大端序、环形队列、PE 中断 |
 | runtime.capture | 嵌套列表、同址多次读取、展开失败、错误差异与样本截断 |
 | gx.stream | 分片、嵌套列表、边界和失败处理 |
 | gx.command_processor | 顶点布局、格式切换、命令统计 |
 | gx.xfb | 复制尺寸、分块布局和 YUYV 转换 |
 | runtime.dx11_warp | 软件渲染、像素回读、清空内存后回放与 BP 失败定位 |
-| runtime.translated | 编译生成的三个函数和两张注册表，检查寄存器与访存，逐字节比较 FIFO 样本和像素 |
+| runtime.translated | 通过生成的两张注册表调用绘制样本，检查寄存器与访存，逐字节比较 FIFO 样本和像素 |
 
 ## CPU 与设备验证
 
@@ -19,7 +20,19 @@
 
 `runtime.dx11_warp` 通过直接调用配置寄存器、写显示列表并开始绘制，再通过间接调用补齐第二个数据块。回放前释放模拟内存。详细边界见[CPU 与访存](../architecture/cpu.md)。
 
-## 翻译器验证
+## 合成启动验证
+
+在仓库根目录运行 `ctest --preset release -R '^runtime\.startup$'`。[启动测试](../../runtime/tests/startup_test.cpp)使用 128 字节 MEM1 和三个[合成入口](../../runtime/tests/translation/Program.cs)。CTest 的 10 秒超时用于发现轮询无法退出。
+
+| 入口 | 输入与通过条件 |
+| --- | --- |
+| `0x80001300` | 写 FPSCR、置 NI 并读回 `0xC0000006`。向 SPR 1017 写 `0x80201235`，轮询后读到 `0x80201234`，反序写入 `34 12` 并执行 `sc`。将目标改到 RAM 末字节时，应报告入口且不留下部分写入 |
+| `0x80001400` | 按高、低、高读取时基。合成时钟在第三次读取时从 tick `0xFFFFFFFF` 跨到 `0x100000001`，必须重试一次并返回后一值。另核对 SPR 268、269、每秒 tick 数和大时间跨度 |
+| `0x80001500` | 双元素 S16 输入 -5、64，加载为 -2.5、32，存成 S8 字节 `F6 7F`。单元素栈输入 U8 201，加载为 402、1，存成 U16 201 |
+
+直接调用补测两个 `<1u, true>` 回退模板、浮点栈保存和恢复、NaN 和次正规数、GQR 假设不符、保留类型、越界和未支持的 MMIO。另检查 FPSCR 字段掩码、嵌套异常退出时的 NI 恢复、五种陷阱条件、启动寄存器独立读回和复位。对应[主机实现边界](../architecture/cpu.md)。
+
+## 绘制翻译验证
 
 `runtime.translated` 以 `SyntheticDraw` 和 `SyntheticFlush` 为手写对照。[合成指令](../../runtime/tests/translation/Program.cs)使用以下三个入口，这些地址仅用于测试。
 

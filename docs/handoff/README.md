@@ -11,7 +11,7 @@ git status -sb
 cmake --workflow --preset verify
 ```
 
-预期 8 项通过，静态库和测试程序在 `build/llvm/`。见[LLVM-MinGW 与 .NET 8 构建说明](../build/README.md)和[显卡测试与样本回放](../testing/README.md)。
+预期 9 项通过，静态库和测试程序在 `build/llvm/`。见[LLVM-MinGW 与 .NET 8 构建说明](../build/README.md)和[显卡测试与样本回放](../testing/README.md)。
 
 ## 提交约定
 
@@ -39,6 +39,7 @@ git config --local core.hooksPath .githooks
 | --- | --- |
 | 合成指令、翻译和生成文件清单 | [Program.cs](../../runtime/tests/translation/Program.cs) 和 [CMakeLists.txt](../../runtime/tests/translation/CMakeLists.txt) |
 | CPU 上下文、注册表、间接分发和 SPR | [runtime/src/cpu.cpp](../../runtime/src/cpu.cpp) 和 [runtime/tests/cpu_test.cpp](../../runtime/tests/cpu_test.cpp) |
+| 启动寄存器、时基、FPSCR 和量化访存 | [startup_test.cpp](../../runtime/tests/startup_test.cpp)、[ppc_helpers.cpp](../../runtime/src/ppc_helpers.cpp) 和 [ppc_quantized.cpp](../../runtime/src/ppc_quantized.cpp) |
 | 内存别名、越界和 MMIO 分流 | [runtime/src/memory.cpp](../../runtime/src/memory.cpp) |
 | 翻译代码调用的六个写入函数 | [WiiCompiled 声明](../../third_party/wiicompiled/runtime/include/guest_abi/gx_fifo.h) → [runtime/src/gx_bridge.cpp](../../runtime/src/gx_bridge.cpp) |
 | FIFO 环形队列、断点和中断 | [runtime/src/gx_fifo.cpp](../../runtime/src/gx_fifo.cpp) |
@@ -49,6 +50,6 @@ git config --local core.hooksPath .githooks
 
 ## 下一步从哪里开始
 
-先读[RK5E01 启动前核对](../architecture/rk5e01.md)和[开发顺序](../roadmap/README.md)。下一步用合成样本覆盖量化指令和缺失的 CPU 辅助函数。旧基础分片排除了 31 个原生替换入口，接入时需要重建注册表。注意 DOL 的 BSS 总范围与已装载的 `_sdata2` 重叠。采集与回放沿用 `GxRecorder` 和 `ReplayGxCapture`。
+先读[RK5E01 启动前核对](../architecture/rk5e01.md)和[开发顺序](../roadmap/README.md)。13 个主机符号已通过合成测试。下一步重建基础分片和注册表，复查旧清单排除的 31 个原生替换入口及低地址目标。注意 DOL 的 BSS 总范围与已装载的 `_sdata2` 重叠。采集与回放沿用 `GxRecorder` 和 `ReplayGxCapture`。
 
 旧工程仅供对照，验收以本仓库的构建和测试为准。光盘数据、生成代码、存档和抓帧分别放在根目录的 `disc/`、`generated/`、`saves/` 和 `captures/`，本地配置放在 `local/`。这些目录都由[根目录忽略规则](../../.gitignore)排除。

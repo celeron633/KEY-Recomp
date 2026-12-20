@@ -14,7 +14,8 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 add_library(wiicompiled_abi INTERFACE)
 target_include_directories(wiicompiled_abi SYSTEM INTERFACE third_party/wiicompiled/runtime/include)
 target_compile_definitions(wiicompiled_abi INTERFACE WIICOMPILED_CHECKED_HOST=1)
-target_compile_options(wiicompiled_abi INTERFACE -fno-fast-math -ffp-contract=off)
+# PSQ and stack FPR inlines use SSSE3 shuffles and SSE4.1 widening.
+target_compile_options(wiicompiled_abi INTERFACE -mssse3 -msse4.1 -fno-fast-math -ffp-contract=off)
 
 add_subdirectory(gx)
 add_subdirectory(runtime)

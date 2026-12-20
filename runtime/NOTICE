@@ -8,5 +8,6 @@ VideoCommon/{CommandProcessor,PixelEngine}, Core/HW/{ProcessorInterface,GPFifo}
 and Core/PowerPC/Interpreter/Interpreter_SystemRegisters.cpp.
 CPU dispatch, register access, memory helpers and GX_HLE_FIFO_Write* follow
 WiiCompiled at e91045b399c1bffae8f5859ef7eb747c254d95da, including adaptations
-from runtime/src/{abi_bridge,memory,ppc_helpers}.cpp.
+from runtime/src/{abi_bridge,memory,ppc_helpers,fpu_helpers,ppc_quantized}.cpp
+and runtime/include/timebase_contract.h.
 See ../third_party/wiicompiled/LICENSE and ../third_party/wiicompiled/README.md.

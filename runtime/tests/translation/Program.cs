@@ -6,9 +6,10 @@ using Translator.Core.Mods;
 using Translator.Core.Translation;
 
 // Synthetic guest code only. r3 = write pipe, r4 = vertex input (draw)
-// or the BP failure flag (flush). The three functions occupy separate slots.
+// or the BP failure flag (flush). Each function occupies one 256-byte slot.
 const uint Draw = 0x80001000, Vertices = Draw + 0x100, Flush = Draw + 0x200;
-var code = new byte[0x300];
+const uint Startup = Draw + 0x300, TimeBase = Draw + 0x400, Quantize = Draw + 0x500;
+var code = new byte[0x600];
 void Emit(uint address, params uint[] words)
 {
     if (words.Length > 64) throw new InvalidDataException("Guest slot overflow");
@@ -53,13 +54,29 @@ Emit(Flush,
     0x90A30000, 0x90A30000, 0x90A30000, // complete the second burst
     0x4E800020);
 
+Emit(Startup,
+    0xFDFE0D8E, 0xFFA0004C, 0xFC40048E, // mtfsf 255,f1; mtfsb1 29; mffs f2
+    0x7C99FBA6,                         // mtspr 1017,r4
+    0x7CB9FAA6, 0x70A60001, 0x4082FFF8, // mfspr r5,1017; andi. r6,r5,1; bne -8
+    0x7CA01F2C,                         // sthbrx r5,0,r3
+    0x44000002, 0x4E800020);            // sc; blr
+
+Emit(TimeBase,
+    0x7C6D42E6, 0x7C8C42E6, 0x7CAD42E6, // mftbu r3; mftb r4; mftbu r5
+    0x7C032800, 0x4082FFF0, 0x4E800020); // cmpw r3,r5; bne -16; blr
+
+Emit(Quantize,
+    0xE0231000, 0xF0231008,             // psq_l/st f1,0/8(r3),0,1
+    0xE041A000, 0xF041A008,             // psq_l/st f2,0/8(r1),1,2
+    0x4E800020);
+
 var root = Directory.CreateDirectory(args.Single()).FullName;
 var functions = Directory.CreateDirectory(Path.Combine(root, "functions")).FullName;
 var native = Directory.CreateDirectory(Path.Combine(root, "native")).FullName;
 var range = AddressRange.FromStartAndSize(Draw, (uint)code.Length);
 var image = new ProgramImage(code, range, range, default, ChecksumUtilities.Sha256Hex(code), Draw);
 var translator = new FunctionTranslator(image);
-var entries = new HashSet<uint> { Draw, Vertices, Flush };
+var entries = new HashSet<uint> { Draw, Vertices, Flush, Startup, TimeBase, Quantize };
 var options = new TranslationOptions(KnownFunctionEntryPoints: entries, EnableLeafInlining: false);
 var metadata = new List<BaseTranslationFunctionMetadata>();
 int unsupported = 0;

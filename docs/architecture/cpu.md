@@ -1,6 +1,6 @@
 # CPU 与访存
 
-手写基线与 WiiCompiled 生成的 C++ 都包含 [guest_abi.h](../../third_party/wiicompiled/runtime/include/guest_abi/guest_abi.h)。LLVM-MinGW 保留 Win64 公开入口和 System V 函数体之间的调用约定。当前已验证三段合成函数及其注册表，尚未验证 RK5E01 游戏代码。
+手写基线与 WiiCompiled 生成的 C++ 都包含 [guest_abi.h](../../third_party/wiicompiled/runtime/include/guest_abi/guest_abi.h)。LLVM-MinGW 保留 Win64 公开入口和 System V 函数体之间的调用约定。当前已验证启动和绘制各三段合成函数及其注册表，尚未执行 RK5E01 游戏代码。
 
 [合成样本](../../runtime/tests/translation/Program.cs)按大端序组装 PowerPC 指令，用 `FunctionTranslator` 逐个翻译函数。关闭叶函数内联以保留一次真实的跨函数调用。`TranslatedBuildShardEmitter` 生成函数和注册表。测试从注册表查找入口，绘制函数通过 `bl` 调用顶点函数，最后经间接分发补齐写管道。见[构建方式](../build/README.md)和[通过条件](../testing/README.md)。
 
@@ -9,6 +9,24 @@
 [cpu.cpp](../../runtime/src/cpu.cpp) 实现注册和特殊寄存器访问。启动阶段单线程注册基础翻译函数，拒绝空入口、未对齐地址和重复地址。若同时提供静态间接分发表，`Finalize()` 会检查地址顺序、页索引、入口和非易失浮点寄存器掩码。发布后禁止修改，保证 WiiCompiled 内联缓存里的指针有效。
 
 直接调用经 `InvokeDirectCpu`，间接调用经 `InvokeIndirectCpu`。静态表没有对应记录时回查已注册函数，未知目标报错。进入时由 WiiCompiled 安装当前 `CpuContext` 和浮点模式。退出或抛出异常时恢复外层执行地址、上下文和应保留的浮点寄存器。
+
+## 启动寄存器与时基
+
+保持 WiiCompiled ABI v6 的 `CpuContext` 布局。FPSCR、GQR 等随上下文切换。以下新增机器状态由同一主机线程上的 guest 调用共享。两次运行之间可在 guest 调用外使用 [ResetCpu](../../runtime/include/runtime/cpu.h) 清空持久上下文和机器寄存器，重新设置时基起点。调用方自有上下文、RAM 和 FIFO 分别重置。
+
+| SPR | 主机行为 |
+| --- | --- |
+| 1017（L2CR） | 缓存失效同步完成，L2IP 始终读零，保留其余位供软件读改写，包括由软件清除的 L2I。位掩码见 [PowerPC 寄存器定义](https://codebrowser.dev/linux/linux/arch/powerpc/include/asm/reg.h.html#693) |
+| 952–954、956–958、1011 | 分别保存和读回写入值，未模拟事件计数和中断。其他未知编号仍报错 |
+| 268、269 | 分别读取时基低字、高字，只读 |
+
+时基从零开始，使用单调时钟，未接入日历时间。按 WiiCompiled 的 `timebase_contract.h` 将每 4000 纳秒换算为 243 个 tick（60.75 MHz），分别计算商和余数以免乘法溢出。`PPC_ReadTimeBase` 一次取完整值。`PPC_Mftbu` 和 `PPC_Mftb` 分别采样，跨低字回绕时由 guest 比较两次高字并重读。
+
+## 指令辅助函数
+
+[ppc_helpers.cpp](../../runtime/src/ppc_helpers.cpp) 按位传递 FPR 低字与 FPSCR，写入时保留 FEX 和 VX，并将 NI 同步到 MXCSR 的 FTZ、DAZ 和 WiiCompiled 的线程局部状态。当前未模拟完整浮点异常。`sthbrx` 交换低半字的两个字节后调用 `Memory::Write16`。满足 `tw` 条件时报告入口和操作数。`sc` 沿用上游的 `OSSystemCall` 返回 0，尚未投递系统调用异常。
+
+[ppc_quantized.cpp](../../runtime/src/ppc_quantized.cpp) 分别从 GQR 的高、低半字解码加载和存储类型及六位缩放值。运行时 GQR 和显式传值的栈回退共用 [WiiCompiled 量化函数](../../third_party/wiicompiled/runtime/include/isa/ppc_isa_quantized.h)，支持浮点、U8、U16、S8、S16。保留类型和违反翻译器 GQR 假设的写入抛出异常，阻止继续使用错误的特化代码。
 
 ## 普通内存
 

@@ -22,7 +22,8 @@ execute_process(
 
 include("${output}/shards/shards.cmake")
 set(bodies ${MKW_BASE_COMMON_SHARDS} ${MKW_BASE_PORTABLE_SENSITIVE_SHARDS})
-target_sources(runtime_dx11_test PRIVATE ${bodies} ${MKW_BASE_REGISTRATION_SOURCES})
+add_library(synthetic_ppc OBJECT ${bodies} ${MKW_BASE_REGISTRATION_SOURCES})
+target_link_libraries(synthetic_ppc PRIVATE runtime)
 # The emitter retains labels on fall-through blocks and unused CR temporaries.
-set_property(SOURCE ${bodies} TARGET_DIRECTORY runtime_dx11_test APPEND
+set_property(SOURCE ${bodies} APPEND
     PROPERTY COMPILE_OPTIONS -Wno-unused-label -Wno-unused-variable)

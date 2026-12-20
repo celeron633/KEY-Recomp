@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "guest_abi/guest_abi.h"
+#include "runtime/cpu.h"
 #include "runtime/gx_fifo.h"
 #include <bit>
+#include <chrono>
 #include <format>
 #include <map>
 #include <stdexcept>
@@ -13,24 +15,41 @@ static_assert(sizeof(CpuContext) == 464 && offsetof(CpuContext, fpr) == 152);
 namespace {
 const StaticIndirectDispatchTable* generated = nullptr;
 
+uint64_t SteadyNanoseconds() {
+    using namespace std::chrono;
+    return duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+// Machine registers survive guest context switches. Keep the ABI v6 layout intact.
+struct CpuHardware {
+    key::runtime::CpuClock clock = SteadyNanoseconds;
+    uint64_t origin = clock();
+    uint32_t pm[7]{};
+    uint32_t spr1011 = 0;
+    uint32_t l2cr = 0;
+};
+thread_local CpuHardware hardware;
+
 auto& Functions() {
     static std::map<uint32_t, TranslatedFunctionInfo> functions;
     return functions;
 }
 
-uint32_t& SpecialRegister(uint32_t spr) {
-    auto* cpu = TryGetCpuContext();
-    if (!cpu) throw std::logic_error("SPR access outside a guest call");
-    if (spr >= 912 && spr <= 919) return cpu->gqr[spr - 912];
+uint32_t& SpecialRegister(CpuContext& cpu, uint32_t spr) {
+    if (spr >= 912 && spr <= 919) return cpu.gqr[spr - 912];
     switch (spr) {
-    case 1: return cpu->xer;
-    case 8: return cpu->lr;
-    case 9: return cpu->ctr;
-    case 26: return cpu->srr0;
-    case 27: return cpu->srr1;
-    case 920: return cpu->hid2;
-    case 1008: return cpu->hid0;
-    case 1009: return cpu->hid1;
+    case 1: return cpu.xer;
+    case 8: return cpu.lr;
+    case 9: return cpu.ctr;
+    case 26: return cpu.srr0;
+    case 27: return cpu.srr1;
+    case 920: return cpu.hid2;
+    case 952: case 953: case 954:
+    case 956: case 957: case 958: return hardware.pm[spr - 952];
+    case 1008: return cpu.hid0;
+    case 1009: return cpu.hid1;
+    case 1011: return hardware.spr1011;
+    case 1017: return hardware.l2cr;
     default: throw std::runtime_error(std::format("Unsupported PPC SPR {}", spr));
     }
 }
@@ -40,6 +59,26 @@ CpuContext& GetPersistentCpuContext() {
     static thread_local CpuContext cpu{};
     return cpu;
 }
+
+CpuContext& key::runtime::ActiveCpu() {
+    if (auto* cpu = TryGetCpuContext()) return *cpu;
+    throw std::logic_error("Register access outside a guest call");
+}
+
+void key::runtime::ResetCpu(CpuClock clock) {
+    if (TryGetCpuContext()) throw std::logic_error("CPU reset during a guest call");
+    hardware = CpuHardware{clock ? clock : SteadyNanoseconds};
+    GetPersistentCpuContext() = {};
+}
+
+extern "C" uint64_t PPC_ReadTimeBase() {
+    // 243 MHz bus / 4. Divide before multiplying to avoid overflowing at long uptimes.
+    const auto ns = hardware.clock() - hardware.origin;
+    return (ns / 4000) * 243 + (ns % 4000) * 243 / 4000;
+}
+
+extern "C" uint32_t PPC_Mftb() { return static_cast<uint32_t>(PPC_ReadTimeBase()); }
+extern "C" uint32_t PPC_Mftbu() { return static_cast<uint32_t>(PPC_ReadTimeBase() >> 32); }
 
 void TranslatedFunctionRegistry::Register(TranslatedFunctionInfo info) {
     if (IsLookupPublished()) throw std::logic_error("Guest registry already finalized");
@@ -124,10 +163,15 @@ const TranslatedFunctionInfo* TranslatedFunctionRegistry::FindByAddressPtrSlow(u
 
 extern "C" uint32_t PPC_ReadSpr(uint32_t spr) {
     if (spr == 921) return key::runtime::GraphicsFifo().WritePipeAddress();
-    return SpecialRegister(spr);
+    auto& cpu = key::runtime::ActiveCpu();
+    if (spr == 268) return PPC_Mftb();
+    if (spr == 269) return PPC_Mftbu();
+    return SpecialRegister(cpu, spr);
 }
 
 extern "C" void PPC_WriteSpr(uint32_t spr, uint32_t value) {
-    if (spr == 921) key::runtime::GraphicsFifo().SetWritePipeAddress(value);
-    else SpecialRegister(spr) = value;
+    if (spr == 921) return key::runtime::GraphicsFifo().SetWritePipeAddress(value);
+    // Guest cache invalidation completes synchronously. L2IP always reads idle.
+    if (spr == 1017) value &= ~1u;
+    SpecialRegister(key::runtime::ActiveCpu(), spr) = value;
 }
