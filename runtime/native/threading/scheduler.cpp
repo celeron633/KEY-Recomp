@@ -19,6 +19,7 @@
 
 namespace {
 namespace C = key::runtime::rk5e01;
+key::runtime::DeviceWaitStats waits;
 // A normal Sleep(1) can consume a whole field at the default Windows timer
 // resolution. Use a one-shot timer local to this scheduler thread, without
 // changing the system-wide clock period.
@@ -104,6 +105,11 @@ bool DispatchInterrupt(CpuContext& cpu, uint32_t guestContext, uint32_t resume) 
     return DispatchException(cpu, guestContext, resume, C::DispatchInterrupt, 4);
 }
 uint64_t DeliveredAlarms() { return alarms; }
+DeviceWaitStats TakeDeviceWaitStats() {
+    const auto result = waits;
+    waits = {};
+    return result;
+}
 bool DispatchAlarm(CpuContext& cpu, uint32_t guestContext, uint32_t resume) {
     if (interruptState.context || !(cpu.msr & 0x8000)) return false;
     const auto head = Memory::Read32(C::AlarmQueue);
@@ -188,7 +194,12 @@ extern "C" void KirbySelectThread(CpuContext* cpu) {
                 // VI interrupts run even when XFB copies are presented
                 // directly and there is no scanout observer.
                 const bool canDispatch = !interruptState.context && (cpu->msr & 0x8000);
+                const auto start = std::chrono::steady_clock::now();
                 WaitForDevices(canDispatch ? key::runtime::IdleVideoWaitNs() : 1'000'000);
+                const uint64_t elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now() - start).count();
+                waits.totalNs += elapsed;
+                if (elapsed > waits.longestNs) waits.longestNs = elapsed;
             }
         }
         cpu->msr &= ~0x8000u;

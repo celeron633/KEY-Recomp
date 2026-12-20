@@ -16,6 +16,9 @@ struct ScreenVertex {
 };
 
 struct GpuTexture;
+struct RendererStats {
+    uint64_t draws{}, uploads{}, uploadBytes{};
+};
 enum class CullMode : uint32_t { None, Back, Front, All };
 struct alignas(16) TevParameters {
     std::array<std::array<float,4>,4> registers{};
@@ -40,6 +43,7 @@ public:
     ~D3D11Renderer();
     uint32_t Width() const;
     uint32_t Height() const;
+    RendererStats Stats() const;
     void Clear(const std::array<float,4>& color);
     void Submit(std::span<const uint8_t> packet, const VertexLayout& layout);
     std::shared_ptr<GpuTexture> Upload(uint32_t width, uint32_t height, std::span<const uint8_t> rgba);

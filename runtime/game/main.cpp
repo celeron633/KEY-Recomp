@@ -11,6 +11,7 @@
 #include "runtime/devices/wpad.h"
 #include "runtime/gx_fifo.h"
 #include "runtime/memory.h"
+#include "runtime/pos_matrix.h"
 #include "runtime/services/ios_bridge.h"
 #include "runtime/threading/continuations.h"
 #include "runtime/threading/scheduler.h"
@@ -169,7 +170,7 @@ void SaveFrame(const fs::path& path, unsigned width, unsigned height, std::span<
 
 struct Options {
     unsigned frames = 0;
-    bool testProfile = false, frameLog = false, vsync = true, syncCopies = false;
+    bool testProfile = false, frameLog = false, vsync = true, syncCopies = false, gxProfile = false;
 };
 
 // CPU wall time between completed XFB copies, including any blocking Present.
@@ -182,21 +183,70 @@ struct FrameLog {
     unsigned lastTextures = 0;
     int64_t textureUs = 0, displayUs = 0;
 
-    void Open() {
+    MatrixStats matrices{};
+    WritebackStats writebacks{};
+    key::gx::RendererStats renderer{};
+    uint64_t lastReads = 0;
+    bool detailed = false;
+    Clock::time_point boundary{};
+    Clock::duration gx{}, longestBurst{}, longestGap{};
+
+    void BeginBurst() {
+        const auto now = Clock::now();
+        longestGap = std::max(longestGap, now-boundary);
+        boundary = now;
+    }
+
+    void EndBurst(Clock::time_point now) {
+        gx += now-boundary;
+        longestBurst = std::max(longestBurst, now-boundary);
+        boundary = now;
+    }
+
+    void Open(bool profile) {
+        detailed = profile;
         fs::create_directories("captures");
         file.exceptions(std::ios::failbit | std::ios::badbit);
         file.open("captures/frame-times.csv");
-        file << "xfb,interval_us,display_copy_us,texture_copy_us,texture_copies,draws,vertices,bursts\n";
+        file << "xfb,interval_us,display_copy_us,texture_copy_us,texture_copies,draws,vertices,bursts"
+                ",idle_us,max_wait_us,disc_reads,matrices,matrix_fallback,dx_draws,uploads,upload_bytes"
+                ",writebacks,writeback_us";
+        if (detailed) file << ",gx_us,max_burst_us,max_gap_us";
+        file << '\n';
     }
-    void Record(unsigned frames, unsigned textures, const key::gx::Counters& stats) {
+    void Record(unsigned frames, unsigned textures, const key::gx::Counters& stats,
+                key::gx::RendererStats gpu) {
         const auto now = Clock::now();
+        // A copy can occur mid-burst. Split the measured interval at the XFB.
+        if (detailed) EndBurst(now);
         const auto bursts = GraphicsFifo().ConsumedBursts();
+        const auto idle = TakeDeviceWaitStats();
+        const auto reads = Ios().Disc()->ReadCount();
+        const auto matrix = PositionMatrixStats();
+        const auto writes = DeferredWriteStats();
         if (frames > 1) {
             file << frames << ',' << std::chrono::duration_cast<std::chrono::microseconds>(now-last).count()
                  << ',' << displayUs << ',' << textureUs << ',' << textures-lastTextures
                  << ',' << stats.draws-lastDraws << ',' << stats.vertices-lastVertices
-                 << ',' << bursts-lastBursts << '\n';
+                 << ',' << bursts-lastBursts << ',' << idle.totalNs/1000 << ',' << idle.longestNs/1000
+                 << ',' << reads-lastReads << ',' << matrix.fast-matrices.fast << ',' << matrix.fallback-matrices.fallback
+                 << ',' << gpu.draws-renderer.draws << ',' << gpu.uploads-renderer.uploads
+                 << ',' << gpu.uploadBytes-renderer.uploadBytes << ',' << writes.copies-writebacks.copies
+                 << ',' << (writes.elapsedNs-writebacks.elapsedNs)/1000;
+            if (detailed) {
+                const auto us = [](auto d) { return std::chrono::duration_cast<std::chrono::microseconds>(d).count(); };
+                file << ',' << us(gx) << ',' << us(longestBurst) << ',' << us(longestGap);
+            }
+            file << '\n';
         }
+        if (detailed) {
+            gx = longestBurst = longestGap = {};
+            boundary = Clock::now(); // Exclude logging itself from GX time.
+        }
+        lastReads = reads;
+        matrices = matrix;
+        writebacks = writes;
+        renderer = gpu;
         last = now;
         lastBursts = bursts;
         lastTextures = textures;
@@ -216,9 +266,9 @@ struct Diagnostics {
     void Save(const CpuContext& cpu, const Options& options, std::string_view reason) const noexcept {
         try {
             auto text = report.Format(cpu, reason);
-            text += std::format("\n[Session]\ntest_profile={} frames_limit={} vsync={} frame_log={} sync_copies={}\n"
+            text += std::format("\n[Session]\ntest_profile={} frames_limit={} vsync={} frame_log={} sync_copies={} gx_profile={}\n"
                                 "DSP init={} IOS callbacks={} IRQ={} switches={} FIFO bursts={} consumed={}\n",
-                options.testProfile,options.frames,options.vsync,options.frameLog,options.syncCopies,
+                options.testProfile,options.frames,options.vsync,options.frameLog,options.syncCopies,options.gxProfile,
                 Interrupts().Dsp().InitCount(),
                 CompletedIosCallbacks(),DeliveredInterrupts(),ThreadStackSwitches(),GraphicsFifo().Bursts(),
                 GraphicsFifo().ConsumedBursts());
@@ -249,7 +299,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
         renderer.AttachWindow(window.hwnd, options.vsync);
     }
     FrameLog log;
-    if (options.frameLog) log.Open();
+    if (options.frameLog) log.Open(options.gxProfile);
     unsigned frames = 0, textureCopies = 0;
     const auto read = [](uint32_t at, uint32_t length) -> std::span<const uint8_t> {
         if (auto* p = ResolveGuestRam(at, length)) return {p, length};
@@ -274,7 +324,8 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
             if (!p) return {};
             ++textureCopies;
             return {p, length};
-        }
+        },
+        .arrayView = GuestRamPage
     };
     if (!options.syncCopies) {
         callbacks.defer = [&](uint32_t at, uint32_t size, bool xfb, key::gx::Display::Writeback produce) {
@@ -294,7 +345,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
             display.Submit(packet, vat);
             auto& duration = frames == previous ? log.textureUs : log.displayUs;
             duration += std::chrono::duration_cast<std::chrono::microseconds>(FrameLog::Clock::now()-start).count();
-            if (frames != previous) log.Record(frames, textureCopies, cp.Stats());
+            if (frames != previous) log.Record(frames, textureCopies, cp.Stats(), renderer.Stats());
         } catch (const std::exception&) {
             diagnostics.report.CapturePacket(packet, vat);
             throw;
@@ -304,6 +355,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     GraphicsFifo().Configure(PhysicalRam, [&](auto burst) {
         const auto previous = frames;
         diagnostics.report.RecordBurst(burst);
+        if (options.gxProfile) log.BeginBurst();
         try { cp.Feed(burst); }
         catch (const std::exception& e) {
             // Capture before a nested guest call or a Fiber unwind restores the caller.
@@ -312,6 +364,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
             throw std::runtime_error(std::format("XFB #{} FIFO burst #{}: {}", frames + 1,
                                      GraphicsFifo().ConsumedBursts() + 1, e.what()));
         }
+        if (options.gxProfile) log.EndBurst(FrameLog::Clock::now());
         if (limit && frames >= limit) throw Stop{};
         // A scene can contain more than 10,000 bursts per frame.
         if (window.hwnd && (previous != frames || (GraphicsFifo().ConsumedBursts() & 127) == 0))
@@ -350,6 +403,7 @@ int main(int argc, char** argv) {
         if (arg == "--test-profile") { options.testProfile = true; continue; }
         if (arg == "--no-vsync") { options.vsync = false; continue; }
         if (arg == "--sync-copies") { options.syncCopies = true; continue; }
+        if (arg == "--gx-profile") { options.gxProfile = options.frameLog = true; continue; }
         if (arg == "--frame-log") { options.frameLog = true; continue; }
         if (arg == "--frames" && !options.frames && i + 1 < argc) {
             const auto* begin = argv[++i];
@@ -357,7 +411,7 @@ int main(int argc, char** argv) {
             const auto result = std::from_chars(begin, end, options.frames);
             if (result.ec == std::errc{} && result.ptr == end && options.frames) continue;
         }
-        std::cerr << "Usage: key_recomp [--test-profile] [--frames count] [--no-vsync] [--frame-log] [--sync-copies]\n";
+        std::cerr << "Usage: key_recomp [--test-profile] [--frames count] [--no-vsync] [--frame-log] [--gx-profile] [--sync-copies]\n";
         return 2;
     }
     auto& cpu = GetPersistentCpuContext();

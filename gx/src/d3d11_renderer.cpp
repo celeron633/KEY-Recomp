@@ -185,6 +185,7 @@ struct D3D11Renderer::Impl {
     UINT capacity = 0, cursor = 0;
     std::vector<ScreenVertex> batch;
     GxDrawState batchState;
+    RendererStats stats;
 
     Impl(uint32_t w, uint32_t h, Adapter adapter) : width(w), height(h) {
         constexpr D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
@@ -339,6 +340,7 @@ struct D3D11Renderer::Impl {
         std::memcpy(static_cast<ScreenVertex*>(mapped.pData) + cursor, vertices.data(), vertices.size_bytes());
         context->Unmap(buffer.Get(), 0);
         context->Draw(count, cursor);
+        ++stats.draws;
         cursor += count;
     }
 
@@ -381,6 +383,7 @@ D3D11Renderer::D3D11Renderer(uint32_t width, uint32_t height, Adapter adapter)
 D3D11Renderer::~D3D11Renderer() = default;
 uint32_t D3D11Renderer::Width() const { return impl_->width; }
 uint32_t D3D11Renderer::Height() const { return impl_->height; }
+RendererStats D3D11Renderer::Stats() const { return impl_->stats; }
 
 void D3D11Renderer::Clear(const std::array<float,4>& color) {
     impl_->Flush();
@@ -438,6 +441,8 @@ std::shared_ptr<GpuTexture> D3D11Renderer::Upload(uint32_t w, uint32_t h, std::s
     auto texture = std::make_shared<GpuTexture>();
     Check(impl_->device->CreateTexture2D(&desc, &data, &image), "Upload GX texture");
     Check(impl_->device->CreateShaderResourceView(image.Get(), nullptr, &texture->view), "Bind GX texture");
+    ++impl_->stats.uploads;
+    impl_->stats.uploadBytes += rgba.size();
     return texture;
 }
 
@@ -469,7 +474,12 @@ void D3D11Renderer::AttachWindow(void* hwnd, bool vsync) {
 
 void D3D11Renderer::Present() {
     impl_->Flush();
-    if (!impl_->swap) return;
+    if (!impl_->swap) {
+        // Headless playback has no DXGI Present to submit the command
+        // buffer. Submit once per XFB before the next vertex map stalls.
+        impl_->context->Flush();
+        return;
+    }
     ComPtr<ID3D11Texture2D> back;
     Check(impl_->swap->GetBuffer(0, IID_PPV_ARGS(&back)), "Acquire back buffer");
     impl_->context->CopyResource(back.Get(), impl_->target.Get());

@@ -2,6 +2,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <span>
 
@@ -39,6 +40,15 @@ public:
     // not a partially filled gather buffer; see the pinned Dolphin GPFifo notes.
     uint32_t WritePipeAddress() const { return writePipeAddress_; }
     void Gather(std::span<const uint8_t> bytes);
+    // Keep a fixed-size store inline only while it cannot publish a burst.
+    // The general path handles boundaries, invalid WPAR and failed bursts.
+    template<size_t N> void GatherScalar(const uint8_t (&bytes)[N]) {
+        static_assert(N == 1 || N == 2 || N == 4);
+        if (writePipeAddress_ != 0x0C008000 || used_ + N >= gather_.size())
+            return Gather(bytes);
+        std::memcpy(gather_.data()+used_, bytes, N);
+        used_ += N;
+    }
     bool Interrupt() const;
     uint16_t Status() const;
     uint16_t Control() const { return control_; }

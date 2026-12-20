@@ -2,6 +2,8 @@ The KEY-Recomp runtime library is GPL-3.0-only. See ../LICENSE.
 The FIFO transport, PE registers, bridge and tests derive from
 kirby-epic-yarn-recomp at 2e9a279a62063a2c47fc64b29f602999e2537681
 including the local combined WriteCommand bridge and test.
+The position matrix upload adapts runtime/src/graphics/pos_matrix.cpp
+from the same project, with source resolution after the FIFO header.
 Boot memory and its synthetic tests adapt the same revision's boot_memory.h,
 boot_memory.cpp, boot_memory_test.cpp and DOL checks in tools/kirby.py.
 The same project's runtime/{include/kirby,src,native-src} and tests/unit

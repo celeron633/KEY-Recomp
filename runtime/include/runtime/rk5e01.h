@@ -16,6 +16,7 @@ inline constexpr uint32_t DispatchInterrupt = 0x80668650;
 inline constexpr uint32_t SelectThread = 0x8066B220;
 inline constexpr uint32_t ExitThread = 0x8066B720;
 inline constexpr uint32_t DspBootTask = 0x80684770;
+inline constexpr uint32_t GXLoadPosMtxImm = 0x8068BD70;
 inline constexpr uint32_t IosTransport = 0x806A8FA0;
 inline constexpr uint32_t IosFree = 0x806AA7B0;
 inline constexpr uint32_t WPADInit = 0x806B4360;

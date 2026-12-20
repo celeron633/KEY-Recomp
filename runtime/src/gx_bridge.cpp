@@ -9,15 +9,16 @@ extern "C" void GX_HLE_FIFO_WriteBurst(const uint8_t* data, uint32_t length) {
     key::runtime::GraphicsFifo().Gather({data, length});
 }
 extern "C" void GX_HLE_FIFO_Write8(uint8_t value) {
-    GX_HLE_FIFO_WriteBurst(&value, 1);
+    const uint8_t bytes[]{value};
+    key::runtime::GraphicsFifo().GatherScalar(bytes);
 }
 extern "C" void GX_HLE_FIFO_Write16(uint16_t value) {
     const uint8_t bytes[]{uint8_t(value >> 8), uint8_t(value)};
-    GX_HLE_FIFO_WriteBurst(bytes, 2);
+    key::runtime::GraphicsFifo().GatherScalar(bytes);
 }
 extern "C" void GX_HLE_FIFO_Write32(uint32_t value) {
     const uint8_t bytes[]{uint8_t(value >> 24), uint8_t(value >> 16), uint8_t(value >> 8), uint8_t(value)};
-    GX_HLE_FIFO_WriteBurst(bytes, 4);
+    key::runtime::GraphicsFifo().GatherScalar(bytes);
 }
 extern "C" void GX_HLE_FIFO_WriteCommand(uint8_t command, uint32_t first, uint32_t second) {
     GX_HLE_FIFO_Write8(command);

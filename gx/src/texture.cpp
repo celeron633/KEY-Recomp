@@ -2,6 +2,7 @@
 #include "gx/texture.h"
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <format>
 #include <stdexcept>
 
@@ -23,18 +24,23 @@ Color Color16(uint16_t value, unsigned format) {
     return {uint8_t((value >> 8 & 15)*17),uint8_t((value >> 4 & 15)*17),
             uint8_t((value & 15)*17),uint8_t(alpha*255/7)};
 }
-Color Cmpr(const uint8_t* block, unsigned x, unsigned y) {
+// GX CMPR has four 4x4 sub-blocks per 8x8 tile. Decode the two
+// endpoints and both interpolants once per sub-block, including the
+// nonzero RGB carried by the transparent selector.
+void DecodeCmpr(const uint8_t* block, uint8_t* dst, unsigned pitch, unsigned w, unsigned h) {
     const auto a = Word(block), b = Word(block+2);
-    const auto index = (block[4+y] >> (6-2*x)) & 3;
-    auto c = Color16(a,1);
-    const auto d = Color16(b,1);
-    if (!index) return c;
-    if (index == 1) return d;
-    // GX CMPR uses 5:3 interpolation and keeps the average RGB in transparent texels.
-    const int weight = a <= b ? 4 : index == 2 ? 5 : 3;
-    for (unsigned k = 0; k < 3; ++k) c[k] = (c[k]*weight + d[k]*(8-weight)) >> 3;
-    if (a <= b && index == 3) c[3] = 0;
-    return c;
+    Color colors[]{Color16(a,1), Color16(b,1), {0,0,0,255}, {0,0,0,255}};
+    for (unsigned k = 0; k < 3; ++k) {
+        const unsigned x = colors[0][k], y = colors[1][k];
+        colors[2][k] = a > b ? (5*x+3*y) >> 3 : (x+y) >> 1;
+        colors[3][k] = a > b ? (3*x+5*y) >> 3 : (x+y) >> 1;
+    }
+    if (a <= b) colors[3][3] = 0;
+    for (unsigned j = 0; j < h; ++j) {
+        const auto v = block[4+j];
+        const Color row[]{colors[v>>6], colors[(v>>4)&3], colors[(v>>2)&3], colors[v&3]};
+        std::memcpy(dst+j*pitch, row, w*4);
+    }
 }
 }
 
@@ -54,14 +60,37 @@ std::vector<uint8_t> TextureImage::Rgba(std::span<const uint8_t> data,
     const unsigned th = (format == 0 || format == 8 || format == 14) ? 8 : 4;
     const auto pitch = (width + tw - 1) / tw;
     std::vector<uint8_t> rgba(width * height * 4);
+    if (format == 14 || format == 0) {
+        const unsigned step = format == 14 ? 4 : 8;
+        for (unsigned y = 0; y < height; y += step) for (unsigned x = 0; x < width; x += step) {
+            const auto* tile = data.data() + (y/8 * pitch + x/8)*32;
+            auto* dst = rgba.data() + (y*width+x)*4;
+            const auto w = std::min(step, width-x), h = std::min(step, height-y);
+            if (format == 14) {
+                DecodeCmpr(tile + (y&4)*4 + (x&4)*2, dst, width*4, w, h);
+            } else {
+                // I4 replicates each nibble into all four components.
+                for (unsigned j = 0; j < h; ++j) {
+                    uint32_t row[8];
+                    for (unsigned i = 0; i < 4; ++i) {
+                        const auto v = tile[j*4+i];
+                        row[2*i] = (v >> 4) * 0x11111111u;
+                        row[2*i+1] = (v & 15) * 0x11111111u;
+                    }
+                    std::memcpy(dst+j*width*4, row, w*4);
+                }
+            }
+        }
+        return rgba;
+    }
     for (unsigned y = 0; y < height; ++y) for (unsigned x = 0; x < width; ++x) {
         const auto* tile = data.data() + (y/th * pitch + x/tw) * (format == 6 ? 64 : 32);
         const unsigned i = (y%th)*tw + x%tw;
         Color c{};
         switch (format) {
-        case 0: case 1: case 8: case 9: {
-            const auto v = (format == 0 || format == 8) ? (tile[i/2] >> ((1-i%2)*4)) & 15 : tile[i];
-            if (format < 8) c.fill(format == 0 ? v*17 : v);
+        case 1: case 8: case 9: {
+            const auto v = format == 8 ? (tile[i/2] >> ((1-i%2)*4)) & 15 : tile[i];
+            if (format == 1) c.fill(v);
             else {
                 if (palette.size() < 2u*(v+1)) throw std::runtime_error("Missing GX palette entry");
                 c = Color16(Word(palette.data()+2*v), paletteFormat);
@@ -71,7 +100,6 @@ std::vector<uint8_t> TextureImage::Rgba(std::span<const uint8_t> data,
         case 2: c.fill((tile[i] & 15)*17); c[3] = (tile[i] >> 4)*17; break;
         case 3: case 4: case 5: c = Color16(Word(tile+2*i),format-3); break;
         case 6: c = {tile[2*i+1],tile[2*i+32],tile[2*i+33],tile[2*i]}; break;
-        case 14: c = Cmpr(tile + 8*((y%8)/4*2 + (x%8)/4),x%4,y%4); break;
         default: throw std::runtime_error("Invalid GX image descriptor");
         }
         std::copy(c.begin(),c.end(),rgba.data() + (y*width+x)*4);

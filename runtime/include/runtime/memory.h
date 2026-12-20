@@ -13,6 +13,10 @@ Memory::Config RamConfig(size_t mem1Bytes, size_t mem2Bytes);
 // Reacquire after guest execution or a deferred write to the same range.
 uint8_t* ResolveGuestRam(uint32_t address, uint32_t length);
 
+// Borrow the readable suffix of one mapped page for a single GX draw.
+// Empty for deferred/unmapped pages. Use ResolveGuestRam for exact fallback.
+std::span<const uint8_t> GuestRamPage(uint32_t address);
+
 // Only the fixed DOL has executable sections. Its text is entirely in MEM1.
 void EnableDolDataWrites(uint32_t textEnd);
 
@@ -20,4 +24,8 @@ void EnableDolDataWrites(uint32_t textEnd);
 // without re-entering guest memory. Aliased reads and writes force completion.
 void DeferRamWrite(uint32_t physical, uint32_t length,
                    std::function<void(std::span<uint8_t>)> produce);
+struct WritebackStats {
+    uint64_t copies{}, elapsedNs{};
+};
+WritebackStats DeferredWriteStats();
 }

@@ -1,5 +1,5 @@
 add_library(runtime STATIC src/cpu.cpp src/ppc_helpers.cpp src/ppc_quantized.cpp src/crash_report.cpp
-    src/memory.cpp src/boot_memory.cpp src/gx_fifo.cpp src/gx_bridge.cpp src/gx_capture.cpp
+    src/memory.cpp src/boot_memory.cpp src/gx_fifo.cpp src/gx_bridge.cpp src/gx_capture.cpp src/pos_matrix.cpp
     src/boot/clock.cpp src/devices/audio_dma.cpp src/devices/ax_mailbox.cpp src/devices/dsp.cpp src/devices/interrupts.cpp
     src/devices/ipl.cpp src/devices/video_si.cpp src/devices/wpad.cpp src/services/disc.cpp src/services/es_metadata.cpp
     src/services/ios_service.cpp src/services/nand.cpp)

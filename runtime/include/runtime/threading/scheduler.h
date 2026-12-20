@@ -15,4 +15,8 @@ bool DispatchAlarm(CpuContext& cpu, uint32_t guestContext, uint32_t resume);
 uint64_t DeliveredAlarms();
 uint64_t DeliveredInterrupts();
 uint64_t SchedulerWakeups();
+struct DeviceWaitStats {
+    uint64_t totalNs{}, longestNs{};
+};
+DeviceWaitStats TakeDeviceWaitStats();
 }

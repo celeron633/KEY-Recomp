@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <format>
 #include <stdexcept>
 #include <utility>
@@ -151,28 +152,36 @@ std::shared_ptr<GpuTexture> Display::Texture(unsigned slot) {
             throw std::runtime_error("Unloaded GX palette");
         colors = Bytes(palette_).subspan(offset, size);
     }
-    // Guest RAM is mutable, including at the same address within a frame.
-    // Bound both tiny image counts and the RGBA storage of expanded images.
-    if (images_.size() >= 2048 || cachedBytes_ >= 128 * 1024 * 1024) {
-        images_.clear();
-        cachedBytes_ = 0;
+    // Keep hot textures across scene transitions. Recency only decides
+    // eviction, never whether mutable guest data can be reused.
+    auto [it, inserted] = images_.try_emplace(address);
+    auto& item = it->second;
+    if (inserted) {
+        recentImages_.push_front(address);
+        item.recency = recentImages_.begin();
+    } else {
+        recentImages_.splice(recentImages_.begin(), recentImages_, item.recency);
     }
-    auto& item = images_[address];
     if (item.texture && image == item.image && item.palette == tlut &&
         std::ranges::equal(source, item.source) && std::ranges::equal(colors,item.colors))
         return item.texture;
     const auto pixels = desc.Rgba(source, colors, (tlut >> 10) & 3);
     auto texture = renderer_.Upload(desc.width, desc.height, pixels);
-    if (item.texture) {
-        const auto old = TextureImage::Decode(item.image);
-        cachedBytes_ -= item.source.size() + item.colors.size() + old.width * old.height * 4;
-    }
+    cachedBytes_ -= item.bytes;
     item.image = image;
     item.palette = tlut;
     item.texture = texture;
     item.source.assign(source.begin(), source.end());
     item.colors.assign(colors.begin(), colors.end());
-    cachedBytes_ += pixels.size() + source.size() + colors.size();
+    item.bytes = pixels.size() + source.size() + colors.size();
+    cachedBytes_ += item.bytes;
+    // One GX image is at most 1024x1024 and always fits on its own.
+    while (images_.size() > 2048 || cachedBytes_ > 128 * 1024 * 1024) {
+        const auto victim = images_.find(recentImages_.back());
+        cachedBytes_ -= victim->second.bytes;
+        images_.erase(victim);
+        recentImages_.pop_back();
+    }
     return texture;
 }
 
@@ -403,16 +412,32 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
     };
     auto& vertices = vertexBuffer_;
     vertices.clear();
-    vertices.reserve(count * 3);
+    vertices.reserve(primitive == 0x90 ? count : count * 3);
+    std::array<Bytes,12> arrays{};
+    // In a direct triangle list, equal records under the same XF state
+    // produce equal vertices. Adjacent faces often share the last edge.
+    const bool directTriangles = primitive == 0x90 && !(layout.low & 0x5400) && !(layout.high & 0xAAAA);
     const auto* p = packet.data() + 3;
     ScreenVertex first{}, prev{}, before{};
     for (unsigned i=0; i<count; ++i) {
         const auto end = p + stride;
+        if (directTriangles && i >= 2 && !std::memcmp(p, p - 2*stride, stride)) {
+            vertices.push_back(vertices[i-2]);
+            p = end;
+            continue;
+        }
         const auto matrix = ((layout.low & 1 ? *p++ : xf_[0x1018]) & 63) * 4;
         auto field = [&](unsigned slot, unsigned mode, unsigned size) -> const uint8_t* {
             if (mode == 1) { auto* data = p; p += size; return data; }
             const auto index = mode == 2 ? unsigned(*p) : Word(p);
             p += mode == 2 ? 1 : 2;
+            // Attribute modes are fixed for this packet. Borrow each array
+            // once and check the complete component range for every index.
+            auto& view = arrays[slot];
+            if (!i && callbacks_.arrayView)
+                view = callbacks_.arrayView(cp_[0xA0+slot] & 0x1FFFFFFF);
+            const auto offset = index * (cp_[0xB0+slot] & 255);
+            if (offset + size <= view.size()) return view.data() + offset;
             return Array(slot,index,size).data();
         };
         auto vector = [&](unsigned slot, unsigned mode, unsigned fmt, unsigned n) {
@@ -483,8 +508,11 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
             }
         }
         for (unsigned j=0; j<stages; ++j) v.stq[j] = generated[state.tev.stages[j][2]];
-        if (primitive == 0x90) vertices.push_back(v);
-        else if (primitive == 0x80) {
+        if (primitive == 0x90) {
+            vertices.push_back(v);
+            continue;
+        }
+        if (primitive == 0x80) {
             if (i%4 == 0) first = v;
             if (i%4 >= 2) vertices.insert(vertices.end(), {first,prev,v});
         } else if (primitive == 0xA0) {

@@ -1,17 +1,18 @@
 set(gen "${PROJECT_SOURCE_DIR}/generated")
 include(translate.cmake)
 include("${gen}/build_shards/shards.cmake")
-if(NOT MKW_BASE_FUNCTION_COUNT EQUAL 32711)
+if(NOT MKW_BASE_FUNCTION_COUNT EQUAL 32710)
     message(FATAL_ERROR "Regenerate RK5E01 with runtime/native before building")
 endif()
 add_library(rk5_translated OBJECT ${MKW_BASE_COMMON_SHARDS} ${MKW_BASE_PORTABLE_SENSITIVE_SHARDS}
     ${MKW_BASE_REGISTRATION_SOURCES} "${gen}/guest_symbol_table.cpp"
-    "${gen}/functions/func_80647640.cpp" "${gen}/functions/func_80684770.cpp")
+    "${gen}/functions/func_80647640.cpp" "${gen}/functions/func_80684770.cpp"
+    "${gen}/functions/func_8068BD70.cpp")
 target_link_libraries(rk5_translated PRIVATE runtime)
 target_precompile_headers(rk5_translated PRIVATE <guest_abi/guest_abi_pch.h>)
 target_compile_options(rk5_translated PRIVATE -g0 -Wno-parentheses-equality)
 
-add_executable(key_recomp main.cpp ../native/main.cpp ../native/services/ios.cpp
+add_executable(key_recomp main.cpp ../native/main.cpp ../native/pos_matrix.cpp ../native/services/ios.cpp
     ../native/devices/wpad.cpp
     ../native/threading/scheduler.cpp ../native/devices/dsp.cpp ../src/threading/continuations.cpp)
 target_include_directories(key_recomp PRIVATE ../native)

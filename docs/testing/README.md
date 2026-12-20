@@ -12,8 +12,8 @@
 | runtime.ave_gpio、runtime.video_si、runtime.interrupts、runtime.exi_dma、runtime.ipl | AV 编码器应答、VI 扫描、SI 端口、PI 掩码、EXI 传输与 SRAM |
 | runtime.wpad | 连接与断开、未连接通道、横握方向、短按和释放、回调与自动采样环、越界保护 |
 | runtime.disc、runtime.es_metadata、runtime.ios_service、runtime.ios_nand、runtime.nand | 合成光盘范围、标题元数据、IOS 请求、独立临时存储及重解析点拒绝 |
-| gx.display | WARP 上的直接与索引绘制、纹理、TEV、PE、面剔除、透明度比较、XF 光照、投影纹理坐标、GPU 快照、同址重采样、半尺寸取整、XFB 回写、顶点合并、回绕和扩容 |
-| runtime.fifo | 六个写入接口、大端序、环形队列、PE 中断 |
+| gx.display | WARP 上的直接与索引绘制、跨页及越界索引、直接三角形共享边、纹理淘汰和同址重采样、CMPR 与 I4 分块边界、TEV、PE、面剔除、透明度比较、XF 光照、投影纹理坐标、GPU 快照、同址重采样、半尺寸取整、XFB 回写、顶点合并、回绕和扩容 |
+| runtime.fifo | 六个写入接口、大端序、环形队列、PE 中断、位置矩阵分包及寄存器等价性 |
 | runtime.capture | 嵌套列表、同址多次读取、展开失败、错误差异与样本截断 |
 | gx.stream | 分片、嵌套列表、边界和失败处理 |
 | gx.command_processor | 顶点布局、格式切换、命令统计 |

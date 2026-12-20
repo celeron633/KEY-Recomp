@@ -154,10 +154,14 @@ void TestDeferredRam() {
     DeferRamWrite(p, 64, fill(1));
     DeferRamWrite(p, 64, fill(2));
     DeferRamWrite(p, 32, fill(3));
+    Check(GuestRamPage(p).empty() && GuestRamPage(0xC0000000+p).empty() &&
+          GuestRamPage(p-1).size() == 1 && GuestRamPage(0x90000000+p).size() == 6 &&
+          GuestRamPage(0xCC008000).empty(), "Array view exceeded readable RAM");
     Check(Memory::Contains(p, 64) && !GetPointerFast(p, 1) && !GetPointerFast(0x80000000+p-1, 8) &&
           !g_fullWritablePageBias[0xC01] && !Memory::Read8(p+64) && !calls, "Early or bypassed writeback");
     Check(Memory::Read64(0xC0000000+p-1) == 0x0003030303030303ull && calls == 2 &&
           Memory::Read8(p+32) == 2 && g_fullWritablePageBias[0xC01], "Alias overlap or page restoration");
+    Check(GuestRamPage(p).size() == p && DeferredWriteStats().copies == 2, "Restored array view");
     DeferRamWrite(p, 64, fill(4));
     WriteStack32(0x80000000+p, 0x11223344);
     Check(Memory::Read64(p) == 0x1122334404040404ull, "Stack store overwritten by delayed copy");

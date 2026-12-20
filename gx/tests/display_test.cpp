@@ -22,6 +22,47 @@ void TestTextures() {
     Check(compressed.Rgba(tile) == std::vector<uint8_t>({255,0,0,255,0,0,255,255,
                                                         159,0,95,255,95,0,159,255}),
           "CMPR selector order or interpolation");
+    std::array<uint8_t,128> tiles{};
+    // 9x9 covers all four sub-block offsets and partial tiles on both axes.
+    constexpr unsigned extent = (8<<10) | 8;
+    for (unsigned i=0; i<16; ++i) {
+        tiles[8*i+1] = i; // blue in the first RGB565 endpoint
+        tiles[8*i+2] = 0xF8;
+        tiles[8*i+4] = 0x1B;
+    }
+    const auto cmpr = TextureImage::Decode(0xE00000 | extent).Rgba(tiles);
+    Check(cmpr[12] == 127 && cmpr[15] == 0 && cmpr[4*4+2] == 8 &&
+          cmpr[4*36+2] == 16 && cmpr[4*40+2] == 24 && cmpr[4*80+2] == 99,
+          "CMPR transparent RGB, sub-block order or tile clipping");
+    tiles[0] = 0xF3;
+    tiles[96] = 0xB0;
+    const auto i4 = TextureImage::Decode(extent).Rgba(tiles);
+    Check(i4[0] == 255 && i4[7] == 51 && i4[4*80] == 187 && i4.back() == 187,
+          "I4 nibble replication or partial tile");
+}
+
+void TestTextureEviction(D3D11Renderer& renderer, std::span<const uint8_t> setup,
+                         std::span<const uint8_t> quad) {
+    std::array<uint8_t,64> tile{};
+    Display display(renderer, {.read = [&](uint32_t, uint32_t) { return std::span(tile); }});
+    CommandProcessor cp({}, [&](auto bytes, const auto& layout) { display.Submit(bytes, layout); });
+    cp.Feed(setup);
+    const auto sample = [&](unsigned slot) {
+        cp.Feed(std::array<uint8_t,5>{0x61,0x94,0,uint8_t(slot>>8),uint8_t(slot)});
+        cp.Feed(quad);
+    };
+    for (unsigned i=0; i<2048; ++i) sample(i*2);
+    const auto before = renderer.Stats().uploads;
+    sample(0);
+    sample(4096);
+    sample(0);
+    Check(renderer.Stats().uploads == before+1, "Cache overflow discarded a hot texture");
+    sample(2);
+    Check(renderer.Stats().uploads == before+2, "Oldest texture was not evicted");
+    tile[1] = 1;
+    sample(2);
+    Check(renderer.Stats().uploads == before+3, "Recent texture skipped same-address validation");
+    renderer.Clear({0,0,0,1});
 }
 
 void TestDeferredCopies(std::span<const uint8_t> setup, std::span<const uint8_t> quad) {
@@ -103,11 +144,13 @@ void TestDisplay() {
         texture[2*i+1] = i < 8 ? 255 : 0;
         texture[2*i+33] = i < 8 ? 0 : 255;
     }
-    unsigned copies = 0;
+    unsigned copies = 0, views = 0, reads = 0;
+    size_t available = positions.size();
     bool token = false, finish = false;
     Display display(renderer, {
         .read = [&](uint32_t at, uint32_t n) -> std::span<const uint8_t> {
             if (at >= 0x400) {
+                ++reads;
                 if (at-0x400+n > positions.size()) return {};
                 return std::span(positions).subspan(at-0x400,n);
             }
@@ -125,6 +168,11 @@ void TestDisplay() {
         .textureDestination = [&](uint32_t at, uint32_t n) -> std::span<uint8_t> {
             if (at != 0x100 || n > texture.size()) return {};
             return std::span(texture).first(n);
+        },
+        .arrayView = [&](uint32_t at) -> std::span<const uint8_t> {
+            ++views;
+            Check(at == 0x400 || at == 0x402, "Unexpected vertex array base");
+            return std::span(positions).first(available).subspan(at-0x400);
         }
     });
     CommandProcessor cp({}, [&](auto packet, const auto& vat) { display.Submit(packet, vat); });
@@ -153,6 +201,7 @@ void TestDisplay() {
             word(std::bit_cast<uint32_t>(value));
     }
     const std::vector<uint8_t> quad(stream.begin()+drawStart,stream.end());
+    TestTextureEviction(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
     TestDeferredCopies(std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
     bp(0x4A003C0F); bp(0x4B000010); bp(0x4D000001); bp(0x4E000100); bp(0x52004803);
     cp.Feed(stream);
@@ -219,6 +268,35 @@ void TestDisplay() {
     renderer.Clear({0,0,0,1});
     cp.Feed(stream);
     Check(renderer.ReadRgba8() == flipped, "Indexed strip and direct quad disagree");
+    views = reads = 0;
+    cp.Feed(stream);
+    Check(views == 2 && !reads, "Expected one mapped view per array per draw");
+    available = 13; // Last XY crosses the page, ST lies entirely beyond it.
+    views = 0;
+    cp.Feed(stream);
+    Check(views == 2 && reads == 2 && renderer.ReadRgba8() == flipped, "Cross-page array fallback");
+    available = positions.size();
+    const std::array<uint8_t,15> wide{0x98,0,4, 0,0,0, 0,1,1, 0,2,2, 0,3,3};
+    const VertexLayout indexed{0x600,2,(1<<21)|2};
+    renderer.Clear({0,0,0,1});
+    display.Submit(wide,indexed);
+    Check(renderer.ReadRgba8() == flipped, "16-bit position index with 8-bit texture index");
+    auto invalid = wide;
+    invalid[12] = 1;
+    bool outsideArray = false;
+    try { display.Submit(invalid,indexed); }
+    catch (const std::runtime_error& e) {
+        outsideArray = std::string_view(e.what()).find("array 0 index 259") != std::string_view::npos;
+    }
+    Check(outsideArray, "Array view bypassed index bounds");
+    std::vector<uint8_t> faces{0x90,0,6};
+    for (int index : {1,0,2,0,2,3}) {
+        const auto start = quad.begin()+3+16*index;
+        faces.insert(faces.end(),start,start+16);
+    }
+    renderer.Clear({0,0,0,1});
+    cp.Feed(faces);
+    Check(renderer.ReadRgba8() == flipped, "Reused triangle edge changed interpolated attributes");
 
     // The opening transition uses BP 0x52 = 0x010263, scaled down here
     // from 640x480 -> 320x240 to an 8x8 source and one 4x4 RGBA8 tile.

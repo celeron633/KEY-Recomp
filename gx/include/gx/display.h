@@ -2,6 +2,7 @@
 #pragma once
 #include "gx/d3d11_renderer.h"
 #include "gx/xfb.h"
+#include <list>
 #include <string>
 #include <unordered_map>
 
@@ -19,8 +20,13 @@ public:
         // Optional. Retain the producer only until the RAM range is accessed
         // or replaced. An accepted XFB emits copy with an empty pixel span.
         std::function<bool(uint32_t, uint32_t, bool isXfb, Writeback)> defer;
+        // Optional contiguous view starting at an array base. Valid only
+        // during this packet. Uncovered fields still go through read().
+        std::function<std::span<const uint8_t>(uint32_t)> arrayView;
     };
     Display(D3D11Renderer& renderer, Callbacks callbacks);
+    Display(const Display&) = delete;
+    Display& operator=(const Display&) = delete;
     void Submit(std::span<const uint8_t> packet, const VertexLayout& layout);
     // Format only on failure, while the FIFO consumer still owns the state.
     std::string DescribeState() const;
@@ -33,6 +39,8 @@ private:
     std::shared_ptr<GpuTexture> Texture(unsigned slot);
     struct CachedImage {
         uint32_t image{}, palette{};
+        size_t bytes{};
+        std::list<uint32_t>::iterator recency;
         std::vector<uint8_t> source, colors;
         std::shared_ptr<GpuTexture> texture;
     };
@@ -52,6 +60,7 @@ private:
     std::weak_ptr<PendingTexture> pendingTexture_;
     std::vector<ScreenVertex> vertexBuffer_;
     std::unordered_map<uint32_t,CachedImage> images_;
+    std::list<uint32_t> recentImages_;
     size_t cachedBytes_{};
 };
 }

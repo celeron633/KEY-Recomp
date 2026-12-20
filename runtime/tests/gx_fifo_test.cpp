@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "runtime/gx_fifo.h"
+#include "runtime/memory.h"
+#include "runtime/pos_matrix.h"
+#include "guest_abi/guest_abi.h"
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
@@ -31,9 +34,75 @@ void Setup(key::runtime::GxFifo& fifo) {
     Check(fifo.Write32(0xCC00300C, 32) && fifo.Write32(0xCC003010, 96) &&
           fifo.Write32(0xCC003014, 32), "PI FIFO configured");
 }
+
+void ReferenceMatrix(CpuContext* cpu) {
+    const uint32_t cmd = (cpu->gpr[4] << 2) | 0xB0000;
+    GX_HLE_FIFO_Write8(0x10);
+    GX_HLE_FIFO_Write32(cmd);
+    double pairs[6];
+    for (unsigned i=0; i<6; ++i)
+        pairs[i] = PPC_PsqLKnownInline<0,0,0>(cpu, cpu->gpr[3] + 8*i);
+    for (auto pair : pairs) PPC_PsqStKnownInline<0,0,0>(cpu, 0xCC008000, pair);
+    cpu->gpr[0] = cmd;
+    cpu->gpr[4] = 0xCC008000;
+    cpu->gpr[5] = 0xCC010000;
+    for (unsigned i=0; i<6; ++i) cpu->fpr[5-i].d = pairs[i];
+}
+
+void TestPositionMatrix() {
+    using namespace key::runtime;
+    constexpr uint32_t page = MemoryInline::kPageSize;
+    Memory::Init(RamConfig(2*page, 256));
+    auto& fifo = GraphicsFifo();
+    const auto run = [&](unsigned prefix, uint32_t source, bool fast) {
+        Setup(fifo);
+        CpuContext cpu{};
+        cpu.gpr[3] = source;
+        cpu.gpr[4] = 9;
+        const uint32_t bits[]{0x3F800000,0x80000000,1,0x80000001,0x7F800001,0xFFC000FF,
+                              0x7F800000,0xFF800000,0x40000000,0x40400000,0x3F000000,0};
+        for (unsigned i=0; i<12; ++i) Memory::Write32(source+4*i, bits[i]);
+        std::vector<uint8_t> result;
+        fifo.Configure(Resolve, [&](auto burst) {
+            if (result.empty()) {
+                Check(cpu.gpr[4] == 9 && cpu.fpr[5].raw == 0, "Matrix registers committed before burst");
+                DeferRamWrite((source & 0x3FFFFFFF) + 36, 4, [](auto bytes) {
+                    std::ranges::fill(bytes, 0x42);
+                });
+            }
+            result.insert(result.end(), burst.begin(), burst.end());
+        });
+        fifo.Write16(0xCC000002, 17);
+        std::array<uint8_t,32> pad{};
+        fifo.Gather(std::span(pad).first(prefix));
+        if (fast) Check(TryLoadPositionMatrix(&cpu), "Matrix unexpectedly fell back");
+        else ReferenceMatrix(&cpu);
+        fifo.Gather(std::span(pad).first((32 - (prefix+53)%32)%32));
+        Check(fifo.ConsumedBursts() == result.size()/32 && !fifo.Distance(), "Matrix ring state");
+        Check(cpu.gpr[0] == 0xB0024 && cpu.gpr[3] == source &&
+              cpu.gpr[4] == 0xCC008000 && cpu.gpr[5] == 0xCC010000, "Matrix GPR state");
+        for (unsigned i=0; i<6; ++i) {
+            const auto raw = cpu.fpr[i].raw;
+            for (unsigned j=0; j<8; ++j) result.push_back(raw >> (8*j));
+        }
+        fifo.Reset();
+        return result;
+    };
+    for (const uint32_t at : {0x80000001u, 0xC0000000u + page - 7, 0x10000008u})
+        for (unsigned n=0; n<32; ++n)
+            Check(run(n,at,false) == run(n,at,true), "Matrix FIFO bytes, callback ordering or FPRs");
+    CpuContext cpu{};
+    cpu.gqr[0] = 1;
+    Check(!TryLoadPositionMatrix(&cpu), "Quantized matrix accepted");
+    cpu.gqr[0] = 0;
+    cpu.gpr[3] = 2*page-47;
+    Check(!TryLoadPositionMatrix(&cpu), "Short matrix source accepted");
+    Memory::Reset();
+}
 }
 int main() {
     try {
+        TestPositionMatrix();
         key::runtime::GxFifo fifo;
         uint16_t half = 0; uint32_t word = 0;
         Check(fifo.WritePipeAddress() == 0, "write-pipe address resets");

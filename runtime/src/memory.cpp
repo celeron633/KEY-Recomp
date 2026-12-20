@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cstring>
 #include <format>
 
@@ -27,6 +28,7 @@ struct PendingWrite {
     std::function<void(std::span<uint8_t>)> produce;
 };
 struct Ram {
+    key::runtime::WritebackStats writebacks;
     uint32_t textEnd{};
     std::vector<PendingWrite> pending;
     std::array<std::vector<uint8_t>, 2> banks;
@@ -89,8 +91,12 @@ void UpdatePages() {
 
 void FlushWrites() {
     // Preserve FIFO order even for partially overlapping full/half copies.
+    const auto start = std::chrono::steady_clock::now();
     for (const auto& write : ram.pending)
         write.produce({write.destination, write.end - write.address});
+    ram.writebacks.copies += ram.pending.size();
+    ram.writebacks.elapsedNs += std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - start).count();
     ram.pending.clear();
     UpdatePages();
 }
@@ -123,6 +129,8 @@ template<class T> void WriteRam(uint32_t address, T value) {
 }
 
 namespace key::runtime {
+WritebackStats DeferredWriteStats() { return ram.writebacks; }
+
 Memory::Config RamConfig(size_t mem1, size_t mem2) {
     Memory::Config config;
     if (mem1) {
@@ -160,6 +168,13 @@ void DeferRamWrite(uint32_t physical, uint32_t length,
 
 uint8_t* ResolveGuestRam(uint32_t address, uint32_t length) {
     return Resolve(address, length);
+}
+
+std::span<const uint8_t> GuestRamPage(uint32_t address) {
+    const auto& page = MemoryInline::g_pageTable[address >> MemoryInline::kPageShift];
+    const auto offset = address & MemoryInline::kPageMask;
+    if (!page.base || offset >= page.limit) return {};
+    return {page.base + offset, page.limit - offset};
 }
 }
 
