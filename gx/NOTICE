@@ -1,0 +1,8 @@
+KEYGX is GPL-3.0-only. See LICENSE.
+The stream, XFB layout, conversion and corresponding tests derive from
+kirby-epic-yarn-recomp at 2e9a279a62063a2c47fc64b29f602999e2537681.
+GX packet and vertex fields reference Aurora (Luke Street, MIT, see
+LICENSE.Aurora), revision 4613fc6fec199062ff9d0e53000a9b02e7b015e1.
+XFB coefficients and copy fields reference Dolphin Emulator Project
+(GPL-2.0-or-later), db2afcbdf8f5175a6b8414d9f5e21c978775f651,
+VideoCommon/TextureConversionShader.cpp and BPMemory.h.
