@@ -21,12 +21,27 @@
 
 ```text
 合成测试 → GX_HLE_FIFO_Write* → GxFifo::Gather / Drain
-        → CommandProcessor::Feed → GxStream::Feed
+        → GxRecorder::Feed → CommandProcessor::Feed → GxStream::Feed
         → CommandProcessor::Dispatch → D3D11Renderer::Submit
         → ReadRgba8 → 逐像素对比
 ```
 
 测试程序负责接线。构建只引用 WiiCompiled 的 FIFO 声明，尚未链接完整 CPU 运行时或游戏代码。DX11 目前支持裁剪空间 XY/F32 和直接 RGBA8 三角形。XFB 布局与颜色转换已单测，尚未连通 GPU 帧缓冲复制和 VI 显示。
+
+## FIFO 采集与回放
+
+KEYRuntime 的 `GxRecorder` 可选接在 FIFO 消费端。每份样本从全新的命令处理器开始。采集器先保存 32 字节原始块，再交给 KEYGX 解析。每次读取显示列表时单独保存地址、请求长度和当时的字节，同一地址可对应多份快照。展开命令在提交前保存，提交失败也会留下完整命令。成功计数仍由 KEYGX 在提交后更新。
+
+`.keyfifo` 第一版以 `KEYFIFO` 和版本字节 `0x01` 开头。多字节整数按大端序保存，记录按执行顺序交错排列。
+
+| 标记 | 内容 |
+| --- | --- |
+| `B` | 32 字节原始 FIFO 块 |
+| `M` | 地址、请求长度、快照长度（各 32 位）及快照字节。未映射时快照长度为零 |
+| `C` | 从 1 开始的 64 位序号、32 位长度、含操作码的完整命令。NOP 计入序号，列表调用本身只出现在原始块或快照中 |
+| `E` / `F` | 正常结束或失败。失败时后接原始错误文本直至文件末尾 |
+
+`Finish()` 要求没有半包。解析或提交失败后采集器自动结束，禁止续写。`ReplayGxCapture` 用新的命令处理器重新解析原始块，依次核对访存请求、展开命令和结束状态。复现失败时仍抛出原错误，错误文本不一致会报告回放差异。样本不含 GPU 初始状态，调用方负责设定渲染目标和清屏色。操作示例见[测试](../testing/README.md)。
 
 ## 仓库边界
 

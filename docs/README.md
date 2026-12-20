@@ -2,7 +2,7 @@
 
 Windows x64 · Kirby’s Epic Yarn（KEY）· 美版 RK5E01
 
-**首次接手先读 [Agent 快速上手](handoff/README.md)。** 当前已验证合成 FIFO → D3D11 离屏绘制与回放。尚未接入游戏启动、完整 GX 和窗口显示。
+**首次接手先读 [Agent 快速上手](handoff/README.md)。** 合成 FIFO 已验证 D3D11 离屏绘制、独立样本回放和失败定位。尚未接入游戏启动、完整 GX 和窗口显示。
 
 | 入口 | 内容 |
 | --- | --- |
