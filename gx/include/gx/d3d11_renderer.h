@@ -15,17 +15,20 @@ struct ScreenVertex {
 };
 
 struct GpuTexture;
-struct TevParameters {
+enum class CullMode : uint32_t { None, Back, Front, All };
+struct alignas(16) TevParameters {
     std::array<std::array<float,4>,4> registers{};
     std::array<std::array<float,4>,MaxTevStages> constants{};
     // Color equation, alpha equation, texture coordinate and enabled flag.
     std::array<std::array<uint32_t,4>,MaxTevStages> stages{};
+    uint32_t alphaTest = 0x3F0000;
 };
 struct GxDrawState {
     TevParameters tev;
     std::array<std::shared_ptr<GpuTexture>,MaxTevStages> images;
     std::array<uint32_t,MaxTevStages> modes{};
     uint32_t blend{}, depth{};
+    CullMode cull = CullMode::None;
 };
 
 // The synthetic triangle path and the game display processor share a render

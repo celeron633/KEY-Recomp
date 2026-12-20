@@ -141,6 +141,68 @@ void TestDisplay() {
     try { display.Submit(std::array<uint8_t,5>{0x61,0x52,0,0,0}, {}); }
     catch (const std::runtime_error&) { rejected = true; }
     Check(rejected && copies == 1, "Unsupported texture copy must fail");
+
+    // Output texture color and alpha directly, with blending disabled.
+    const auto drawPixel = [&](uint32_t mode, uint32_t alphaTest, uint8_t alpha) {
+        for (unsigned i = 0; i < 16; ++i) texture[2*i] = alpha;
+        stream.clear();
+        bp(0x00000011 | mode << 14);
+        bp(0xC008FFF8); bp(0xC108FFC0);
+        bp(0x41000018);
+        bp(0xF3000000 | alphaTest);
+        cp.Feed(stream);
+        renderer.Clear({1,0,0,1});
+        cp.Feed(quad);
+        return renderer.ReadRgba8()[1];
+    };
+    // Patch Castle uses (alpha <= 128) AND ALWAYS.
+    Check(drawPixel(0,0x3B0080,127) == 255 && drawPixel(0,0x3B0080,128) == 255 &&
+          drawPixel(0,0x3B0080,129) == 0, "Patch Castle alpha threshold");
+    // Bit 0, 1 and 2 correspond to inputs below, at and above the reference.
+    for (unsigned comparison = 0; comparison < 8; ++comparison) {
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto test = 0x380080 | (comparison << 16);
+            Check(drawPixel(0,test,127+i) == ((comparison & (1u << i)) ? 255 : 0),
+                  "GX alpha comparison function");
+        }
+    }
+    // Compare against two different references and combine both predicates.
+    for (unsigned op = 0; op < 4; ++op) {
+        for (const uint8_t a : {32,64,128,192,224}) {
+            const bool x = a > 64, y = a < 192;
+            const bool pass[]{x && y, x || y, x != y, x == y};
+            const auto test = (op << 22) | (1 << 19) | (4 << 16) | (192 << 8) | 64;
+            Check(drawPixel(0,test,a) == (pass[op] ? 255 : 0), "GX alpha comparison logic");
+        }
+    }
+    // The test quad winds clockwise in screen space. Both triangles must
+    // disappear for CullAll, including any shadow geometry under a face.
+    Check(drawPixel(1,0x3F0000,255) == 255 && drawPixel(2,0x3F0000,255) == 0 &&
+          drawPixel(3,0x3F0000,255) == 0 && drawPixel(0,0x3F0000,255) == 255,
+          "GX front/back/all culling or state restoration");
+
+    // The prince's eye pass contains strips with GENMODE 0xC812. They
+    // must still consume their vertices, but change no pixels.
+    stream.clear();
+    bp(0x0000C812);
+    cp.Feed(stream);
+    auto strip = quad;
+    strip[0] = 0x98;
+    renderer.Clear({1,0,0,1});
+    const auto prior = renderer.ReadRgba8();
+    const auto draws = cp.Stats().draws;
+    cp.Feed(strip);
+    Check(cp.Stats().draws == draws+1 && renderer.ReadRgba8() == prior, "CullAll strip wrote pixels");
+
+    // Patch Castle scales the product of raster and texture alpha by 1/2.
+    // The color combiner has an independent 1x scale.
+    stream.clear();
+    bp(0x00000011); bp(0xC008F8AF); bp(0xC138F2F0);
+    xf(0x100C,0xFFFFFFC0);
+    cp.Feed(stream);
+    cp.Feed(quad);
+    const auto scaled = renderer.ReadRgba8();
+    Check(scaled[1] == 255 && scaled[3] == 96, "TEV independent color and alpha scale");
 }
 }
 

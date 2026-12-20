@@ -1,6 +1,6 @@
 # KEY-Recomp
 
-Kirby’s Epic Yarn（美版 RK5E01）的 Windows x64 原生重编译项目。已用键盘模拟横握 Wii Remote，通过 FIFO 和 Direct3D 11 显示标题菜单。已验证选档、跳过开场动画和进入城堡前的对话。声音和实体手柄待接入。
+Kirby’s Epic Yarn（美版 RK5E01）的 Windows x64 原生重编译项目。已用键盘模拟横握 Wii Remote，通过 FIFO 和 Direct3D 11 显示标题菜单。已验证选档、跳过开场动画和从 Quilty Square 进入第一关 Patch Castle。声音和实体手柄待接入。
 
 按[构建说明](docs/build/README.md)准备 LLVM-MinGW、Ninja、CMake 3.25+ 和 .NET 8 SDK 后，在仓库根目录运行
 

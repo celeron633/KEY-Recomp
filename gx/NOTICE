@@ -10,3 +10,5 @@ LICENSE.Aurora), revision 4613fc6fec199062ff9d0e53000a9b02e7b015e1.
 XFB coefficients and copy fields reference Dolphin Emulator Project
 (GPL-2.0-or-later), db2afcbdf8f5175a6b8414d9f5e21c978775f651,
 VideoCommon/TextureConversionShader.cpp and BPMemory.h.
+GX cull modes, alpha comparisons and TEV scales also reference that
+revision's VideoCommon/BPMemory.h and VideoBackends/D3D/D3DState.cpp.

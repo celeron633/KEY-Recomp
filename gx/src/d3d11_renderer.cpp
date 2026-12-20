@@ -35,7 +35,31 @@ cbuffer Tev : register(b0) {
     float4 regs[4];
     float4 konst[8];
     uint4 stages[8];
+    uint alphaTest;
 };
+bool CompareAlpha(uint a, uint refValue, uint func) {
+    switch (func) {
+    case 0: return false;
+    case 1: return a < refValue;
+    case 2: return a == refValue;
+    case 3: return a <= refValue;
+    case 4: return a > refValue;
+    case 5: return a != refValue;
+    case 6: return a >= refValue;
+    default: return true;
+    }
+}
+bool PassesAlphaTest(float alpha) {
+    uint a = (uint)round(saturate(alpha) * 255.0);
+    bool first = CompareAlpha(a, alphaTest & 255, (alphaTest >> 16) & 7);
+    bool second = CompareAlpha(a, (alphaTest >> 8) & 255, (alphaTest >> 19) & 7);
+    switch (alphaTest >> 22) {
+    case 0: return first && second;
+    case 1: return first || second;
+    case 2: return first != second;
+    default: return first == second;
+    }
+}
 float3 Color(uint sel, float4 r[4], float4 tex, float4 ras, float4 k) {
     if (sel < 8) {
         float4 val = r[sel>>1];
@@ -60,6 +84,10 @@ float Alpha(uint sel, float4 r[4], float4 tex, float4 ras, float4 k) {
 float4 Input(uint rgb, uint a, float4 r[4], float4 tex, float4 ras, float4 k) {
     return float4(Color(rgb & 15, r, tex, ras, k), Alpha(a & 7, r, tex, ras, k));
 }
+float TevScale(uint op) {
+    uint scale = (op >> 20) & 3;
+    return scale == 3 ? 0.5 : float(1u << scale);
+}
 float4 Combine(uint4 op, float4 k, float4 r[4], float4 tex, float4 ras) {
     uint c = op.x, a = op.y;
     float4 src = Input(c>>12, a>>13, r, tex, ras, k);
@@ -67,6 +95,8 @@ float4 Combine(uint4 op, float4 k, float4 r[4], float4 tex, float4 ras) {
     float4 weight = Input(c>>4, a>>7, r, tex, ras, k);
     float4 add = Input(c, a>>4, r, tex, ras, k);
     float4 result = add + lerp(src, dst, weight);
+    result.rgb *= TevScale(c);
+    result.a *= TevScale(a);
     if (c & 0x80000) result.rgb = saturate(result.rgb);
     if (a & 0x80000) result.a = saturate(result.a);
     return result;
@@ -81,6 +111,7 @@ float4 Modulate(Vertex v) : SV_TARGET {
         r[op.x>>22].rgb = value.rgb;
         r[op.y>>22].a = value.a;
     }
+    if (!PassesAlphaTest(r[0].a)) discard;
     return r[0];
 }
 )";
@@ -95,7 +126,8 @@ ComPtr<ID3DBlob> Compile(const char* entry, const char* profile) {
 }
 
 constexpr UINT DirectStride = 12;
-static_assert(MaxTevStages == 8 && sizeof(ScreenVertex) == 80 && sizeof(TevParameters) == 320);
+static_assert(MaxTevStages == 8 && sizeof(ScreenVertex) == 80);
+static_assert(offsetof(TevParameters, alphaTest) == 320 && sizeof(TevParameters) == 336);
 }
 
 struct GpuTexture {
@@ -111,6 +143,7 @@ struct D3D11Renderer::Impl {
     ComPtr<ID3D11PixelShader> pixel, modulate;
     ComPtr<ID3D11Buffer> uniforms;
     ComPtr<ID3D11DepthStencilView> depthView;
+    std::array<ComPtr<ID3D11RasterizerState>,3> rasterizers;
     std::unordered_map<unsigned,ComPtr<ID3D11BlendState>> blends;
     std::unordered_map<unsigned,ComPtr<ID3D11DepthStencilState>> depths;
     std::unordered_map<unsigned,ComPtr<ID3D11SamplerState>> samplers;
@@ -142,11 +175,12 @@ struct D3D11Renderer::Impl {
         context->RSSetViewports(1, &viewport);
         D3D11_RASTERIZER_DESC raster{};
         raster.FillMode = D3D11_FILL_SOLID;
-        raster.CullMode = D3D11_CULL_NONE;
         raster.DepthClipEnable = TRUE;
-        ComPtr<ID3D11RasterizerState> state;
-        Check(device->CreateRasterizerState(&raster, &state), "Create rasterizer");
-        context->RSSetState(state.Get());
+        constexpr D3D11_CULL_MODE modes[]{D3D11_CULL_NONE, D3D11_CULL_BACK, D3D11_CULL_FRONT};
+        for (size_t i = 0; i < rasterizers.size(); ++i) {
+            raster.CullMode = modes[i];
+            Check(device->CreateRasterizerState(&raster, &rasterizers[i]), "Create rasterizer");
+        }
 
         const auto vs = Compile("VS","vs_5_0"), ps = Compile("PS","ps_5_0");
         ComPtr<ID3D11VertexShader> vertex;
@@ -234,7 +268,9 @@ struct D3D11Renderer::Impl {
 
     void Draw(std::span<const ScreenVertex> vertices, const GxDrawState* state = nullptr) {
         const UINT count = vertices.size();
-        if (!count) return;
+        const auto cull = state ? state->cull : CullMode::None;
+        if (!count || cull == CullMode::All) return;
+        context->RSSetState(rasterizers.at(static_cast<size_t>(cull)).Get());
         if (count > capacity) {
             D3D11_BUFFER_DESC desc{};
             desc.ByteWidth = UINT(sizeof(ScreenVertex)) * std::bit_ceil(count);

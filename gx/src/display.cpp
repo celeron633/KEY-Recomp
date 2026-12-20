@@ -180,7 +180,10 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
     if (packet.size() != 3 + count * stride || (primitive == 0x80 && count%4) ||
         (primitive == 0x90 && count%3))
         throw std::runtime_error("Malformed GX vertex packet");
-    if (count < 3) return;
+    // BP GENMODE culls triangles by winding, including both sides of a strip.
+    // Consume the packet but avoid any draw or attachment writes for CullAll.
+    const auto cull = CullMode((bp_[0] >> 14) & 3);
+    if (count < 3 || cull == CullMode::All) return;
     const auto xf = [&](unsigned i) { return std::bit_cast<float>(xf_[i]); };
     const float halfWidth = renderer_.Width() * 0.5f, halfHeight = renderer_.Height() * 0.5f;
     const unsigned left = (bp_[0x59] & 1023) * 2, top = ((bp_[0x59] >> 10) & 1023) * 2;
@@ -190,10 +193,13 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
         (bp_[0x21] >> 12) + 1 != left + renderer_.Width() ||
         (bp_[0x21] & 0xFFF) + 1 != top + renderer_.Height())
         throw std::runtime_error("Unsupported partial GX viewport or scissor");
-    if (xf_[0x1026] != 1 || (bp_[0x41] & 0x802) ||
-        (bp_[0xF3] != 0x3F0000 && bp_[0xF3] != 0x7F0000))
-        throw std::runtime_error("Unsupported GX projection, logic op or alpha test");
+    if (xf_[0x1026] != 1)
+        throw std::runtime_error(std::format("Unsupported GX projection XF 0x1026=0x{:X}", xf_[0x1026]));
+    if (bp_[0x41] & 0x802)
+        throw std::runtime_error(std::format("Unsupported GX blend or logic operation BP 0x41=0x{:06X}", bp_[0x41]));
     GxDrawState state{};
+    state.cull = cull;
+    state.tev.alphaTest = bp_[0xF3];
     state.blend = bp_[0x41];
     state.depth = bp_[0x40];
     const auto stages = 1 + ((bp_[0] >> 10) & 15);
@@ -204,7 +210,7 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
     for (unsigned i=0; i<4; ++i) state.tev.registers[i] = Register(tev_.data()+2*i);
     for (unsigned i=0; i<stages; ++i) {
         const auto c = bp_[0xC0 + 2*i], a = bp_[0xC1 + 2*i];
-        if (((c | a) & 0x370000) || (a & 15))
+        if (((c | a) & 0x070000) || (a & 15))
             throw std::runtime_error(std::format("Unsupported TEV arithmetic {:06X}/{:06X}",c,a));
         const auto order = (bp_[0x28+i/2] >> (12*(i%2))) & 0xFFF;
         const auto map = order & 7, coord = (order >> 3) & 7;

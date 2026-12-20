@@ -2,7 +2,7 @@
 
 Windows x64 · Kirby’s Epic Yarn（KEY）· 美版 RK5E01
 
-[本地游戏构建](build/README.md#本地游戏构建)已验证 RK5E01 标题菜单、键盘选档和跳过开场动画后的城堡对话。参见[键盘与存档](build/README.md#键盘与存档)。
+[本地游戏构建](build/README.md#本地游戏构建)已验证 RK5E01 标题菜单、键盘选档、开场转场和[进入 Patch Castle](testing/README.md#进入-patch-castle)。参见[键盘与存档](build/README.md#键盘与存档)。
 
 | 入口 | 内容 |
 | --- | --- |

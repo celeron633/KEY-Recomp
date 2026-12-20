@@ -11,7 +11,7 @@
 | runtime.ave_gpio、runtime.video_si、runtime.interrupts、runtime.exi_dma、runtime.ipl | AV 编码器应答、VI 扫描、SI 端口、PI 掩码、EXI 传输与 SRAM |
 | runtime.wpad | 连接与断开、未连接通道、横握方向、短按和释放、回调与自动采样环、越界保护 |
 | runtime.disc、runtime.es_metadata、runtime.ios_service、runtime.ios_nand、runtime.nand | 合成光盘范围、标题元数据、IOS 请求、独立临时存储及重解析点拒绝 |
-| gx.display | WARP 上的直接四边形与索引三角带、调色板、CMPR、六级 TEV、PE 通知、同址纹理重采样与复制后清屏 |
+| gx.display | WARP 上的直接四边形与索引三角带、调色板、CMPR、六级 TEV、PE 通知、同址纹理重采样、复制后清屏、面剔除、透明度比较与 TEV 缩放 |
 | runtime.fifo | 六个写入接口、大端序、环形队列、PE 中断 |
 | runtime.capture | 嵌套列表、同址多次读取、展开失败、错误差异与样本截断 |
 | gx.stream | 分片、嵌套列表、边界和失败处理 |
@@ -43,6 +43,13 @@
 4. 检查退出日志中 `texture copies` 和 `XFB copies` 都在增加。首次纹理复制是 BP `0x52 = 0x010263`，样本目标为 `0x10AE8EA0`，共 307,200 字节。地址和 FIFO 块号受运行状态影响。
 
 本机已用窗口核对建档、标题和选档。跳过动画的回归使用隔离存档副本，在本地离屏测试程序中将方向键、空格、Ctrl 和 Enter 的虚拟键码交给同一 `WpadKey` 入口。两次运行均完成 1,750 次显示复制并正常退出，其中一次完成 434 次纹理复制，读回画面显示城堡前的对话。常规游戏程序不自动发送按键。
+
+## 进入 Patch Castle
+
+1. 从城堡对话开始时，观察蓝色王子的眼睛。两只眼睛周围应透出背景，眉毛、眼白和瞳孔仍可见，不应有矩形暗块。
+2. 在 Quilty Square 读入位于 Patch Castle 门口的存档，等上方向提示出现。按 ↑，再用空格确认进入。看到关卡名片或红幕时继续等待，检查 READY?、宝石计数、场地和可操控角色。
+3. 本机用独立存档副本和离屏按键序列复现了 `pc=806B02E0 lr=8077679C` 的退出点，修复后同一路径完成 2,150 次显示复制并正常退出。另一轮完成 2,250 次显示复制，能看到角色向右跳跃、背景滚动和前方的宝石。使用新档另行复测了对话画面。存档数据、按键序列与截图只保存在本机。
+4. 自动测试 [gx.display](../../gx/tests/display_test.cpp) 通过 WARP 检查透明度 127、128、129 的边界，覆盖八种比较、四种逻辑组合、颜色与透明度独立缩放和四种面剔除模式。全部剔除时，检查 FIFO 绘制计数前进且渲染目标逐字节不变。
 
 ## CPU 与设备验证
 
