@@ -1,0 +1,17 @@
+#!/bin/sh
+# Git for Windows supplies sh and awk. Ignore the editor's status comments.
+git stripspace --strip-comments < "$1" | awk '
+    NR == 1 && !/^[a-z][a-z0-9-]*(\([a-z0-9][a-z0-9._\/-]*\))?!?: [^[:space:]]/ {
+        print "Use a Conventional Commit title, e.g. fix(gx): reject truncated lists"
+        exit 1
+    }
+    NR == 2 && NF {
+        print "Leave a blank line between the title and body."
+        exit 1
+    }
+    NF && ++lines > 3 {
+        print "Keep the title and body to three non-empty lines. Put details in docs/."
+        exit 1
+    }
+    END { if (!NR) exit 1 }
+' >&2

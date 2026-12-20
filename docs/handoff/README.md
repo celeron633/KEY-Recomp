@@ -13,6 +13,24 @@ cmake --workflow --preset verify
 
 预期 6 项通过，静态库和测试程序在 `build/Release/`。见[构建说明](../build/README.md)和[显卡测试与样本回放](../testing/README.md)。
 
+## 提交约定
+
+项目提交采用 Conventional Commits。标题写成 `type(scope): 简述`，范围可省略。常用类型有 `feat`、`fix`、`refactor`、`test`、`docs`、`build` 和 `chore`。破坏性改动在冒号前加 `!`。通常用两三行说清改动和目的，标题和正文间空一行。
+
+```text
+fix(gx): reject truncated display lists
+
+Stop decoding before the list reads into the parent FIFO.
+```
+
+关键问题随代码更新对应文档。设计取舍写入[架构](../architecture/README.md)，复现输入和通过条件写入[测试](../testing/README.md)，待解决的问题写入[路线图](../roadmap/README.md)。
+
+新检出后，从仓库根目录执行一次以下命令，启用[提交检查](../../.githooks/commit-msg)。该设置只影响当前仓库。钩子检查标题、正文分隔和篇幅，标题与正文合计最多三行非空文本。
+
+```powershell
+git config --local core.hooksPath .githooks
+```
+
 ## 第一段读什么代码
 
 从 [runtime/tests/dx11_fifo_test.cpp](../../runtime/tests/dx11_fifo_test.cpp) 的 `Run` 开始。它用 256 字节模拟内存把 FIFO、命令处理器和渲染器串起来。主机侧接口在 [key::runtime](../../runtime/include/runtime)，图形接口在 [key::gx](../../gx/include/gx)。
