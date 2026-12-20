@@ -18,5 +18,7 @@ if(BUILD_TESTING)
 
     add_executable(runtime_dx11_test tests/dx11_fifo_test.cpp)
     target_link_libraries(runtime_dx11_test PRIVATE runtime)
+    add_subdirectory(tests/translation)
     add_test(NAME runtime.dx11_warp COMMAND runtime_dx11_test)
+    add_test(NAME runtime.translated COMMAND runtime_dx11_test --translated)
 endif()

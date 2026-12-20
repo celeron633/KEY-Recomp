@@ -13,7 +13,7 @@
 
 ## 带检查的主机适配
 
-`wiicompiled_abi` 统一定义 `WIICOMPILED_CHECKED_HOST`。当前验证编译 guest ABI，由 [runtime](../../runtime/README.md) 提供主机实现。构建不引入上游游戏工程或图形子模块。参见[CPU 与访存](../../docs/architecture/cpu.md)。
+`wiicompiled_abi` 统一定义 `WIICOMPILED_CHECKED_HOST`，由 [runtime](../../runtime/README.md) 提供主机实现。[翻译测试](../../runtime/tests/translation/Program.cs)直接引用 `Translator.Core`，编译生成的合成函数及注册表。构建不引入上游游戏工程或图形子模块。参见[CPU 与访存](../../docs/architecture/cpu.md)。
 
 | 本地改动 | 目的 |
 | --- | --- |

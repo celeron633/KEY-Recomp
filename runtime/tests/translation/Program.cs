@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using System.Buffers.Binary;
+using Translator.Core.Build;
+using Translator.Core.Loading;
+using Translator.Core.Mods;
+using Translator.Core.Translation;
+
+// Synthetic guest code only. r3 = write pipe, r4 = vertex input (draw)
+// or the BP failure flag (flush). The three functions occupy separate slots.
+const uint Draw = 0x80001000, Vertices = Draw + 0x100, Flush = Draw + 0x200;
+var code = new byte[0x300];
+void Emit(uint address, params uint[] words)
+{
+    if (words.Length > 64) throw new InvalidDataException("Guest slot overflow");
+    foreach (uint word in words)
+    {
+        BinaryPrimitives.WriteUInt32BigEndian(code.AsSpan((int)(address - Draw)), word);
+        address += 4;
+    }
+}
+
+Emit(Draw,
+    0x3CA00C00, 0x60A58000, 0x7CB9E3A6, // lis/ori r5,0x0C008000; mtspr 921,r5
+    0x3CC0CC00, 0x38E00020,             // lis r6,0xCC00; li r7,32
+    0xB0E60024, 0x90E63010,             // sth CP end; stw PI end
+    0x38E00011, 0xB0E60002,             // enable linked CP reader
+    0x3D008000,                         // lis r8,0x8000
+    0x3CE00850, 0x90E80080,             // store the display list through cached MEM1
+    0x3CE02200, 0x60E70870, 0x90E80084,
+    0x3CE00001, 0x60E76008, 0x90E80088,
+    0x38E00040, 0x98E30000,             // call list at physical 128, size 32
+    0x38E00080, 0x90E30000,
+    0x38E00020, 0x90E30000,
+    0x38E00090, 0x98E30000,             // triangles, three vertices
+    0x38E00003, 0xB0E30000,
+    0x7C0802A6, 0x90010004,             // mflr r0; stw r0,4(r1)
+    0x48000089,                         // bl Vertices (from Draw + 0x78)
+    0x80010004, 0x7C0803A6,             // lwz r0,4(r1); mtlr r0
+    0x3CC0CC00, 0xA0660002,             // lhz r3,2(r6) reads back CP control
+    0x38630007, 0x90610008,             // addi r3,r3,7; stw r3,8(r1)
+    0x4E800020);                        // blr
+
+Emit(Vertices,
+    0x80E40018,                         // lwz r7,24(r4) loads RGBA8
+    0xC0240000, 0xD0230000, 0xC0240004, 0xD0230000, 0x90E30000, // lfs/stfs x,y; stw RGBA8
+    0xC0240008, 0xD0230000, 0xC024000C, 0xD0230000, 0x90E30000,
+    0xC0240010, 0xD0230000, 0xC0240014, 0xD0230000, 0x90E30000,
+    0x4E800020);
+
+Emit(Flush,
+    0x2C040000, 0x41820008, 0x3C806152, // cmpwi r4,0; beq +8; lis r4,0x6152
+    0x90830000, 0x38A00000,             // stw r4,0(r3); li r5,0
+    0x90A30000, 0x90A30000, 0x90A30000, // complete the second burst
+    0x4E800020);
+
+var root = Directory.CreateDirectory(args.Single()).FullName;
+var functions = Directory.CreateDirectory(Path.Combine(root, "functions")).FullName;
+var native = Directory.CreateDirectory(Path.Combine(root, "native")).FullName;
+var range = AddressRange.FromStartAndSize(Draw, (uint)code.Length);
+var image = new ProgramImage(code, range, range, default, ChecksumUtilities.Sha256Hex(code), Draw);
+var translator = new FunctionTranslator(image);
+var entries = new HashSet<uint> { Draw, Vertices, Flush };
+var options = new TranslationOptions(KnownFunctionEntryPoints: entries, EnableLeafInlining: false);
+var metadata = new List<BaseTranslationFunctionMetadata>();
+int unsupported = 0;
+foreach (uint entry in entries)
+{
+    var result = translator.Translate(entry, options);
+    unsupported += result.Metrics.UnsupportedInstructionCount;
+    var path = Path.Combine(functions, $"{entry:X8}.cpp");
+    File.WriteAllText(path, result.CxxCode);
+    metadata.Add(BaseTranslationFunctionMetadata.FromTranslation(functions, path, result));
+}
+
+// Translate validates SSA before returning. Let the upstream emitter check
+// translation quality and produce both registration tables and their manifest.
+var manifest = Path.Combine(root, "metadata.json");
+BaseTranslationOutputMetadataFile.WriteIfChangedAtomic(manifest,
+    BaseTranslationOutputMetadata.Create(metadata, new TranslationQualityMetadata(unsupported, 0)));
+TranslatedBuildShardEmitter.Emit(new TranslatedBuildShardOptions(
+    manifest, functions, Path.Combine(root, "shards"), native,
+    BaseShardCount: 1, RegistrationShardCount: 1));

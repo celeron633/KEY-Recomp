@@ -1,6 +1,6 @@
 # 测试
 
-先运行[一键构建](../build/README.md)。自动测试使用合成数据，七项均应通过。
+先运行[一键构建](../build/README.md)。自动测试使用合成数据，八项均应通过。
 
 | CTest | 检查内容 |
 | --- | --- |
@@ -11,12 +11,30 @@
 | gx.command_processor | 顶点布局、格式切换、命令统计 |
 | gx.xfb | 复制尺寸、分块布局和 YUYV 转换 |
 | runtime.dx11_warp | 软件渲染、像素回读、清空内存后回放与 BP 失败定位 |
+| runtime.translated | 编译生成的三个函数和两张注册表，检查寄存器与访存，逐字节比较 FIFO 样本和像素 |
 
 ## CPU 与设备验证
 
 `runtime.cpu` 使用合成函数和两张注册表。表项不一致必须阻止发布，未注册的目标和越界读写必须报错。MEM1 和 MEM2 各自的三个地址窗口共享字节。跨页读写、错误写入后原字节保持不变、PE 令牌应答和两种 FIFO 写入方式拼成同一块均须通过。
 
 `runtime.dx11_warp` 通过直接调用配置寄存器、写显示列表并开始绘制，再通过间接调用补齐第二个数据块。回放前释放模拟内存。详细边界见[CPU 与访存](../architecture/cpu.md)。
+
+## 翻译器验证
+
+`runtime.translated` 以 `SyntheticDraw` 和 `SyntheticFlush` 为手写对照。[合成指令](../../runtime/tests/translation/Program.cs)使用以下三个入口，这些地址仅用于测试。
+
+| 入口 | 通过条件 |
+| --- | --- |
+| `0x80001000` | 配置 SPR 921、CP 和 PI，写显示列表并调用顶点函数。返回时栈指针和 LR 恢复，CP 控制值加 7 后，r3 和栈上结果都为 `0x18` |
+| `0x80001100` | 从缓存地址读取经非缓存地址写入的坐标和颜色，最后一次加载的 f1 等于 `0.8f`。首块中绘制命令已收到 23 字节，还缺 16 字节 |
+| `0x80001200` | 通过生成的间接分发表调用，根据 r4 选择补零或写入 BP。正常路径检查 CR0 和 PI 写指针回绕，错误路径检查失败位置和上下文恢复 |
+
+两组都逐字节比较完整 `.keyfifo` 内容及全部 RGBA8 像素。采集数据包含原始块、列表快照、展开命令和结束状态。从仓库根目录单独运行软件验证或硬件对照。
+
+```powershell
+ctest --preset release -R '^runtime\.translated$'
+.\build\llvm\runtime_dx11_test.exe --hardware --translated
+```
 
 ## 显卡验证
 

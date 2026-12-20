@@ -2,7 +2,7 @@
 
 Windows x64 · Kirby’s Epic Yarn（KEY）· 美版 RK5E01
 
-**首次接手先读 [Agent 快速上手](handoff/README.md)。** 已验证合成 CPU 调用经访存和 MMIO 到 FIFO 的路径，以及 D3D11 离屏绘制、独立回放和失败定位。尚未接入游戏启动、完整 GX 和窗口显示。
+**首次接手先读 [Agent 快速上手](handoff/README.md)。** WiiCompiled 已翻译合成 PowerPC 指令，生成代码与手写基线的 FIFO 样本和 D3D11 像素一致。尚未接入游戏启动、完整 GX 和窗口显示。
 
 | 入口 | 内容 |
 | --- | --- |

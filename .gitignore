@@ -1,6 +1,8 @@
 /build*/
 /gx/build*/
 /runtime/build*/
+/runtime/tests/translation/bin/
+/runtime/tests/translation/obj/
 /third_party/wiicompiled/**/bin/
 /third_party/wiicompiled/**/obj/
 out/

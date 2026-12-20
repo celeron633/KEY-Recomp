@@ -1,6 +1,8 @@
 # CPU 与访存
 
-当前基线使用手写合成函数，编译时包含 WiiCompiled 的 [guest_abi.h](../../third_party/wiicompiled/runtime/include/guest_abi/guest_abi.h)。运行时只依赖这组头文件和项目内的主机实现。LLVM-MinGW 保留 Win64 公开入口和 System V 函数体之间的调用约定。完整翻译器输出尚未验证。
+手写基线与 WiiCompiled 生成的 C++ 都包含 [guest_abi.h](../../third_party/wiicompiled/runtime/include/guest_abi/guest_abi.h)。LLVM-MinGW 保留 Win64 公开入口和 System V 函数体之间的调用约定。当前已验证三段合成函数及其注册表，尚未验证 RK5E01 游戏代码。
+
+[合成样本](../../runtime/tests/translation/Program.cs)按大端序组装 PowerPC 指令，用 `FunctionTranslator` 逐个翻译函数。关闭叶函数内联以保留一次真实的跨函数调用。`TranslatedBuildShardEmitter` 生成函数和注册表。测试从注册表查找入口，绘制函数通过 `bl` 调用顶点函数，最后经间接分发补齐写管道。见[构建方式](../build/README.md)和[通过条件](../testing/README.md)。
 
 ## 函数分发
 

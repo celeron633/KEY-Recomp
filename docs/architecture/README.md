@@ -20,7 +20,8 @@
 ## 当前跑通的路径
 
 ```text
-合成函数 → InvokeDirectCpu / InvokeIndirectCpu → CpuContext
+合成 PowerPC 指令 → WiiCompiled → C++ 函数与注册表
+        → InvokeDirectCpu / InvokeIndirectCpu → CpuContext
         → Memory / MemoryInline → CP、PI、PE 寄存器或 GX 写管道
         → GX_HLE_FIFO_Write* → GxFifo::Gather / Drain
         → GxRecorder::Feed → CommandProcessor::Feed → GxStream::Feed
@@ -28,7 +29,7 @@
         → ReadRgba8 → 逐像素对比
 ```
 
-测试程序负责接线。已接入 WiiCompiled 的[CPU 上下文、函数分发和访存接口](cpu.md)。当前入口是手写合成函数，尚未加载游戏翻译产物。DX11 目前支持裁剪空间 XY/F32 和直接 RGBA8 三角形。XFB 布局与颜色转换已单测，尚未连通 GPU 帧缓冲复制和 VI 显示。
+测试程序负责接线。WiiCompiled 生成的合成函数与手写基线共用[CPU 上下文、函数分发和访存接口](cpu.md)。尚未加载游戏翻译产物。DX11 目前支持裁剪空间 XY/F32 和直接 RGBA8 三角形。XFB 布局与颜色转换已单测，尚未连通 GPU 帧缓冲复制和 VI 显示。
 
 ## FIFO 采集与回放
 
