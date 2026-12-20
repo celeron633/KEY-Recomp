@@ -64,24 +64,25 @@ TextureCopy TextureCopy::Decode(const std::array<uint32_t,256>& bp, uint32_t con
     return {address,format,x,y,sw,sh,width,height,rowBytes,stride,rows,uint32_t(bytes)};
 }
 
-void TextureCopy::WriteRgba8(std::span<const uint8_t> efb, uint32_t efbWidth, uint32_t efbHeight,
+void TextureCopy::WriteColor(std::span<const uint8_t> efb, uint32_t efbWidth, uint32_t efbHeight,
                              bool hasAlpha, std::span<uint8_t> destination) const {
-    if (format != 6 || !width || !height || width > 1024 || height > 1024 ||
-        rowBytes != ((width + 3) / 4) * 64 || rows != (height + 3) / 4 ||
+    const unsigned tileBytes = format == 4 ? 32 : 64;
+    if ((format != 4 && format != 6) || !width || !height || width > 1024 || height > 1024 ||
+        rowBytes != ((width + 3) / 4) * tileBytes || rows != (height + 3) / 4 ||
         (rows > 1 && stride < rowBytes) || uint64_t(rows - 1) * stride + rowBytes > destination.size())
-        throw std::runtime_error("Invalid RGBA8 texture-copy destination");
+        throw std::runtime_error("Invalid color texture-copy destination");
     const unsigned scale = sourceWidth == width ? 1 : 2;
     if (sourceWidth / scale != width || sourceHeight / scale != height ||
         uint64_t(x) + sourceWidth > efbWidth || uint64_t(y) + sourceHeight > efbHeight ||
         uint64_t(efbWidth) * efbHeight > efb.size() / 4)
-        throw std::runtime_error("Invalid RGBA8 texture-copy source");
+        throw std::runtime_error("Invalid color texture-copy source");
 
     // Validate both spans before the first store. Half scale averages one
     // 2x2 block per texel. Repeat the edge inside a partial 4x4 tile.
     for (unsigned ty = 0; ty < rows; ++ty) {
         auto* row = destination.data() + size_t(ty) * stride;
-        for (unsigned tx = 0; tx < rowBytes / 64; ++tx) {
-            auto* tile = row + tx * 64;
+        for (unsigned tx = 0; tx < rowBytes / tileBytes; ++tx) {
+            auto* tile = row + tx * tileBytes;
             for (unsigned i = 0; i < 16; ++i) {
                 const auto sx = x + scale * std::min(tx * 4 + i % 4, width - 1);
                 const auto sy = y + scale * std::min(ty * 4 + i / 4, height - 1);
@@ -91,10 +92,17 @@ void TextureCopy::WriteRgba8(std::span<const uint8_t> efb, uint32_t efbWidth, ui
                     const auto* q = p + size_t(efbWidth) * 4;
                     return (p[c] + p[c+4] + q[c] + q[c+4] + 2) / 4;
                 };
-                tile[2*i] = hasAlpha ? channel(3) : 255;
-                tile[2*i+1] = channel(0);
-                tile[2*i+32] = channel(1);
-                tile[2*i+33] = channel(2);
+                const auto r = channel(0), g = channel(1), b = channel(2);
+                if (format == 4) {
+                    // GX RGB565 is one big-endian word per texel.
+                    tile[2*i] = (r & 0xF8) | (g >> 5);
+                    tile[2*i+1] = ((g & 0x1C) << 3) | (b >> 3);
+                } else {
+                    tile[2*i] = hasAlpha ? channel(3) : 255;
+                    tile[2*i+1] = r;
+                    tile[2*i+32] = g;
+                    tile[2*i+33] = b;
+                }
             }
         }
     }

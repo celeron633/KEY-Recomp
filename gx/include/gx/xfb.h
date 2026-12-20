@@ -14,8 +14,8 @@ struct TextureCopy {
     uint32_t address, format, x, y, sourceWidth, sourceHeight, width, height;
     uint32_t rowBytes, stride, rows, bytes;
     static TextureCopy Decode(const std::array<uint32_t,256>& bp, uint32_t control, bool depth);
-    // Write complete AR/GB tiles. Bytes between tile rows belong to the guest.
-    void WriteRgba8(std::span<const uint8_t> efb, uint32_t efbWidth, uint32_t efbHeight,
+    // Convert linear RGBA8 to 4x4 RGB565 or RGBA8 tiles. Leave row padding intact.
+    void WriteColor(std::span<const uint8_t> efb, uint32_t efbWidth, uint32_t efbHeight,
                     bool hasAlpha, std::span<uint8_t> destination) const;
 };
 // Converts native GX RGBA8 readback (4x4 AR/GB tiles) to linear YUYV.

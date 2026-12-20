@@ -183,6 +183,11 @@ std::string Display::DescribeState() const {
         "CP vcd={:08X}/{:08X} XF projection={:08X} matrix_index={:08X}/{:08X} dual={} texgens={} stages={}\n",
         bp_[0], bp_[0x40], bp_[0x41], bp_[0xF3], bp_[0x43], bp_[0x52],
         cp_[0x50], cp_[0x60], xf_[0x1026], xf_[0x1018], xf_[0x1019], xf_[0x1012], generators, stages);
+    // Report raw copy parameters even if decoding the target format failed.
+    out += std::format("EFB copy target={} origin=({},{}) source={}x{} address=0x{:08X} stride={} half_scale={}\n",
+        bp_[0x52] & 0x4000 ? "XFB" : "texture", bp_[0x49] & 1023, (bp_[0x49] >> 10) & 1023,
+        (bp_[0x4A] & 1023) + 1, ((bp_[0x4A] >> 10) & 1023) + 1, bp_[0x4B] << 5,
+        (bp_[0x4D] & 1023) * 32, (bp_[0x52] >> 9) & 1);
     for (unsigned i = 0; i < std::min(generators, 8u); ++i) {
         const auto gen = xf_[0x1040+i];
         const auto matrix = TextureMatrix(xf_[0x1018],xf_[0x1019],i);
@@ -282,7 +287,7 @@ void Display::CopyEfb(uint32_t control) {
     } else {
         const auto pixelFormat = bp_[0x43] & 7;
         const auto copy = TextureCopy::Decode(bp_, control, pixelFormat == 3);
-        if (copy.format != 6 || pixelFormat > 1)
+        if ((copy.format != 4 && copy.format != 6) || pixelFormat > 1)
             throw std::runtime_error(std::format("Unsupported GX texture copy: EFB {} format 0x{:X} control 0x{:X}",
                                                  pixelFormat, copy.format, control));
         if (!callbacks_.textureDestination) throw std::runtime_error("No GX texture destination");
@@ -290,7 +295,7 @@ void Display::CopyEfb(uint32_t control) {
         if (dst.size() != copy.bytes) throw std::runtime_error("GX texture copy outside RAM");
         // Commit synchronously, before the next FIFO command or PE interrupt.
         // Texture() compares RAM snapshots even on a cache hit at this address.
-        copy.WriteRgba8(renderer_.ReadRgba8(), width, height, pixelFormat == 1, dst);
+        copy.WriteColor(renderer_.ReadRgba8(), width, height, pixelFormat == 1, dst);
     }
     if (control & 0x800) {
         const auto ar = bp_[0x4F], gb = bp_[0x50];

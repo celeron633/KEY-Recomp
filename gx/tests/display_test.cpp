@@ -42,8 +42,8 @@ void TestDisplay() {
                 if (at-0x400+n > positions.size()) return {};
                 return std::span(positions).subspan(at-0x400,n);
             }
-            Check(at == 0x100 && n == 64, "Texture address or tile size");
-            return texture;
+            Check(at == 0x100 && (n == 64 || n == 32), "Texture address or tile size");
+            return std::span(texture).first(n);
         },
         .copy = [&](const XfbCopy& copy, auto pixels) {
             Check(copy.width == 16 && copy.height == 16 && copy.address == 0x200, "XFB parameters");
@@ -54,8 +54,8 @@ void TestDisplay() {
         .token = [&](uint16_t value, bool irq) { token = irq && value == 0x1204; },
         .finish = [&] { finish = true; },
         .textureDestination = [&](uint32_t at, uint32_t n) -> std::span<uint8_t> {
-            if (at != 0x100 || n != texture.size()) return {};
-            return texture;
+            if (at != 0x100 || n > texture.size()) return {};
+            return std::span(texture).first(n);
         }
     });
     CommandProcessor cp({}, [&](auto packet, const auto& vat) { display.Submit(packet, vat); });
@@ -178,6 +178,28 @@ void TestDisplay() {
     try { display.Submit(std::array<uint8_t,5>{0x61,0x52,0,0,0}, {}); }
     catch (const std::runtime_error&) { rejected = true; }
     Check(rejected && copies == 1, "Unsupported texture copy must fail");
+
+    // Reuse the RGBA8 address for a single RGB565 tile. A texture copy
+    // does not present a frame, and the next draw must see the new format.
+    renderer.Clear({1,0,1,0});
+    stream.clear();
+    bp(0x4A000C03); bp(0x4B000008); bp(0x4D000001); bp(0x52010043);
+    bp(0x88400C03);
+    cp.Feed(stream);
+    Check(copies == 1 && texture[0] == 0xF8 && texture[1] == 0x1F &&
+          std::equal(texture.begin()+32,texture.end(),before.begin()+32),
+          "RGB565 copy presented or overwrote the adjacent tile");
+    Check(display.DescribeState().find("target=texture origin=(0,0) source=4x4 address=0x00000100 stride=32 half_scale=0")
+          != std::string::npos, "Missing EFB copy diagnostics");
+    renderer.Clear({0,0,0,1});
+    cp.Feed(quad);
+    const auto rgb565 = renderer.ReadRgba8();
+    Check(rgb565[0] == 255 && rgb565[1] == 0 && rgb565[2] == 255,
+          "GPU did not sample the new RGB565 copy");
+    texture = before;
+    stream.clear();
+    bp(0x88600C03);
+    cp.Feed(stream);
 
     // Output texture color and alpha directly, with blending disabled.
     const auto drawPixel = [&](uint32_t mode, uint32_t alphaTest, uint8_t alpha) {

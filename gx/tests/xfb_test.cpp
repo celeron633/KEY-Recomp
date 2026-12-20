@@ -13,6 +13,51 @@ template<class F> void Throws(F fn) {
     Check(threw, "invalid copy/conversion must fail");
 }
 
+void TestRgb565Copy() {
+    using namespace key::gx;
+    std::array<uint32_t,256> bp{};
+    // Full-size copy requested by the pumpkin scene, control BP 0x52.
+    bp[0x4A] = 0x077E7F;
+    bp[0x4B] = 0x86A077;
+    bp[0x4D] = 0xA0;
+    const auto copy = TextureCopy::Decode(bp,0x10043,false);
+    Check(copy.format == 4 && copy.address == 0x10D40EE0 &&
+          copy.width == 640 && copy.height == 480 && copy.rows == 120 &&
+          copy.rowBytes == 5120 && copy.stride == 5120 && copy.bytes == 614400,
+          "Full RGB565 texture copy layout");
+    std::vector<uint8_t> efb(640*480*4);
+    for (unsigned y = 0; y < 480; ++y) for (unsigned x = 0; x < 640; ++x) {
+        auto* p = efb.data() + (y*640+x)*4;
+        p[0] = x; p[1] = y; p[2] = x+y; p[3] = 0;
+    }
+    std::vector<uint8_t> ram(copy.bytes,0xCD);
+    Throws([&] { copy.WriteColor(efb,640,480,false,std::span(ram).first(copy.bytes-1)); });
+    Check(std::ranges::all_of(ram, [](auto v) {return v == 0xCD;}), "Truncated RGB565 copy committed");
+    copy.WriteColor(efb,640,480,false,ram);
+    // x=8, y=0 is tile 2. x=0, y=4 starts the next tile row.
+    Check(ram[64] == 0x08 && ram[65] == 1 && ram[5120] == 0 && ram[5121] == 0x20,
+          "RGB565 big-endian 4x4 tile order");
+    const auto rgba = TextureImage::Decode((4<<20) | bp[0x4A]).Rgba(ram);
+    for (size_t i = 0; i < efb.size(); i+=4) {
+        if ((rgba[i] & 0xF8) != (efb[i] & 0xF8) || (rgba[i+1] & 0xFC) != (efb[i+1] & 0xFC) ||
+            (rgba[i+2] & 0xF8) != (efb[i+2] & 0xF8) || rgba[i+3] != 255)
+            throw std::runtime_error("RGB565 texture round trip");
+    }
+
+    // Odd tile edges and a padded destination must not overwrite the gap.
+    bp[0x49] = 7 | (3 << 10);
+    bp[0x4A] = 9 | (9 << 10);
+    bp[0x4D] = 3;
+    const auto crop = TextureCopy::Decode(bp,0x10243,false);
+    std::vector<uint8_t> padded(crop.bytes,0xCD);
+    crop.WriteColor(efb,640,480,true,padded);
+    Check(crop.width == 5 && crop.height == 5 && crop.bytes == 160 &&
+          padded[0] == 0x08 && padded[1] == 0x21 && padded[158] == 0x10 && padded[159] == 0x63,
+          "RGB565 crop, half-scale filtering before quantization, or edge clamping");
+    Check(std::all_of(padded.begin()+64,padded.begin()+96,[](uint8_t v){ return v == 0xCD; }),
+          "RGB565 copy changed row padding");
+}
+
 void TestTextureCopy() {
     using namespace key::gx;
     std::array<uint32_t,256> bp{};
@@ -29,10 +74,10 @@ void TestTextureCopy() {
     }
     std::vector<uint8_t> ram(copy.bytes,0xCD);
     const auto initial = ram;
-    Throws([&] { copy.WriteRgba8(efb,16,12,true,std::span(ram).first(copy.bytes-1)); });
-    Throws([&] { copy.WriteRgba8(efb,16,10,true,ram); });
+    Throws([&] { copy.WriteColor(efb,16,12,true,std::span(ram).first(copy.bytes-1)); });
+    Throws([&] { copy.WriteColor(efb,16,10,true,ram); });
     Check(ram == initial, "Invalid texture copy partially committed");
-    copy.WriteRgba8(efb,16,12,true,ram);
+    copy.WriteColor(efb,16,12,true,ram);
     Check(ram[0] == 17 && ram[1] == 5 && ram[32] == 6 && ram[33] == 4,
           "2x2 filter, alpha and source origin");
     Check(std::all_of(ram.begin()+128,ram.begin()+160,[](auto v){return v==0xCD;}),
@@ -49,6 +94,7 @@ void TestTextureCopy() {
 int main() {
     try {
         TestTextureCopy();
+        TestRgb565Copy();
         std::array<uint32_t, 256> bp{};
         bp[0x4A] = (479 << 10) | 639; bp[0x4B] = 0x10096860 >> 5;
         bp[0x4D] = 40; bp[0x4E] = 256;
