@@ -59,6 +59,8 @@ cmake --workflow --preset game
 
 窗口默认启用垂直同步。`--no-vsync` 将 DXGI 呈现间隔设为 0，保留游戏自身的 VI 时序。`--frame-log` 记录[帧耗时](../testing/performance.md)，每次启用会覆盖 `captures/frame-times.csv`。
 
+默认启用 GPU 快照。遇到画面异常时，加 `--sync-copies` 让 XFB 和纹理复制立即写回 RAM，用同一存档和路线对照。该选项独立于垂直同步。`--frames` 的最后一帧始终同步读回以保存 BMP。
+
 ## 合成指令如何参与构建
 
 生成的 C++ 文件名随内容变化。[翻译测试构建脚本](../../runtime/tests/translation/CMakeLists.txt)在配置时运行 [TranslateSample](../../runtime/tests/translation/Program.cs)，读取 WiiCompiled 生成的 `shards/shards.cmake`。Ninja 按清单把基础函数、批量注册表和静态间接分发表编译为 `synthetic_ppc` 对象库，直接链接进 `runtime_startup_test.exe` 和 `runtime_dx11_test.exe`。生成的函数体可能保留顺序执行的标签和未使用的条件寄存器临时量，仅这些函数体关闭对应两项警告。

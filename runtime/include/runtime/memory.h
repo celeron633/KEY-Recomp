@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "guest_abi/memory.h"
+#include <functional>
+#include <span>
 
 namespace key::runtime {
 // Physical, cached and uncached views share the bytes of each RAM bank.
@@ -8,6 +10,14 @@ namespace key::runtime {
 Memory::Config RamConfig(size_t mem1Bytes, size_t mem2Bytes);
 
 // RAM-only resolver for the FIFO transport and recorder. Never touches MMIO.
-// Returned pointers expire on Memory::Reset or the next successful Init.
-uint8_t* ResolveGuestRam(uint32_t address, uint32_t length) noexcept;
+// Reacquire after guest execution or a deferred write to the same range.
+uint8_t* ResolveGuestRam(uint32_t address, uint32_t length);
+
+// Only the fixed DOL has executable sections. Its text is entirely in MEM1.
+void EnableDolDataWrites(uint32_t textEnd);
+
+// Single-threaded guest. The producer must fill the entire destination
+// without re-entering guest memory. Aliased reads and writes force completion.
+void DeferRamWrite(uint32_t physical, uint32_t length,
+                   std::function<void(std::span<uint8_t>)> produce);
 }

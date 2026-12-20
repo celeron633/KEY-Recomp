@@ -47,6 +47,9 @@ public:
     void AttachWindow(void* hwnd, bool vsync = true);
     void Present();
     std::vector<uint8_t> ReadRgba8();
+    // Immutable full-target copy, independent of subsequent clears and draws.
+    std::shared_ptr<GpuTexture> Snapshot(bool halfScale, bool opaque);
+    static std::vector<uint8_t> ReadSnapshot(const GpuTexture& snapshot);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

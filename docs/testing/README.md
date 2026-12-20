@@ -4,7 +4,7 @@
 
 | CTest | 检查内容 |
 | --- | --- |
-| runtime.cpu | 嵌套分发、原生入口回退、寄存器和浮点环境恢复、RAM 别名、跨页边界、MMIO 宽度和写管道 |
+| runtime.cpu | 嵌套分发、原生入口回退、寄存器和浮点环境恢复、RAM 别名、跨页边界、延迟写回与重叠覆盖、栈写入和缓存行清零、MMIO 宽度和写管道 |
 | runtime.crash_report | 符号与地址偏移、损坏栈回链、FIFO 最近八块、异常现场保留、日志文件互不覆盖 |
 | runtime.boot_memory | DOL 逐段装载、低内存与 IOS56 布局、非法输入拒绝、重置后再装载 |
 | runtime.startup | 三段翻译入口及直接 ABI 调用覆盖启动阶段的 13 个主机符号、SPR、时基回绕和量化访存 |
@@ -12,7 +12,7 @@
 | runtime.ave_gpio、runtime.video_si、runtime.interrupts、runtime.exi_dma、runtime.ipl | AV 编码器应答、VI 扫描、SI 端口、PI 掩码、EXI 传输与 SRAM |
 | runtime.wpad | 连接与断开、未连接通道、横握方向、短按和释放、回调与自动采样环、越界保护 |
 | runtime.disc、runtime.es_metadata、runtime.ios_service、runtime.ios_nand、runtime.nand | 合成光盘范围、标题元数据、IOS 请求、独立临时存储及重解析点拒绝 |
-| gx.display | WARP 上的直接与索引绘制、纹理、TEV、PE、面剔除、透明度比较、XF 光照、投影纹理坐标、顶点缓冲区回绕和扩容 |
+| gx.display | WARP 上的直接与索引绘制、纹理、TEV、PE、面剔除、透明度比较、XF 光照、投影纹理坐标、GPU 快照、同址重采样、半尺寸取整、XFB 回写、顶点合并、回绕和扩容 |
 | runtime.fifo | 六个写入接口、大端序、环形队列、PE 中断 |
 | runtime.capture | 嵌套列表、同址多次读取、展开失败、错误差异与样本截断 |
 | gx.stream | 分片、嵌套列表、边界和失败处理 |

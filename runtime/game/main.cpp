@@ -169,7 +169,7 @@ void SaveFrame(const fs::path& path, unsigned width, unsigned height, std::span<
 
 struct Options {
     unsigned frames = 0;
-    bool testProfile = false, frameLog = false, vsync = true;
+    bool testProfile = false, frameLog = false, vsync = true, syncCopies = false;
 };
 
 // CPU wall time between completed XFB copies, including any blocking Present.
@@ -216,9 +216,10 @@ struct Diagnostics {
     void Save(const CpuContext& cpu, const Options& options, std::string_view reason) const noexcept {
         try {
             auto text = report.Format(cpu, reason);
-            text += std::format("\n[Session]\ntest_profile={} frames_limit={} vsync={} frame_log={}\n"
+            text += std::format("\n[Session]\ntest_profile={} frames_limit={} vsync={} frame_log={} sync_copies={}\n"
                                 "DSP init={} IOS callbacks={} IRQ={} switches={} FIFO bursts={} consumed={}\n",
-                options.testProfile,options.frames,options.vsync,options.frameLog,Interrupts().Dsp().InitCount(),
+                options.testProfile,options.frames,options.vsync,options.frameLog,options.syncCopies,
+                Interrupts().Dsp().InitCount(),
                 CompletedIosCallbacks(),DeliveredInterrupts(),ThreadStackSwitches(),GraphicsFifo().Bursts(),
                 GraphicsFifo().ConsumedBursts());
             auto path = report.Save("captures/crashes", text + gx);
@@ -254,13 +255,15 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
         if (auto* p = ResolveGuestRam(at, length)) return {p, length};
         return {};
     };
-    key::gx::Display display(renderer, {
+    key::gx::Display::Callbacks callbacks{
         .read = read,
         .copy = [&](const auto& copy, auto rgba) {
-            auto* dst = PhysicalRam(copy.address, copy.bytes);
-            if (!dst) throw std::runtime_error("XFB outside RAM");
-            auto pixels = key::gx::EncodeLinearXfb(copy, rgba);
-            std::ranges::copy(pixels, dst);
+            if (!rgba.empty()) {
+                auto* dst = PhysicalRam(copy.address, copy.bytes);
+                if (!dst) throw std::runtime_error("XFB outside RAM");
+                auto pixels = key::gx::EncodeLinearXfb(copy, rgba);
+                std::ranges::copy(pixels, dst);
+            }
             ++frames;
             if (frames == limit) SaveFrame("captures/boot.bmp",copy.width,copy.height,rgba);
         },
@@ -272,7 +275,16 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
             ++textureCopies;
             return {p, length};
         }
-    });
+    };
+    if (!options.syncCopies) {
+        callbacks.defer = [&](uint32_t at, uint32_t size, bool xfb, key::gx::Display::Writeback produce) {
+            if (xfb && frames + 1 == limit) return false; // Final BMP needs CPU pixels.
+            DeferRamWrite(at, size, std::move(produce));
+            if (!xfb) ++textureCopies;
+            return true;
+        };
+    }
+    key::gx::Display display(renderer, std::move(callbacks));
     key::gx::CommandProcessor cp(read, [&](auto packet, const auto& vat) {
         try {
             if (!options.frameLog || packet[0] != 0x61 || packet[1] != 0x52)
@@ -315,7 +327,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
         std::cout << std::format("[key] XFB copies={} texture copies={} draws={} vertices={} disc reads={} bytes={}\n",
             frames, textureCopies, cp.Stats().draws, cp.Stats().vertices, Ios().Disc()->ReadCount(), Ios().Disc()->BytesRead());
     } catch (const std::exception&) {
-        diagnostics.lastFrame = display.TakeLastFrame();
+        try { diagnostics.lastFrame = display.TakeLastFrame(); } catch (...) {}
         diagnostics.width = renderer.Width();
         diagnostics.height = renderer.Height();
         try {
@@ -337,6 +349,7 @@ int main(int argc, char** argv) {
         const std::string_view arg = argv[i];
         if (arg == "--test-profile") { options.testProfile = true; continue; }
         if (arg == "--no-vsync") { options.vsync = false; continue; }
+        if (arg == "--sync-copies") { options.syncCopies = true; continue; }
         if (arg == "--frame-log") { options.frameLog = true; continue; }
         if (arg == "--frames" && !options.frames && i + 1 < argc) {
             const auto* begin = argv[++i];
@@ -344,7 +357,7 @@ int main(int argc, char** argv) {
             const auto result = std::from_chars(begin, end, options.frames);
             if (result.ec == std::errc{} && result.ptr == end && options.frames) continue;
         }
-        std::cerr << "Usage: key_recomp [--test-profile] [--frames count] [--no-vsync] [--frame-log]\n";
+        std::cerr << "Usage: key_recomp [--test-profile] [--frames count] [--no-vsync] [--frame-log] [--sync-copies]\n";
         return 2;
     }
     auto& cpu = GetPersistentCpuContext();

@@ -31,6 +31,27 @@ Vertex VS(float2 pos : POSITION, float4 color : COLOR0, float3 stq[8] : TEXCOORD
 }
 float4 PS(Vertex v) : SV_TARGET { return v.color; }
 Texture2D images[8] : register(t0);
+RWTexture2D<unorm float4> outputImage : register(u0);
+[numthreads(8,8,1)]
+void CopyOpaque(uint3 id : SV_DispatchThreadID) {
+    uint w, h;
+    outputImage.GetDimensions(w, h);
+    if (id.x >= w || id.y >= h) return;
+    uint2 p = id.xy;
+    uint sw, sh;
+    images[0].GetDimensions(sw, sh);
+    float3 rgb;
+    if (sw == w) {
+        rgb = images[0][p].rgb;
+    } else {
+        // Match TextureCopy::WriteColor's integer 2x2 box and tie rounding.
+        uint3 sum = 2;
+        [unroll] for (uint i=0; i<4; ++i)
+            sum += uint3(round(images[0][2*p+uint2(i&1,i>>1)].rgb * 255));
+        rgb = float3(sum >> 2) / 255;
+    }
+    outputImage[p] = float4(rgb, 1);
+}
 SamplerState filters[8] : register(s0);
 cbuffer Tev : register(b0) {
     float4 regs[4];
@@ -136,12 +157,18 @@ static_assert(offsetof(TevParameters, alphaTest) == 320 && sizeof(TevParameters)
 
 struct GpuTexture {
     ComPtr<ID3D11ShaderResourceView> view;
+    ComPtr<ID3D11Texture2D> snapshot;
+    ComPtr<ID3D11UnorderedAccessView> output;
+    uint32_t width{}, height{};
 };
 
 struct D3D11Renderer::Impl {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11Texture2D> target, staging;
+    ComPtr<ID3D11ShaderResourceView> source;
+    ComPtr<ID3D11ComputeShader> copyOpaque;
+    std::vector<std::shared_ptr<GpuTexture>> snapshots;
     ComPtr<ID3D11RenderTargetView> view;
     ComPtr<ID3D11Buffer> buffer;
     ComPtr<ID3D11PixelShader> pixel;
@@ -156,6 +183,8 @@ struct D3D11Renderer::Impl {
     UINT syncInterval = 1;
     uint32_t width, height;
     UINT capacity = 0, cursor = 0;
+    std::vector<ScreenVertex> batch;
+    GxDrawState batchState;
 
     Impl(uint32_t w, uint32_t h, Adapter adapter) : width(w), height(h) {
         constexpr D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
@@ -167,9 +196,13 @@ struct D3D11Renderer::Impl {
         desc.Height = h;
         desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
         desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
         Check(device->CreateTexture2D(&desc, nullptr, &target), "Create render target");
         Check(device->CreateRenderTargetView(target.Get(), nullptr, &view), "Create RTV");
+        Check(device->CreateShaderResourceView(target.Get(), nullptr, &source), "Create EFB source");
+        const auto cs = Compile("CopyOpaque", "cs_5_0");
+        Check(device->CreateComputeShader(cs->GetBufferPointer(), cs->GetBufferSize(), nullptr, &copyOpaque),
+              "Create EFB copy shader");
         auto z = desc;
         z.BindFlags = D3D11_BIND_DEPTH_STENCIL;
         z.Format = DXGI_FORMAT_D32_FLOAT;
@@ -278,11 +311,9 @@ struct D3D11Renderer::Impl {
         context->PSSetSamplers(0, MaxTevStages, filters);
     }
 
-    void Draw(std::span<const ScreenVertex> vertices, const GxDrawState* state = nullptr) {
+    void Draw(std::span<const ScreenVertex> vertices) {
         const UINT count = vertices.size();
-        const auto cull = state ? state->cull : CullMode::None;
-        if (!count || cull == CullMode::All) return;
-        context->RSSetState(rasterizers.at(static_cast<size_t>(cull)).Get());
+        if (!count) return;
         if (count > capacity) {
             D3D11_BUFFER_DESC desc{};
             // Reserve room for many small GX packets. Do not rename a large
@@ -307,18 +338,41 @@ struct D3D11Renderer::Impl {
         Check(context->Map(buffer.Get(), 0, mode, 0, &mapped), "Map vertices");
         std::memcpy(static_cast<ScreenVertex*>(mapped.pData) + cursor, vertices.data(), vertices.size_bytes());
         context->Unmap(buffer.Get(), 0);
-        if (state) {
-            const auto& stages = state->tev.stages;
-            const auto variant = !stages[1][3] ? 0 : !stages[2][3] ? 1 : 2;
-            context->PSSetShader(modulate[variant].Get(), nullptr, 0);
-            Bind(*state);
-        } else {
-            context->PSSetShader(pixel.Get(), nullptr, 0);
-            context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
-            context->OMSetDepthStencilState(nullptr, 0);
-        }
         context->Draw(count, cursor);
         cursor += count;
+    }
+
+    bool Matches(const GxDrawState& state) const {
+        // Compare float bit patterns and exclude the constant buffer's tail padding.
+        constexpr auto bytes = offsetof(TevParameters, alphaTest) + sizeof(uint32_t);
+        return state.cull == batchState.cull && state.blend == batchState.blend &&
+               state.depth == batchState.depth && state.images == batchState.images &&
+               state.modes == batchState.modes && !std::memcmp(&state.tev, &batchState.tev, bytes);
+    }
+
+    void Flush() {
+        if (batch.empty()) return;
+        Draw(batch);
+        batch.clear();
+        batchState.images = {};
+    }
+
+    void Append(std::span<const ScreenVertex> vertices, const GxDrawState& state) {
+        if (vertices.empty() || state.cull == CullMode::All) return;
+        if (vertices.size() % 3) throw std::invalid_argument("Incomplete GX triangle");
+        constexpr size_t limit = 8192;
+        if (!batch.empty() && (batch.size() + vertices.size() > limit || !Matches(state))) Flush();
+        if (batch.empty()) {
+            // Bind while the originating FIFO command still owns diagnostics.
+            context->RSSetState(rasterizers.at(static_cast<size_t>(state.cull)).Get());
+            const auto& stages = state.tev.stages;
+            const auto variant = !stages[1][3] ? 0 : !stages[2][3] ? 1 : 2;
+            context->PSSetShader(modulate[variant].Get(), nullptr, 0);
+            Bind(state);
+            if (vertices.size() >= limit) return Draw(vertices);
+            batchState = state;
+        }
+        batch.insert(batch.end(), vertices.begin(), vertices.end());
     }
 };
 
@@ -329,6 +383,7 @@ uint32_t D3D11Renderer::Width() const { return impl_->width; }
 uint32_t D3D11Renderer::Height() const { return impl_->height; }
 
 void D3D11Renderer::Clear(const std::array<float,4>& color) {
+    impl_->Flush();
     impl_->context->ClearDepthStencilView(impl_->depthView.Get(), D3D11_CLEAR_DEPTH, 1, 0);
     impl_->context->ClearRenderTargetView(impl_->view.Get(), color.data());
 }
@@ -360,6 +415,11 @@ void D3D11Renderer::Submit(std::span<const uint8_t> packet, const VertexLayout& 
         vertices[i].y = std::bit_cast<float>(GxBig32(p + 4));
         std::memcpy(vertices[i].rgba.data(), p + 8, 4);
     }
+    impl_->Flush();
+    impl_->context->RSSetState(impl_->rasterizers[0].Get());
+    impl_->context->PSSetShader(impl_->pixel.Get(), nullptr, 0);
+    impl_->context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+    impl_->context->OMSetDepthStencilState(nullptr, 0);
     impl_->Draw(vertices);
 }
 
@@ -382,7 +442,7 @@ std::shared_ptr<GpuTexture> D3D11Renderer::Upload(uint32_t w, uint32_t h, std::s
 }
 
 void D3D11Renderer::DrawTriangles(std::span<const ScreenVertex> vertices, const GxDrawState& state) {
-    impl_->Draw(vertices, &state);
+    impl_->Append(vertices, state);
 }
 
 void D3D11Renderer::AttachWindow(void* hwnd, bool vsync) {
@@ -408,6 +468,7 @@ void D3D11Renderer::AttachWindow(void* hwnd, bool vsync) {
 }
 
 void D3D11Renderer::Present() {
+    impl_->Flush();
     if (!impl_->swap) return;
     ComPtr<ID3D11Texture2D> back;
     Check(impl_->swap->GetBuffer(0, IID_PPV_ARGS(&back)), "Acquire back buffer");
@@ -415,24 +476,85 @@ void D3D11Renderer::Present() {
     Check(impl_->swap->Present(impl_->syncInterval, 0), "Present GX display copy");
 }
 
-std::vector<uint8_t> D3D11Renderer::ReadRgba8() {
+std::shared_ptr<GpuTexture> D3D11Renderer::Snapshot(bool halfScale, bool opaque) {
     auto& gpu = *impl_;
-    if (!gpu.staging) {
+    gpu.Flush();
+    if (halfScale && (!opaque || (gpu.width | gpu.height) & 1))
+        throw std::invalid_argument("Unsupported half-scale snapshot");
+    const auto w = gpu.width >> halfScale, h = gpu.height >> halfScale;
+    std::shared_ptr<GpuTexture> image;
+    for (const auto& slot : gpu.snapshots) {
+        if (slot.use_count() == 1 && slot->width == w && slot->height == h) {
+            image = slot;
+            break;
+        }
+    }
+    if (!image) {
+        image = std::make_shared<GpuTexture>();
+        image->width = w;
+        image->height = h;
         D3D11_TEXTURE2D_DESC desc{};
         gpu.target->GetDesc(&desc);
+        desc.Width = w;
+        desc.Height = h;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+        Check(gpu.device->CreateTexture2D(&desc, nullptr, &image->snapshot), "Create EFB snapshot");
+        Check(gpu.device->CreateShaderResourceView(image->snapshot.Get(), nullptr, &image->view), "Bind snapshot");
+        Check(gpu.device->CreateUnorderedAccessView(image->snapshot.Get(), nullptr, &image->output), "Bind copy output");
+        if (gpu.snapshots.size() < 12) gpu.snapshots.push_back(image);
+    }
+    auto* ctx = gpu.context.Get();
+    if (!opaque) {
+        ctx->CopyResource(image->snapshot.Get(), gpu.target.Get());
+    } else {
+        // The pooled destination may still be bound by a previous draw.
+        ID3D11ShaderResourceView* empty[MaxTevStages]{};
+        ID3D11UnorderedAccessView* none = nullptr;
+        ctx->PSSetShaderResources(0, MaxTevStages, empty);
+        ctx->OMSetRenderTargets(0, nullptr, nullptr);
+        ctx->CSSetShader(gpu.copyOpaque.Get(), nullptr, 0);
+        ctx->CSSetShaderResources(0, 1, gpu.source.GetAddressOf());
+        ctx->CSSetUnorderedAccessViews(0, 1, image->output.GetAddressOf(), nullptr);
+        ctx->Dispatch((w+7)/8, (h+7)/8, 1);
+        ctx->CSSetShaderResources(0, 1, empty);
+        ctx->CSSetUnorderedAccessViews(0, 1, &none, nullptr);
+        ctx->OMSetRenderTargets(1, gpu.view.GetAddressOf(), gpu.depthView.Get());
+    }
+    return image;
+}
+
+static std::vector<uint8_t> ReadPixels(ID3D11Texture2D* target, ComPtr<ID3D11Texture2D>& staging) {
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    target->GetDevice(&device);
+    device->GetImmediateContext(&context);
+    D3D11_TEXTURE2D_DESC desc{};
+    target->GetDesc(&desc);
+    if (!staging) {
         desc.Usage = D3D11_USAGE_STAGING;
         desc.BindFlags = 0;
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        Check(gpu.device->CreateTexture2D(&desc, nullptr, &gpu.staging), "Create readback");
+        Check(device->CreateTexture2D(&desc, nullptr, &staging), "Create readback");
     }
-    const size_t pitch = size_t(gpu.width) * 4;
-    std::vector<uint8_t> pixels(pitch * gpu.height);
-    gpu.context->CopyResource(gpu.staging.Get(), gpu.target.Get());
+    const size_t pitch = size_t(desc.Width) * 4;
+    std::vector<uint8_t> pixels(pitch * desc.Height);
+    context->CopyResource(staging.Get(), target);
     D3D11_MAPPED_SUBRESOURCE mapped{};
-    Check(gpu.context->Map(gpu.staging.Get(), 0, D3D11_MAP_READ, 0, &mapped), "Readback");
-    for (size_t row = 0; row < gpu.height; ++row)
+    Check(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped), "Readback");
+    for (size_t row = 0; row < desc.Height; ++row)
         std::memcpy(pixels.data() + row * pitch, static_cast<uint8_t*>(mapped.pData) + row * mapped.RowPitch, pitch);
-    gpu.context->Unmap(gpu.staging.Get(), 0);
+    context->Unmap(staging.Get(), 0);
     return pixels;
+}
+
+std::vector<uint8_t> D3D11Renderer::ReadRgba8() {
+    impl_->Flush();
+    return ReadPixels(impl_->target.Get(), impl_->staging);
+}
+
+std::vector<uint8_t> D3D11Renderer::ReadSnapshot(const GpuTexture& image) {
+    if (!image.snapshot) throw std::invalid_argument("Expected EFB snapshot");
+    ComPtr<ID3D11Texture2D> staging;
+    return ReadPixels(image.snapshot.Get(), staging);
 }
 }

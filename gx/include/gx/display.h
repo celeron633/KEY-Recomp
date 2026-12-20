@@ -9,12 +9,16 @@ namespace key::gx {
 // FIFO state persists across bursts. Events are synchronous with FIFO dispatch.
 class Display {
 public:
+    using Writeback = std::function<void(std::span<uint8_t>)>;
     struct Callbacks {
         GxStream::Resolve read;
         std::function<void(const XfbCopy&, std::span<const uint8_t>)> copy;
         std::function<void(uint16_t, bool)> token;
         std::function<void()> finish;
         std::function<std::span<uint8_t>(uint32_t, uint32_t)> textureDestination;
+        // Optional. Retain the producer only until the RAM range is accessed
+        // or replaced. An accepted XFB emits copy with an empty pixel span.
+        std::function<bool(uint32_t, uint32_t, bool isXfb, Writeback)> defer;
     };
     Display(D3D11Renderer& renderer, Callbacks callbacks);
     void Submit(std::span<const uint8_t> packet, const VertexLayout& layout);
@@ -40,6 +44,13 @@ private:
     std::array<uint32_t,16> tev_{};
     std::vector<uint8_t> palette_, valid_;
     std::vector<uint8_t> lastFrame_;
+    std::shared_ptr<GpuTexture> lastSnapshot_;
+    struct PendingTexture {
+        TextureCopy copy;
+        std::shared_ptr<GpuTexture> image;
+    };
+    std::weak_ptr<PendingTexture> pendingTexture_;
+    std::vector<ScreenVertex> vertexBuffer_;
     std::unordered_map<uint32_t,CachedImage> images_;
     size_t cachedBytes_{};
 };

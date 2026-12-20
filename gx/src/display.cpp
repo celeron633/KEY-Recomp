@@ -39,7 +39,8 @@ float Component(const uint8_t* p, unsigned type, unsigned shift) {
     if (type == 4) return std::bit_cast<float>(GxBig32(p));
     int value = type == 0 ? int(p[0]) : type == 1 ? int(int8_t(p[0])) :
                 type == 2 ? int(Word(p)) : int(int16_t(Word(p)));
-    return std::ldexp(float(value), -int(shift));
+    // GX fixed-point shifts are 0..31. The scale is an exact normal float.
+    return float(value) * std::bit_cast<float>((127u - shift) << 23);
 }
 
 using Vec3 = std::array<float,3>;
@@ -131,6 +132,12 @@ Bytes Display::Array(unsigned slot, unsigned index, unsigned size) const {
 std::shared_ptr<GpuTexture> Display::Texture(unsigned slot) {
     const auto image = bp_[0x88+slot], address = bp_[0x94+slot] << 5;
     const auto desc = TextureImage::Decode(image);
+    if (const auto pending = pendingTexture_.lock()) {
+        const auto& copy = pending->copy;
+        if (address == copy.address && desc.format == copy.format &&
+            desc.width == copy.width && desc.height == copy.height)
+            return pending->image;
+    }
     const auto source = callbacks_.read(address, desc.bytes);
     if (source.size() != desc.bytes) throw std::runtime_error("GX texture outside RAM");
     Bytes colors;
@@ -271,31 +278,66 @@ void Display::WriteBp(uint32_t word) {
 }
 
 std::vector<uint8_t> Display::TakeLastFrame() {
+    if (lastSnapshot_) {
+        auto frame = D3D11Renderer::ReadSnapshot(*lastSnapshot_);
+        lastSnapshot_.reset();
+        return frame;
+    }
     return std::move(lastFrame_);
 }
 
 void Display::CopyEfb(uint32_t control) {
     const auto width = renderer_.Width(), height = renderer_.Height();
+    // Only the most recent texture copy is eligible for direct sampling.
+    // A subsequent copy can overlap any part of the old image.
+    pendingTexture_.reset();
     if (control & 0x4000) {
         const auto copy = XfbCopy::Decode(bp_, control);
         if (bp_[0x49] || copy.width != width || copy.height != height)
             throw std::runtime_error("Display copy must cover the render target");
-        auto frame = renderer_.ReadRgba8();
-        callbacks_.copy(copy, frame);
-        renderer_.Present();
-        lastFrame_ = std::move(frame);
+        auto snapshot = callbacks_.defer ? renderer_.Snapshot(false, false) : nullptr;
+        if (snapshot && callbacks_.defer(copy.address, copy.bytes, true, [copy,snapshot](auto dst) {
+                auto pixels = EncodeLinearXfb(copy, D3D11Renderer::ReadSnapshot(*snapshot));
+                std::ranges::copy(pixels, dst.begin());
+            })) {
+            callbacks_.copy(copy, {});
+            renderer_.Present();
+            lastSnapshot_ = std::move(snapshot);
+            lastFrame_.clear();
+        } else {
+            auto frame = renderer_.ReadRgba8();
+            callbacks_.copy(copy, frame);
+            renderer_.Present();
+            lastSnapshot_.reset();
+            lastFrame_ = std::move(frame);
+        }
     } else {
         const auto pixelFormat = bp_[0x43] & 7;
         const auto copy = TextureCopy::Decode(bp_, control, pixelFormat == 3);
         if ((copy.format != 4 && copy.format != 6) || pixelFormat > 1)
             throw std::runtime_error(std::format("Unsupported GX texture copy: EFB {} format 0x{:X} control 0x{:X}",
                                                  pixelFormat, copy.format, control));
-        if (!callbacks_.textureDestination) throw std::runtime_error("No GX texture destination");
-        auto dst = callbacks_.textureDestination(copy.address, copy.bytes);
-        if (dst.size() != copy.bytes) throw std::runtime_error("GX texture copy outside RAM");
-        // Commit synchronously, before the next FIFO command or PE interrupt.
-        // Texture() compares RAM snapshots even on a cache hit at this address.
-        copy.WriteColor(renderer_.ReadRgba8(), width, height, pixelFormat == 1, dst);
+        bool deferred = false;
+        if (callbacks_.defer && copy.format == 6 && pixelFormat == 0 && !copy.x && !copy.y &&
+            copy.sourceWidth == width && copy.sourceHeight == height && !((width | height) & 1) &&
+            copy.stride == copy.rowBytes) {
+            auto pending = std::make_shared<PendingTexture>(copy, renderer_.Snapshot(copy.width != width, true));
+            deferred = callbacks_.defer(copy.address, copy.bytes, false, [pending](auto dst) {
+                auto packed = pending->copy;
+                // The GPU has already averaged and forced alpha to 255.
+                packed.sourceWidth = packed.width;
+                packed.sourceHeight = packed.height;
+                packed.WriteColor(D3D11Renderer::ReadSnapshot(*pending->image),
+                                  packed.width, packed.height, true, dst);
+            });
+            if (deferred) pendingTexture_ = pending;
+        }
+        if (!deferred) {
+            if (!callbacks_.textureDestination) throw std::runtime_error("No GX texture destination");
+            auto dst = callbacks_.textureDestination(copy.address, copy.bytes);
+            if (dst.size() != copy.bytes) throw std::runtime_error("GX texture copy outside RAM");
+            copy.WriteColor(renderer_.ReadRgba8(), width, height, pixelFormat == 1, dst);
+        }
     }
     if (control & 0x800) {
         const auto ar = bp_[0x4F], gb = bp_[0x50];
@@ -359,7 +401,8 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
     const auto row = [&](unsigned i, float x, float y, float z) {
         return xf(i)*x + xf(i+1)*y + xf(i+2)*z + xf(i+3);
     };
-    std::vector<ScreenVertex> vertices;
+    auto& vertices = vertexBuffer_;
+    vertices.clear();
     vertices.reserve(count * 3);
     const auto* p = packet.data() + 3;
     ScreenVertex first{}, prev{}, before{};

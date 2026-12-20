@@ -100,6 +100,9 @@ void CheckZero(uint32_t start, uint32_t end) {
 void CheckLoad(const BootData& b) {
     const auto layout = InitializeBootMemory(b);
     Check(layout.entry == 0x80004050, "DOL entry");
+    Check(!MemoryInline::g_fullWritablePageBias[0x807] && !MemoryInline::g_fullWritablePageBias[7] &&
+          MemoryInline::g_fullWritablePageBias[0x808] && MemoryInline::g_fullWritablePageBias[0xD00],
+          "DOL text page or MEM2 data bias");
     size_t offset = 0x100;
     for (const auto& section : Sections) {
         CheckBytes(section.start, std::span(b.dol).subspan(offset, section.end - section.start));

@@ -29,7 +29,12 @@ struct DolSection {
     uint32_t offset, address, size;
 };
 
-std::vector<DolSection> ValidateDol(std::span<const uint8_t> dol, uint32_t bi2) {
+struct DolLayout {
+    std::vector<DolSection> sections;
+    uint32_t textEnd{};
+};
+
+DolLayout ValidateDol(std::span<const uint8_t> dol, uint32_t bi2) {
     Require(dol.size() >= 0x100, "Truncated DOL header");
     const auto inProgram = [bi2](uint32_t address, uint32_t size) {
         const auto end = uint64_t(address) + size;
@@ -41,7 +46,7 @@ std::vector<DolSection> ValidateDol(std::span<const uint8_t> dol, uint32_t bi2) 
 
     const auto entry = Word(dol, 0xE0);
     bool executable = false;
-    std::vector<DolSection> sections;
+    DolLayout layout;
     // Each header array has seven text slots followed by eleven data slots.
     for (unsigned i = 0; i < 18; ++i) {
         const auto size = Word(dol, 0x90 + i * 4);
@@ -50,17 +55,20 @@ std::vector<DolSection> ValidateDol(std::span<const uint8_t> dol, uint32_t bi2) 
         const auto address = Word(dol, 0x48 + i * 4);
         Require(offset >= 0x100 && uint64_t(offset) + size <= dol.size(), "Invalid DOL file range");
         Require(inProgram(address, size), "Invalid DOL destination");
-        for (const auto& other : sections) {
+        for (const auto& other : layout.sections) {
             Require(uint64_t(offset) + size <= other.offset || uint64_t(other.offset) + other.size <= offset,
                     "Overlapping DOL file ranges");
             Require(address + size <= other.address || other.address + other.size <= address,
                     "Overlapping DOL destinations");
         }
-        if (i < 7 && address <= entry && uint64_t(entry) + 4 <= address + size) executable = true;
-        sections.push_back({offset, address, size});
+        if (i < 7) {
+            layout.textEnd = std::max(layout.textEnd, address + size);
+            if (address <= entry && uint64_t(entry) + 4 <= address + size) executable = true;
+        }
+        layout.sections.push_back({offset, address, size});
     }
     Require(entry == 0x80004050 && executable, "Invalid RK5E01 DOL entry");
-    return sections;
+    return layout;
 }
 
 void ValidateFst(const std::vector<uint8_t>& fst) {
@@ -136,7 +144,7 @@ BootLayout InitializeBootMemory(const BootData& b) {
     const auto fst = (Mem1End - uint32_t(fstCapacity)) & ~31u;
     const auto bi2 = fst - 0x2000;
     Require(ProtectedEnd <= bi2, "Boot metadata overlaps the reserved stack");
-    const auto sections = ValidateDol(b.dol, bi2);
+    const auto dol = ValidateDol(b.dol, bi2);
     const BootLayout layout{
         .entry = Word(b.dol, 0xE0), .arenaHi = bi2, .bi2 = bi2, .fst = fst,
         .titleId = uint64_t(Word(b.tmd, 0x18C)) << 32 | Word(b.tmd, 0x190)
@@ -145,7 +153,8 @@ BootLayout InitializeBootMemory(const BootData& b) {
     // Init supplies zero-filled banks on every load. The DOL BSS envelope
     // includes _sdata2, so never clear it after copying the sections.
     Memory::Init(RamConfig(Memory::kMem1Size, Mem2Size));
-    for (const auto& section : sections)
+    EnableDolDataWrites(dol.textEnd);
+    for (const auto& section : dol.sections)
         Copy(section.address, std::span(b.dol).subspan(section.offset, section.size));
     Copy(Memory::kMem1CachedBase, std::span(b.boot).first(32));
     Copy(bi2, b.bi2);

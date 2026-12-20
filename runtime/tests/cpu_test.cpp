@@ -2,6 +2,7 @@
 #include "guest_abi/guest_abi.h"
 #include "runtime/gx_fifo.h"
 #include "runtime/memory.h"
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
@@ -137,6 +138,42 @@ void TestRam() {
     Check(Memory::Read8(page + 15) == 0x55, "Failed Init replaced RAM");
 }
 
+void TestDeferredRam() {
+    using namespace key::runtime;
+    using namespace MemoryInline;
+    constexpr auto p = kPageSize;
+    Memory::Init(RamConfig(3*p, p+6));
+    EnableDolDataWrites(0x80000400);
+    Check(g_fullReadablePageBias[0x800] && !g_fullWritablePageBias[0x800] &&
+          g_fullWritablePageBias[0x801] && !g_fullReadablePageBias[0x802] &&
+          !g_fullReadablePageBias[0x900], "Bad DOL text or short page bias");
+    unsigned calls = 0;
+    auto fill = [&](uint8_t byte) {
+        return [&,byte](std::span<uint8_t> dst) { ++calls; std::ranges::fill(dst, byte); };
+    };
+    DeferRamWrite(p, 64, fill(1));
+    DeferRamWrite(p, 64, fill(2));
+    DeferRamWrite(p, 32, fill(3));
+    Check(Memory::Contains(p, 64) && !GetPointerFast(p, 1) && !GetPointerFast(0x80000000+p-1, 8) &&
+          !g_fullWritablePageBias[0xC01] && !Memory::Read8(p+64) && !calls, "Early or bypassed writeback");
+    Check(Memory::Read64(0xC0000000+p-1) == 0x0003030303030303ull && calls == 2 &&
+          Memory::Read8(p+32) == 2 && g_fullWritablePageBias[0xC01], "Alias overlap or page restoration");
+    DeferRamWrite(p, 64, fill(4));
+    WriteStack32(0x80000000+p, 0x11223344);
+    Check(Memory::Read64(p) == 0x1122334404040404ull, "Stack store overwritten by delayed copy");
+    DeferRamWrite(0x10000000, 64, fill(5));
+    FlatZero32(0xD0000001);
+    Check(Memory::Read32(0x90000000) == 0 && Memory::Read8(0x10000020) == 5, "dcbz lost");
+    DeferRamWrite(0x10000000, 64, fill(6));
+    Check(*ResolveGuestRam(0x90000000, 1) == 6 && calls == 5, "FIFO read missed deferred copy");
+    Throws<std::invalid_argument>([&]{ DeferRamWrite(3*p-1, 2, fill(7)); }, "Invalid");
+    DeferRamWrite(p, 32, fill(8));
+    Memory::Init(64);
+    Check(!g_deferredReadCoveredPages[0x801] && !g_fullPageBias[0x800] &&
+          !g_fullWritablePageBias[1] && calls == 5, "Init retained pending RAM state");
+    Throws<Memory::AccessViolation>([]{ Memory::Read64(63); }, "Unmapped");
+}
+
 void TestDevices() {
     constexpr uint32_t cp = 0xCC000000, pe = 0xCC001000, pi = 0xCC00300C, pipe = 0xCC008000;
     auto& fifo = key::runtime::GraphicsFifo();
@@ -182,6 +219,7 @@ int main() {
     try {
         TestRam();
         TestCpu();
+        TestDeferredRam();
         TestDevices();
         std::cout << "WiiCompiled guest dispatch, RAM, MMIO and gather passed\n";
     } catch (const std::exception& e) {

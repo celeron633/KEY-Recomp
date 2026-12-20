@@ -8,8 +8,7 @@
 #include <format>
 
 namespace MemoryInline {
-// The checked host uses bounded page entries. Biases and sparse tables stay
-// empty until executable and deferred pages have a host implementation.
+// The checked host only publishes biases for contiguous ordinary RAM.
 PageEntry g_pageTable[kPageCount]{};
 uintptr_t g_fullPageBias[kPageCount]{};
 uintptr_t g_fullReadablePageBias[kPageCount]{};
@@ -22,7 +21,14 @@ std::atomic<uint8_t> g_executableWriteGuardPages[kExecutableWriteGuardPageCount]
 }
 
 namespace {
+struct PendingWrite {
+    uint32_t address, end;
+    uint8_t* destination;
+    std::function<void(std::span<uint8_t>)> produce;
+};
 struct Ram {
+    uint32_t textEnd{};
+    std::vector<PendingWrite> pending;
     std::array<std::vector<uint8_t>, 2> banks;
     std::vector<Memory::RegionConfig> views;
 };
@@ -40,15 +46,66 @@ unsigned Bank(uint32_t base) {
     }
 }
 
-uint8_t* Resolve(uint32_t address, size_t length) noexcept {
+void UpdatePages() {
+    using namespace MemoryInline;
+    for (const auto& view : ram.views) {
+        const auto bank = Bank(view.baseAddress);
+        auto* data = ram.banks[bank].data();
+        for (size_t offset = 0; offset < view.sizeBytes; offset += kPageSize) {
+            const auto limit = std::min<size_t>(kPageSize, view.sizeBytes - offset);
+            const auto address = view.baseAddress + offset;
+            const auto page = address >> kPageShift;
+            g_deferredReadCoveredPages[page] = 0;
+            g_fullPageBias[page] = g_fullReadablePageBias[page] = g_fullWritablePageBias[page] = 0;
+            g_pageTable[page] = {data + offset, uint32_t(limit)};
+            // An unaligned scalar starting on the last byte can extend into
+            // the next page. Keep the bounded path at each alias's end.
+            if (view.sizeBytes - offset >= kPageSize + kMaxFastScalarSize - 1) {
+                const auto bias = reinterpret_cast<uintptr_t>(data + offset) - address + 1;
+                g_fullPageBias[page] = g_fullReadablePageBias[page] = bias;
+                if (ram.textEnd && (bank || Memory::kMem1CachedBase + offset >= ram.textEnd))
+                    g_fullWritablePageBias[page] = bias;
+            }
+        }
+    }
+    // Block all aliases, including direct stack pointers. A scalar starting
+    // on the preceding page may straddle the first protected byte.
+    for (const auto& write : ram.pending) {
+        for (const auto& view : ram.views) {
+            const auto base = view.baseAddress & 0x3FFFFFFFu;
+            if (write.address < base || write.end - base > view.sizeBytes) continue;
+            const auto first = (view.baseAddress + (write.address - base)) >> kPageShift;
+            const auto last = (view.baseAddress + (write.end - 1 - base)) >> kPageShift;
+            if (write.address - base >= kPageSize)
+                g_fullPageBias[first-1] = g_fullReadablePageBias[first-1] = 0;
+            for (auto page = first; page <= last; ++page) {
+                g_pageTable[page] = {};
+                g_fullPageBias[page] = g_fullReadablePageBias[page] = g_fullWritablePageBias[page] = 0;
+                g_deferredReadCoveredPages[page] = 1;
+            }
+        }
+    }
+}
+
+void FlushWrites() {
+    // Preserve FIFO order even for partially overlapping full/half copies.
+    for (const auto& write : ram.pending)
+        write.produce({write.destination, write.end - write.address});
+    ram.pending.clear();
+    UpdatePages();
+}
+
+uint8_t* Resolve(uint32_t address, size_t length, bool access = true) {
     if (!length) return nullptr;
     if (auto* ptr = MemoryInline::GetPointerFast(address, length)) return ptr;
     // An access may straddle two pages but must fit a single alias.
     for (const auto& view : ram.views) {
         if (address < view.baseAddress) continue;
         const size_t offset = address - view.baseAddress;
-        if (offset < view.sizeBytes && length <= view.sizeBytes - offset)
+        if (offset < view.sizeBytes && length <= view.sizeBytes - offset) {
+            if (access) MemoryInline::ResolveDeferredReads(address, length);
             return ram.banks[Bank(view.baseAddress)].data() + offset;
+        }
     }
     return nullptr;
 }
@@ -81,7 +138,27 @@ Memory::Config RamConfig(size_t mem1, size_t mem2) {
     return config;
 }
 
-uint8_t* ResolveGuestRam(uint32_t address, uint32_t length) noexcept {
+void EnableDolDataWrites(uint32_t textEnd) {
+    if (textEnd <= Memory::kMem1CachedBase || textEnd > Memory::kMem1CachedBase + Memory::kMem1Size)
+        throw std::invalid_argument("Invalid DOL text limit");
+    ram.textEnd = textEnd;
+    UpdatePages();
+}
+
+void DeferRamWrite(uint32_t physical, uint32_t length,
+                   std::function<void(std::span<uint8_t>)> produce) {
+    auto* dst = Resolve(physical, length, false);
+    if (physical >= 0x14000000 || !dst || !produce)
+        throw std::invalid_argument("Invalid deferred RAM write");
+    const auto end = physical + length;
+    // A complete replacement makes the previous snapshot unnecessary.
+    std::erase_if(ram.pending, [&](const auto& w) { return physical <= w.address && w.end <= end; });
+    if (ram.pending.size() >= 8) FlushWrites();
+    ram.pending.push_back({physical, end, dst, std::move(produce)});
+    UpdatePages();
+}
+
+uint8_t* ResolveGuestRam(uint32_t address, uint32_t length) {
     return Resolve(address, length);
 }
 }
@@ -107,17 +184,15 @@ void Memory::Init(const Config& config) {
     }
     Reset();
     ram = std::move(next);
-    for (const auto& view : ram.views) {
-        auto* data = ram.banks[Bank(view.baseAddress)].data();
-        for (size_t offset = 0; offset < view.sizeBytes; offset += kPageSize) {
-            const auto limit = std::min<size_t>(kPageSize, view.sizeBytes - offset);
-            g_pageTable[(view.baseAddress + offset) >> kPageShift] = {data + offset, uint32_t(limit)};
-        }
-    }
+    UpdatePages();
 }
 
 void Memory::Reset() {
     std::ranges::fill(MemoryInline::g_pageTable, MemoryInline::PageEntry{});
+    std::ranges::fill(MemoryInline::g_fullPageBias, 0);
+    std::ranges::fill(MemoryInline::g_fullReadablePageBias, 0);
+    std::ranges::fill(MemoryInline::g_fullWritablePageBias, 0);
+    std::ranges::fill(MemoryInline::g_deferredReadCoveredPages, 0);
     ram = {};
 }
 
@@ -128,7 +203,7 @@ Memory::AccessViolation::AccessViolation(uint32_t address, size_t length, std::s
           address, length, RecompMod::g_currentTranslatedExecutionAddress)),
       address_(address), length_(length), reason_(reason) {}
 
-bool Memory::Contains(uint32_t address, size_t length) { return Resolve(address, length) != nullptr; }
+bool Memory::Contains(uint32_t address, size_t length) { return Resolve(address, length, false) != nullptr; }
 uint8_t* Memory::GetPointer(uint32_t address) { return GetPointer(address, 1); }
 uint8_t* Memory::GetPointer(uint32_t address, size_t length) {
     if (auto* data = Resolve(address, length)) return data;
@@ -214,7 +289,12 @@ double ReadResolvedFallbackFloat64(uint32_t a) { return Memory::ReadFloat64(a); 
 void WriteResolvedFallbackFloat32(uint32_t a, double v) { Memory::WriteFloat32(a, v); }
 void WriteResolvedFallbackFloat64(uint32_t a, double v) { Memory::WriteFloat64(a, v); }
 
-bool ResolveDeferredReads(uint32_t, size_t) {
-    throw std::logic_error("Deferred guest reads are not supported");
+bool ResolveDeferredReads(uint32_t address, size_t length) {
+    const auto physical = address & 0x3FFFFFFFu;
+    if (!length || !std::ranges::any_of(ram.pending, [&](const auto& w) {
+            return physical < w.end && (physical >= w.address || length > w.address - physical);
+        })) return false;
+    FlushWrites();
+    return true;
 }
 }

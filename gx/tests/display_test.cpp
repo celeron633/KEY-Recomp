@@ -24,6 +24,75 @@ void TestTextures() {
           "CMPR selector order or interpolation");
 }
 
+void TestDeferredCopies(std::span<const uint8_t> setup, std::span<const uint8_t> quad) {
+    D3D11Renderer renderer(16, 16, Adapter::Warp);
+    std::vector<uint8_t> ram(1024);
+    Display::Writeback pending;
+    bool presented = false;
+    unsigned reads = 0;
+    Display display(renderer, {
+        .read = [&](uint32_t at, uint32_t size) -> std::span<const uint8_t> {
+            Check(!pending && at == 0x100 && size == ram.size(), "Unexpected RAM read");
+            ++reads;
+            return ram;
+        },
+        .copy = [&](const auto&, auto pixels) { presented = pixels.empty(); },
+        .defer = [&](uint32_t at, uint32_t size, bool xfb, Display::Writeback write) {
+            Check(!pending && at == 0x100 && (xfb ? size == 512 : size == ram.size()), "Wrong copy range");
+            pending = std::move(write);
+            return true;
+        }
+    });
+    CommandProcessor cp({}, [&](auto bytes, const auto& layout) { display.Submit(bytes, layout); });
+    auto bp = [&](uint8_t reg, uint32_t v) {
+        display.Submit(std::array<uint8_t,5>{0x61,reg,uint8_t(v>>16),uint8_t(v>>8),uint8_t(v)}, {});
+    };
+    // Set up the same projection and texture coordinates as the direct quad.
+    cp.Feed(setup);
+    bp(0x4A,0x3C0F); bp(0x4B,8); bp(0x4D,8); bp(0x88,0x603C0F);
+    renderer.Clear({0,1,0,0});
+    bp(0x52,0x10863);
+    cp.Feed(quad);
+    const auto green = renderer.ReadRgba8();
+    Check(!reads && green[1] == 255 && green[3] == 255, "Direct opaque snapshot or clear order");
+    pending(ram);
+    pending = {};
+    Check(ram[0] == 255 && ram[32] == 255, "Wrong full tile writeback");
+    // A CPU store after materialization must supersede the GPU copy.
+    for (unsigned i = 0; i < 16; ++i) {
+        ram[2*i+1] = 255;
+        ram[2*i+32] = 0;
+    }
+    cp.Feed(quad);
+    const auto frame = renderer.ReadRgba8();
+    Check(reads == 1 && frame[0] == 255 && frame[1] == 0, "Stale resident texture");
+
+    // Exercise nonuniform 2x2 blocks, including ties on the triangle edge.
+    std::vector<uint8_t> tri{0x90,0,3};
+    const auto vertex = [&](float x, float y) {
+        for (float f : {x,y}) {
+            const auto u = std::bit_cast<uint32_t>(f);
+            for (int s = 24; s >= 0; s -= 8) tri.push_back(u >> s);
+        }
+        tri.insert(tri.end(), {1,3,255,0});
+    };
+    vertex(-1,1); vertex(1,1); vertex(-1,-1);
+    renderer.Submit(tri, {0x2200,0,0x16008});
+    const auto original = renderer.ReadRgba8();
+    ram.resize(256);
+    bp(0x4D,4); bp(0x52,0x10263);
+    pending(ram);
+    pending = {};
+    std::vector<uint8_t> expected(256);
+    TextureCopy{0x100,6,0,0,16,16,8,8,128,128,2,256}.WriteColor(original,16,16,false,expected);
+    Check(ram == expected, "Half snapshot differs from synchronous averaging");
+    bp(0x4D,1); bp(0x4E,256); bp(0x52,0x4803);
+    ram.resize(512);
+    pending(ram);
+    Check(presented && display.TakeLastFrame() == original &&
+          ram == EncodeLinearXfb({0x100,16,16,32,512},original), "Deferred XFB or last frame");
+}
+
 void TestDisplay() {
     D3D11Renderer renderer(16, 16, Adapter::Warp);
     std::array<uint8_t,64> texture{};
@@ -67,6 +136,7 @@ void TestDisplay() {
     auto xf = [&](uint32_t reg, uint32_t v) { stream.push_back(0x10); word(reg); word(v); };
     auto reg = [&](uint8_t r, uint32_t v) { stream.insert(stream.end(), {8, r}); word(v); };
     bp(0x48001200); bp(0xFE00000F); bp(0x48000004); bp(0x45000002);
+    const auto setupStart = stream.size();
     bp(0x00000011); bp(0x4100F4BD); bp(0x280003C0);
     bp(0xF33F0000); bp(0x2100F00F);
     xf(0x101A, std::bit_cast<uint32_t>(8.f)); xf(0x101B, std::bit_cast<uint32_t>(-8.f));
@@ -83,6 +153,7 @@ void TestDisplay() {
             word(std::bit_cast<uint32_t>(value));
     }
     const std::vector<uint8_t> quad(stream.begin()+drawStart,stream.end());
+    TestDeferredCopies(std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
     bp(0x4A003C0F); bp(0x4B000010); bp(0x4D000001); bp(0x4E000100); bp(0x52004803);
     cp.Feed(stream);
     Check(copies == 1 && token && finish && cp.Stats().draws == 1, "PE events or quad count");
@@ -323,6 +394,13 @@ void TestDisplay() {
     const auto quadrants = renderer.ReadRgba8();
     Check(quadrants[68] == 255 && quadrants[101] == 255 &&
           quadrants[582] == 255 && quadrants[612] == 255, "Streamed vertex offsets, wrap or growth");
+    // The last triangle should be rejected despite an otherwise identical state.
+    triangle(-1,1,1,3);
+    triangle(-1,1,2,3);
+    state.tev.alphaTest = 0;
+    triangle(-1,1,0,3);
+    const auto ordered = renderer.ReadRgba8();
+    Check(!ordered[68] && !ordered[69] && ordered[70] == 255, "Batch order or TEV boundary");
 }
 }
 
