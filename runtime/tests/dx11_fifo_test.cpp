@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "KEYRuntime/gx_fifo.h"
+#include "KEYRuntime/gx_capture.h"
 #include "guest_abi/gx_fifo.h"
 #include "KEYGX/d3d11_renderer.h"
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string_view>
 
@@ -16,22 +19,17 @@ void Check(bool ok, const char* reason) {
     if (!ok) throw std::runtime_error(reason);
 }
 
-void Run(KEYGX::Adapter adapter) {
-    constexpr unsigned width = 65, height = 63;
-    KEYGX::D3D11Renderer renderer(width, height, adapter);
+constexpr unsigned width = 65, height = 63;
+
+void Run(KEYGX::D3D11Renderer& renderer, bool injectBp, bool save) {
     const auto submit = [&](auto packet, const auto& layout) { renderer.Submit(packet, layout); };
-    std::vector<uint8_t> capture;
-    KEYGX::CommandProcessor cp([](uint32_t address, uint32_t size) -> std::span<const uint8_t> {
-        if (auto* data = Resolve(address, size)) return {data,size};
-        return {};
-    }, [&](auto packet, const auto& layout) {
-        submit(packet, layout);
-        capture.insert(capture.end(), packet.begin(), packet.end());
-    });
+    std::stringstream capture;
+    KEYRuntime::GxRecorder recorder(capture, Resolve, submit);
+    const auto& cp = recorder.Processor();
     auto& fifo = KEYRuntime::GraphicsFifo();
     fifo.Reset();
     fifo.SetWritePipeAddress(0x0C008000);
-    fifo.Configure(Resolve, [&](auto bytes) { cp.Feed(bytes); });
+    fifo.Configure(Resolve, [&](auto bytes) { recorder.Feed(bytes); });
     // One 64-byte ring and a separate 32-byte display list containing VCD/VAT writes.
     fifo.Write16(0xCC000024, 32);
     fifo.Write32(0xCC003010, 32);
@@ -49,11 +47,28 @@ void Run(KEYGX::Adapter adapter) {
     }
     Check(fifo.ConsumedBursts() == 1 && cp.Stream().PendingBytes() == 23 && cp.Stats().draws == 0,
           "Draw must wait for the second burst");
-    const std::array<uint8_t,16> padding{};
-    GX_HLE_FIFO_WriteBurst(padding.data(), static_cast<uint32_t>(padding.size()));
-    Check(fifo.ConsumedBursts() == 2 && cp.Stream().PendingBytes() == 0 &&
-          cp.Stream().DisplayLists() == 1 && cp.Stats().cp[0x50] == 1 &&
-          cp.Stats().draws == 1 && cp.Stats().vertices == 3 && cp.Stats().bytes == 87,
+    std::array<uint8_t,16> padding{};
+    if (injectBp) padding = {0x61,0x52,0,0,0};
+    std::string failure;
+    try {
+        GX_HLE_FIFO_WriteBurst(padding.data(), static_cast<uint32_t>(padding.size()));
+        recorder.Finish();
+    } catch (const std::runtime_error& error) {
+        if (!injectBp) throw;
+        failure = error.what();
+    }
+    // Two CP writes and 20 NOPs in the list, then the draw and optional BP.
+    if (injectBp) {
+        Check(failure == "GX burst #2: command #24 opcode 0x61: Unsupported KEYGX DX11 packet 0x61",
+              "Unsupported BP was not captured at command #24");
+        Check(fifo.ConsumedBursts() == 1 && cp.Stats().bp[0x52] == 0,
+              "Failed BP or burst was counted as completed");
+    } else {
+        Check(fifo.ConsumedBursts() == 2 && cp.Stream().PendingBytes() == 0 && cp.Stats().bytes == 87,
+              "Incomplete triangle capture");
+    }
+    Check(cp.Stream().DisplayLists() == 1 && cp.Stats().cp[0x50] == 1 &&
+          cp.Stats().draws == 1 && cp.Stats().vertices == 3,
           "Wrong packet boundaries or counters");
     fifo.Reset();
     const auto pixels = renderer.ReadRgba8();
@@ -62,27 +77,50 @@ void Run(KEYGX::Adapter adapter) {
     Check(std::equal(orange,orange+4,pixels.begin()+center), "Triangle center color mismatch");
     Check(std::equal(blue,blue+4,pixels.begin()), "Clear color mismatch");
 
-    // Replay expanded packets without a runtime, guest RAM or the original chunk boundaries.
+    if (save) {
+        std::filesystem::create_directories("captures");
+        std::ofstream file(injectBp ? "captures/bp.keyfifo" : "captures/triangle.keyfifo", std::ios::binary);
+        file << capture.view();
+        file.close();
+        Check(bool(file), "Could not save synthetic capture");
+    }
     ram.fill(0);
     renderer.Clear({0,0,1,1});
-    KEYGX::CommandProcessor replay({}, submit);
-    for (auto byte : capture) replay.Feed({&byte,1});
-    Check(replay.Stream().PendingBytes() == 0 && replay.Stats().draws == 1 &&
-          renderer.ReadRgba8() == pixels, "Expanded replay differs from original frame");
-    bool rejected = false;
+    std::string replayFailure;
     try {
-        constexpr uint8_t bp[]{0x61,0x52,0,0,0};
-        replay.Feed(bp);
-    } catch (const std::runtime_error&) { rejected = true; }
-    Check(rejected, "Unsupported BP command was silently accepted");
-    std::cout << "2 bursts, 1 list, 1 triangle, 65x63 RGBA8 replay matched\n";
+        const auto stats = KEYRuntime::ReplayGxCapture(capture, submit);
+        Check(stats.draws == 1 && stats.bytes == cp.Stats().bytes, "Replay counters differ");
+    } catch (const std::runtime_error& error) {
+        if (!injectBp) throw;
+        replayFailure = error.what();
+    }
+    Check(replayFailure == failure, "Replay failed at a different command");
+    Check(renderer.ReadRgba8() == pixels, "Replay differs from original frame");
+    if (injectBp) std::cout << "Reproduced " << failure << '\n';
+    else std::cout << "2 bursts, 1 list, 1 triangle, 65x63 RGBA8 replay matched\n";
 }
 }
 
 int main(int argc, char** argv) {
     try {
-        bool hardware = argc == 2 && std::string_view(argv[1]) == "--hardware";
-        Run(hardware ? KEYGX::Adapter::Hardware : KEYGX::Adapter::Warp);
+        int arg = 1;
+        const bool hardware = arg < argc && std::string_view(argv[arg]) == "--hardware";
+        if (hardware) ++arg;
+        KEYGX::D3D11Renderer renderer(width, height, hardware ? KEYGX::Adapter::Hardware : KEYGX::Adapter::Warp);
+        if (arg + 2 == argc && std::string_view(argv[arg]) == "--replay") {
+            std::ifstream input(argv[arg+1], std::ios::binary);
+            Check(bool(input), "Cannot open GX capture");
+            renderer.Clear({0,0,1,1});
+            const auto stats = KEYRuntime::ReplayGxCapture(input, [&](auto packet, const auto& layout) {
+                renderer.Submit(packet, layout);
+            });
+            std::cout << "Replayed " << stats.bytes << " expanded bytes, " << stats.draws << " draws\n";
+            return 0;
+        }
+        const bool save = arg + 1 == argc && std::string_view(argv[arg]) == "--capture";
+        Check(save || arg == argc, "Usage: keyruntime_dx11_test [--hardware] [--capture | --replay FILE]");
+        Run(renderer, false, save);
+        Run(renderer, true, save);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
