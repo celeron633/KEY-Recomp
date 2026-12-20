@@ -24,9 +24,12 @@
 | FIFO 环形队列、断点和中断 | [runtime/src/gx_fifo.cpp](../../runtime/src/gx_fifo.cpp) |
 | 报错现场、符号化和调用栈 | [crash_report.cpp](../../runtime/src/crash_report.cpp) 和 [运行时错误报告](../testing/README.md#运行时错误报告) |
 | 原始数据块、内存快照、展开命令和失败定位 | [runtime/src/gx_capture.cpp](../../runtime/src/gx_capture.cpp) 的 `GxRecorder` 与 `ReplayGxCapture` |
-| 半包、显示列表和顶点步长 | [gx/src/gx_stream.cpp](../../gx/src/gx_stream.cpp) → [gx/src/command_processor.cpp](../../gx/src/command_processor.cpp) |
-| 游戏绘制状态与 DX11 | [display.cpp](../../gx/src/display.cpp) 和 [d3d11_renderer.cpp](../../gx/src/d3d11_renderer.cpp) |
-| 帧缓冲复制参数和颜色转换 | [gx/src/xfb.cpp](../../gx/src/xfb.cpp) |
+| 半包、显示列表和顶点步长 | [gx/src/fifo/gx_stream.cpp](../../gx/src/fifo/gx_stream.cpp) → [gx/src/fifo/command_processor.cpp](../../gx/src/fifo/command_processor.cpp) |
+| 位置矩阵上传与回退 | [SDK 入口](../../runtime/native/pos_matrix.cpp) → [FIFO 写入](../../runtime/src/pos_matrix.cpp) |
+| BP、CP、XF 状态与纹理缓存 | [display.cpp](../../gx/src/display/display.cpp) 和 [纹理解码](../../gx/src/display/texture.cpp) |
+| 顶点属性、光照、投影及纹理坐标 | [draw.cpp](../../gx/src/display/draw.cpp) |
+| DX11 资源、合批和着色器 | [d3d11_renderer.cpp](../../gx/src/dx11/d3d11_renderer.cpp) 和 [shader_source.h](../../gx/src/dx11/shader_source.h) |
+| 帧缓冲复制参数和颜色转换 | [gx/src/display/xfb.cpp](../../gx/src/display/xfb.cpp) |
 
 ## 提交约定
 

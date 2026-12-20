@@ -1,6 +1,6 @@
 # 测试
 
-先运行[一键构建](../build/README.md)。自动测试使用合成数据，27 项均应通过。
+先运行[一键构建](../build/README.md)。自动测试使用合成数据，27 项均应通过。游戏性能另见 [Deep-Dive Deep 记录与复测](deep-dive-deep.md)及[帧耗时对照](performance.md)。
 
 | CTest | 检查内容 |
 | --- | --- |

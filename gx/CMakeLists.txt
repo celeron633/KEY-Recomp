@@ -6,8 +6,14 @@ endif()
 if(PROJECT_IS_TOP_LEVEL)
     include(CTest)
 endif()
-add_library(gx STATIC src/gx_stream.cpp src/xfb.cpp src/command_processor.cpp
-    src/d3d11_renderer.cpp src/display.cpp src/texture.cpp)
+add_library(gx STATIC
+    src/fifo/gx_stream.cpp
+    src/fifo/command_processor.cpp
+    src/display/display.cpp
+    src/display/draw.cpp
+    src/display/texture.cpp
+    src/display/xfb.cpp
+    src/dx11/d3d11_renderer.cpp)
 target_link_libraries(gx PRIVATE d3d11 dxgi d3dcompiler)
 target_compile_definitions(gx PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_features(gx PUBLIC cxx_std_20)
