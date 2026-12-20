@@ -1,0 +1,48 @@
+# 开发指南
+
+从仓库根目录工作。修改前用 `git status -sb` 确认工作区状态，查看[项目约定](../../AGENTS.md)和对应模块的说明（[runtime](../../runtime/AGENTS.md)、[gx](../../gx/AGENTS.md)、[docs](../AGENTS.md)）。
+
+- 日常开发用[一键验证](../build/README.md#一键验证)，合成测试无需游戏文件。
+- 需要观察游戏行为时，按[本地游戏构建](../build/README.md#本地游戏构建)准备输入，再按[启动验收](../testing/README.md#本地游戏启动)核对窗口和离屏读回。已验证范围和后续任务见[路线图](../roadmap/README.md)。
+
+## 代码入口
+
+沿游戏启动路径阅读时，从 [`Run`](../../runtime/game/main.cpp) 开始。它在装载 DOL 和配置设备后，将 FIFO 消费端接到 `gx::CommandProcessor`，再调用游戏入口。只想跟踪一次绘制时，可以从[合成绘制测试](../../runtime/tests/dx11_fifo_test.cpp)的 `Run` 开始。它用 256 字节模拟内存串起 CPU、FIFO 和渲染器。
+
+| 想查什么 | 从哪里读 |
+| --- | --- |
+| 合成指令、翻译和生成文件清单 | [Program.cs](../../runtime/tests/translation/Program.cs) 和 [CMakeLists.txt](../../runtime/tests/translation/CMakeLists.txt) |
+| CPU 上下文、注册表、间接分发和 SPR | [runtime/src/cpu.cpp](../../runtime/src/cpu.cpp) 和 [runtime/tests/cpu_test.cpp](../../runtime/tests/cpu_test.cpp) |
+| 游戏构建、入口和设备初始化 | [translate.cmake](../../runtime/game/translate.cmake) 和 [main.cpp](../../runtime/game/main.cpp) |
+| 中断、原生入口和线程栈 | [interrupts.cpp](../../runtime/src/devices/interrupts.cpp)、[native](../../runtime/native/) 和 [continuations.cpp](../../runtime/src/threading/continuations.cpp) |
+| Wii Remote 探测、报告和回调 | [WPAD 原生入口](../../runtime/native/devices/wpad.cpp) → [设备实现](../../runtime/src/devices/wpad.cpp) → [合成测试](../../runtime/tests/devices/wpad_test.cpp) |
+| 光盘、IOS 和存档 | [disc.cpp](../../runtime/src/services/disc.cpp)、[ios_service.cpp](../../runtime/src/services/ios_service.cpp) 和 [nand.cpp](../../runtime/src/services/nand.cpp) |
+| 启动寄存器、时基、FPSCR 和量化访存 | [startup_test.cpp](../../runtime/tests/startup_test.cpp)、[ppc_helpers.cpp](../../runtime/src/ppc_helpers.cpp) 和 [ppc_quantized.cpp](../../runtime/src/ppc_quantized.cpp) |
+| 内存别名、越界和 MMIO 分流 | [runtime/src/memory.cpp](../../runtime/src/memory.cpp) |
+| DOL 段、低内存和重置后装载 | [boot_memory.cpp](../../runtime/src/boot_memory.cpp) 和 [boot_memory_test.cpp](../../runtime/tests/boot_memory_test.cpp) |
+| 翻译代码调用的六个写入函数 | [WiiCompiled 声明](../../third_party/wiicompiled/runtime/include/guest_abi/gx_fifo.h) → [runtime/src/gx_bridge.cpp](../../runtime/src/gx_bridge.cpp) |
+| FIFO 环形队列、断点和中断 | [runtime/src/gx_fifo.cpp](../../runtime/src/gx_fifo.cpp) |
+| 原始数据块、内存快照、展开命令和失败定位 | [runtime/src/gx_capture.cpp](../../runtime/src/gx_capture.cpp) 的 `GxRecorder` 与 `ReplayGxCapture` |
+| 半包、显示列表和顶点步长 | [gx/src/gx_stream.cpp](../../gx/src/gx_stream.cpp) → [gx/src/command_processor.cpp](../../gx/src/command_processor.cpp) |
+| 游戏绘制状态与 DX11 | [display.cpp](../../gx/src/display.cpp) 和 [d3d11_renderer.cpp](../../gx/src/d3d11_renderer.cpp) |
+| 帧缓冲复制参数和颜色转换 | [gx/src/xfb.cpp](../../gx/src/xfb.cpp) |
+
+## 提交约定
+
+项目提交采用 Conventional Commits。标题写成 `type(scope): 简述`，范围可省略。常用类型有 `feat`、`fix`、`refactor`、`test`、`docs`、`build` 和 `chore`。破坏性改动在冒号前加 `!`。通常用两三行说清改动和目的，标题和正文间空一行。
+
+```text
+fix(gx): reject truncated display lists
+
+Stop decoding before the list reads into the parent FIFO.
+```
+
+关键问题随代码更新对应文档。设计取舍写入[架构](../architecture/README.md)，复现输入和通过条件写入[测试](../testing/README.md)，待解决的问题写入[路线图](../roadmap/README.md)。
+
+新检出后，在仓库根目录运行以下命令启用[提交检查](../../.githooks/commit-msg)。该设置只影响当前仓库。钩子检查标题、正文分隔和篇幅，标题与正文合计最多三行非空文本。
+
+```powershell
+git config --local core.hooksPath .githooks
+```
+
+游戏文件、翻译产物、存档、抓帧和本地配置分别放在 `disc/`、`generated/`、`saves/`、`captures/` 和 `local/`，这些目录由[根目录忽略规则](../../.gitignore)排除。
