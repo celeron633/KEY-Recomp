@@ -14,6 +14,15 @@
         "CMAKE_BUILD_TYPE": "Release",
         "BUILD_TESTING": "ON"
       }
+    },
+    {
+      "name": "game",
+      "inherits": "windows",
+      "binaryDir": "${sourceDir}/build/rk5",
+      "cacheVariables": {
+        "BUILD_TESTING": "OFF",
+        "KEY_BUILD_GAME": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -21,6 +30,14 @@
       "name": "release",
       "configurePreset": "windows",
       "jobs": 4
+    },
+    {
+      "name": "game",
+      "configurePreset": "game",
+      "targets": [
+        "key_recomp"
+      ],
+      "jobs": 8
     }
   ],
   "testPresets": [
@@ -51,6 +68,19 @@
         {
           "type": "test",
           "name": "release"
+        }
+      ]
+    },
+    {
+      "name": "game",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "game"
+        },
+        {
+          "type": "build",
+          "name": "game"
         }
       ]
     }

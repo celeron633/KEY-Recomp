@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "runtime/memory.h"
-#include "runtime/gx_fifo.h"
+#include "runtime/devices/interrupts.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -141,14 +141,14 @@ uint8_t Read8Slow(uint32_t a) { return ReadRam<uint8_t>(a); }
 
 uint16_t Read16Slow(uint32_t a) {
     uint16_t value;
-    if (key::runtime::GraphicsFifo().Read16(a, value) || key::runtime::Pixels().Read16(a, value))
+    if (IsMmioAddress(a) && key::runtime::MmioRead16(a, value))
         return value;
     return ReadRam<uint16_t>(a);
 }
 
 uint32_t Read32Slow(uint32_t a) {
     uint32_t value;
-    if (key::runtime::GraphicsFifo().Read32(a, value)) return value;
+    if (IsMmioAddress(a) && key::runtime::MmioRead32(a, value)) return value;
     return ReadRam<uint32_t>(a);
 }
 
@@ -163,13 +163,13 @@ void Write8Slow(uint32_t a, uint8_t v) {
 
 void Write16Slow(uint32_t a, uint16_t v) {
     if (IsGpuFifoAddress(a)) return GX_HLE_FIFO_Write16(v);
-    if (key::runtime::GraphicsFifo().Write16(a, v) || key::runtime::Pixels().Write16(a, v)) return;
+    if (IsMmioAddress(a) && key::runtime::MmioWrite16(a, v)) return;
     WriteRam(a, v);
 }
 
 void Write32Slow(uint32_t a, uint32_t v) {
     if (IsGpuFifoAddress(a)) return GX_HLE_FIFO_Write32(v);
-    if (key::runtime::GraphicsFifo().Write32(a, v)) return;
+    if (IsMmioAddress(a) && key::runtime::MmioWrite32(a, v)) return;
     WriteRam(a, v);
 }
 

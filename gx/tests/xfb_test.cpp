@@ -54,6 +54,10 @@ int main() {
             tiled[at + 1] = colors[y][0]; tiled[at + 32] = colors[y][1]; tiled[at + 33] = colors[y][2];
         }
         const auto encoded = key::gx::EncodeXfb(copy, tiled);
+        std::vector<uint8_t> linear;
+        for (auto rgb : colors) for (unsigned x = 0; x < 6; ++x)
+            linear.insert(linear.end(), {rgb[0], rgb[1], rgb[2], 255});
+        Check(key::gx::EncodeLinearXfb(copy, linear) == encoded, "Linear and tiled XFB conversion differ");
         Check(encoded.size() == 60, "XFB extent excludes tiled padding");
         for (unsigned y = 0; y < 5; ++y) for (unsigned x = 0; x < 6; x += 2)
             Check(std::equal(expected[y].begin(), expected[y].end(), encoded.begin() + y*12 + x*2),

@@ -1,12 +1,17 @@
 # 测试
 
-先运行[一键构建](../build/README.md)。自动测试使用合成数据，10 项均应通过。
+先运行[一键构建](../build/README.md)。自动测试使用合成数据，26 项均应通过。
 
 | CTest | 检查内容 |
 | --- | --- |
-| runtime.cpu | 嵌套分发、寄存器和浮点环境恢复、RAM 别名、跨页边界、MMIO 宽度和写管道 |
+| runtime.cpu | 嵌套分发、原生入口回退、寄存器和浮点环境恢复、RAM 别名、跨页边界、MMIO 宽度和写管道 |
 | runtime.boot_memory | DOL 逐段装载、低内存与 IOS56 布局、非法输入拒绝、重置后再装载 |
 | runtime.startup | 三段翻译入口及直接 ABI 调用覆盖启动阶段的 13 个主机符号、SPR、时基回绕和量化访存 |
+| runtime.clock、runtime.audio_dma、runtime.ax_mailbox、runtime.dsp_boot | Hollywood 时钟写掩码、音频 DMA、AX 消息和截断列表、DSP 初始化与任务上传 |
+| runtime.ave_gpio、runtime.video_si、runtime.interrupts、runtime.exi_dma、runtime.ipl | AV 编码器应答、VI 扫描、SI 端口、PI 掩码、EXI 传输与 SRAM |
+| runtime.wpad | 未连接状态、回调交换、采样缓冲和越界保护 |
+| runtime.disc、runtime.es_metadata、runtime.ios_service、runtime.ios_nand、runtime.nand | 合成光盘范围、标题元数据、IOS 请求、独立临时存储及重解析点拒绝 |
+| gx.display | WARP 上的合成四边形、矩阵、RGBA8 分块、BP 掩码、PE 令牌与完成事件、显示复制后清屏 |
 | runtime.fifo | 六个写入接口、大端序、环形队列、PE 中断 |
 | runtime.capture | 嵌套列表、同址多次读取、展开失败、错误差异与样本截断 |
 | gx.stream | 分片、嵌套列表、边界和失败处理 |
@@ -14,6 +19,19 @@
 | gx.xfb | 复制尺寸、分块布局和 YUYV 转换 |
 | runtime.dx11_warp | 软件渲染、像素回读、清空内存后回放与 BP 失败定位 |
 | runtime.translated | 通过生成的两张注册表调用绘制样本，检查寄存器与访存，逐字节比较 FIFO 样本和像素 |
+
+## 本地游戏启动
+
+这是单独的本机验证。完成[本地游戏构建](../build/README.md#本地游戏构建)后，从仓库根目录运行以下命令。它会覆盖 `captures/boot.bmp`。
+
+```powershell
+.\build\rk5\key_recomp.exe --frames 120
+```
+
+- 从 `__start` 进入 `main`，主机日志应出现 `entered main 0x80647640`，栈为 `0x809E4270`。检查 DSP 初始化、IOS 回调、中断和线程切换均实际发生。
+- `--frames` 按 XFB 显示复制次数结束。第 120 次读回为 640 × 480 的 DX11 彩色图像，应能看清英文腕带提示、手柄和安全距离插图。截图来自写入 YUYV 前的渲染目标。程序应返回 0。
+- Release 样本记录了 195 次光盘读取、12,121,408 字节、404 次 IOS 回调和 690 条绘制命令。设备按主机时间推进，帧内时序和计数可能变化。
+- 不带参数时，检查 DXGI 窗口显示和正常关闭。实测 960 × 540 窗口显示同一腕带提示，累计 840 次显示复制后按 Esc 正常退出。当前四个 WPAD 通道都报告未连接，AX 只处理邮箱与 DMA 时序。此项未覆盖标题、关卡或声音。
 
 ## CPU 与设备验证
 
@@ -37,7 +55,7 @@
 | 入口 | 输入与通过条件 |
 | --- | --- |
 | `0x80001300` | 写 FPSCR、置 NI 并读回 `0xC0000006`。向 SPR 1017 写 `0x80201235`，轮询后读到 `0x80201234`，反序写入 `34 12` 并执行 `sc`。将目标改到 RAM 末字节时，应报告入口且不留下部分写入 |
-| `0x80001400` | 按高、低、高读取时基。合成时钟在第三次读取时从 tick `0xFFFFFFFF` 跨到 `0x100000001`，必须重试一次并返回后一值。另核对 SPR 268、269、每秒 tick 数和大时间跨度 |
+| `0x80001400` | 按高、低、高读取时基。合成时钟在第三次读取时从 tick `0xFFFFFFFF` 跨到 `0x100000001`，必须重试一次并返回后一值。另核对 SPR 22 递减和回绕、SPR 268、269、每秒 tick 数和大时间跨度 |
 | `0x80001500` | 双元素 S16 输入 -5、64，加载为 -2.5、32，存成 S8 字节 `F6 7F`。单元素栈输入 U8 201，加载为 402、1，存成 U16 201 |
 
 直接调用补测两个 `<1u, true>` 回退模板、浮点栈保存和恢复、NaN 和次正规数、GQR 假设不符、保留类型、越界和未支持的 MMIO。另检查 FPSCR 字段掩码、嵌套异常退出时的 NI 恢复、五种陷阱条件、启动寄存器独立读回和复位。对应[主机实现边界](../architecture/cpu.md)。

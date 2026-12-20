@@ -71,11 +71,21 @@ void TestCpu() {
     entries[0].body = MKW_TRANSLATED_BODY_POINTER(OuterBody);
     Throws<std::invalid_argument>([] { TranslatedFunctionRegistry::Finalize(); }, "Stale");
     entries[0].body = MKW_TRANSLATED_BODY_POINTER(InnerBody);
+    constexpr uint32_t native = 0x80001008;
+    TranslatedFunctionRegistry::Register({.address = native, .name = "host",
+        .rawCpuInvoker = [](CpuContext* cpu) {
+            cpu->gpr[3] += 2;
+            cpu->gpr[14] = 7;
+            cpu->fpr[15].raw = 7;
+        }, .kind = FunctionKind::Native});
     TranslatedFunctionRegistry::Finalize();
     Check(TranslatedFunctionRegistry::FindRawByAddressPtr(Inner) == entries, "Missing raw entry");
     Throws<std::logic_error>([&] { RegisterBulkTranslatedFunctions(records, 1); }, "finalized");
 
     CpuContext cpu{};
+    InvokeDirectCpu<native>(&cpu);
+    InvokeIndirectCpu(native, &cpu);
+    Check(cpu.gpr[3] == 4 && !cpu.gpr[14] && !cpu.fpr[15].raw, "Native fallback or register guards");
     cpu.fpscr = 4;
     cpu.gpr[3] = 0xC0000014;
     cpu.fpr[15].raw = 5;
@@ -142,9 +152,11 @@ void TestDevices() {
     Check(key::runtime::Pixels().TokenInterrupt() && Memory::Read16(pe + 14) == 0xABCD, "PE token");
     Memory::Write16(pe + 10, 5);
     Check(!key::runtime::Pixels().TokenInterrupt(), "PE ACK");
+    Check(Memory::TryWrite32(0xCD000000, 0x40) && !Memory::TryWrite32(0xCD000004, 1),
+          "IPC mailbox can latch an address but must reject direct submission");
     uint32_t value = 7;
     Check(!Memory::TryRead32(cp, value) && value == 7 && !Memory::TryWrite32(pe, 1) &&
-          !Memory::TryRead32(pipe, value) && !Memory::TryWrite32(0xCD000000, 1) &&
+          !Memory::TryRead32(pipe, value) && !Memory::TryWrite32(0xCD00000C, 1) &&
           !key::runtime::ResolveGuestRam(cp, 2), "Bad MMIO width, register or RAM pointer");
     Throws<Memory::AccessViolation>([&] { Memory::Write16(cp + 1, 0); }, "0xCC000001");
     Throws<Memory::AccessViolation>([&] { Memory::Write8(pipe + 0x100, 1); }, "MMIO");

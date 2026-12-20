@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "guest_abi/guest_abi.h"
+#include "gx/display.h"
+#include "runtime/boot_memory.h"
+#include "runtime/boot/clock.h"
+#include "runtime/cpu.h"
+#include "runtime/devices/ax_mailbox.h"
+#include "runtime/devices/interrupts.h"
+#include "runtime/devices/video_si.h"
+#include "runtime/gx_fifo.h"
+#include "runtime/memory.h"
+#include "runtime/services/ios_bridge.h"
+#include "runtime/threading/continuations.h"
+#include "runtime/threading/scheduler.h"
+#include "runtime/rk5e01.h"
+#define NOMINMAX
+#include <windows.h>
+#include <bcrypt.h>
+#include <algorithm>
+#include <charconv>
+#include <cstring>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <iostream>
+#include <string_view>
+
+namespace {
+using namespace key::runtime;
+namespace fs = std::filesystem;
+std::array<uint8_t, 128> dspInit;
+std::array<uint8_t, 8192> axCode;
+AxMailbox ax;
+
+std::vector<uint8_t> Read(const fs::path& path, size_t limit) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    const auto size = file.tellg();
+    if (!file || size < 0 || uint64_t(size) > limit)
+        throw std::runtime_error("Missing or oversized boot file: " + path.string());
+    std::vector<uint8_t> bytes(static_cast<size_t>(size));
+    file.seekg(0);
+    if (!file.read(reinterpret_cast<char*>(bytes.data()), bytes.size()))
+        throw std::runtime_error("Truncated boot file: " + path.string());
+    return bytes;
+}
+
+BootLayout Load(const fs::path& root) {
+    const auto sys = root / "sys";
+    auto dol = Read(sys / "main.dol", 9340736);
+    std::array<uint8_t, 32> hash;
+    if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, dol.data(), dol.size(), hash.data(), hash.size()) < 0)
+        throw std::runtime_error("Cannot hash main.dol");
+    std::string digest;
+    for (auto byte : hash) digest += std::format("{:02x}", byte);
+    if (digest != "a73cd2f5b1768268451aa28efa649bcf95461b25a481fc4b6cd053c941cf9079")
+        throw std::runtime_error("Expected RK5E01 Rev 0 main.dol");
+    return InitializeBootMemory({std::move(dol), Read(sys / "boot.bin", 0x440), Read(sys / "bi2.bin", 0x2000),
+        Read(sys / "fst.bin", 0x100000), Read(root / "tmd.bin", 0x49E4), Read(sys / "apploader.img", 0x100000)});
+}
+
+uint8_t* PhysicalRam(uint32_t address, uint32_t size) {
+    return address < 0x14000000 ? ResolveGuestRam(address, size) : nullptr;
+}
+
+void InitDevices(const fs::path& root, const BootLayout& boot) {
+    Interrupts().Reset();
+    ResetDevices();
+    Clock().Reset();
+    Ios().ConfigureNand("saves/RK5E01/nand", boot.titleId);
+    Ios().ConfigureDisc(root, key::runtime::rk5e01::DiscCapacity);
+    Ios().ConfigureDiscTitle(root, boot.titleId);
+    std::copy_n(Memory::GetPointer(rk5e01::DspInitCode, dspInit.size()), dspInit.size(), dspInit.begin());
+    Interrupts().Dsp().Configure(PhysicalRam, [] {
+        return std::equal(dspInit.begin(), dspInit.end(), Memory::GetPointer(0x81000000, dspInit.size()));
+    }, PPC_ReadTimeBase);
+    std::copy_n(Memory::GetPointer(rk5e01::AxMicrocode, axCode.size()), axCode.size(), axCode.begin());
+    auto& dsp = Interrupts().Dsp();
+    dsp.ConfigureTaskBackend([](const DspTaskImage& task) {
+        if (task.length != axCode.size() || task.iram || task.dramLength || task.entry != 0x10) return false;
+        auto* data = PhysicalRam(task.address & 0x1FFFFFFF, task.length);
+        if (!data || !std::equal(axCode.begin(), axCode.end(), data)) return false;
+        ax.Start();
+        return true;
+    }, [](uint32_t& mail) { return ax.Read(mail); }, [](uint32_t mail) { ax.Send(mail); },
+    [] { ax = {}; }, [] { return GetInterruptState().context != 0; });
+    // Keep AID transfers and IRQ timing active without opening a host audio device.
+    dsp.Audio().Configure(PhysicalRam, PPC_ReadTimeBase, [](const uint8_t*, uint32_t) { return true; });
+    Interrupts().ConfigureIpl("saves/RK5E01/sram.bin", [](uint32_t address, uint32_t size) {
+        if ((address & 0x3FFFFFFFu) >= Memory::kMem1Size) throw std::runtime_error("EXI DMA outside MEM1");
+        return Memory::GetPointer(address, size);
+    }, [] { return uint32_t(PPC_ReadTimeBase() / 60750000); });
+}
+
+struct Stop {};
+
+LRESULT CALLBACK WindowProc(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_CLOSE || (msg == WM_KEYDOWN && wp == VK_ESCAPE)) {
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(window, msg, wp, lp);
+}
+
+struct Window {
+    HWND hwnd{};
+    void Open() {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = WindowProc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+        wc.lpszClassName = L"KEY-Recomp";
+        if (!RegisterClassW(&wc)) throw std::runtime_error("Cannot register game window");
+        RECT rect{0, 0, 960, 540};
+        AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
+        hwnd = CreateWindowW(wc.lpszClassName, L"KEY-Recomp | RK5E01", WS_OVERLAPPEDWINDOW,
+                             CW_USEDEFAULT, CW_USEDEFAULT, rect.right-rect.left, rect.bottom-rect.top,
+                             nullptr, nullptr, wc.hInstance, nullptr);
+        if (!hwnd) throw std::runtime_error("Cannot open game window");
+        ShowWindow(hwnd, SW_SHOW);
+    }
+    void Pump() {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) throw Stop{};
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    ~Window() { if (hwnd) DestroyWindow(hwnd); }
+};
+
+void SaveFrame(const key::gx::XfbCopy& copy, std::span<const uint8_t> rgba) {
+    fs::create_directories("captures");
+    std::ofstream out("captures/boot.bmp", std::ios::binary);
+    BITMAPINFOHEADER info{};
+    info.biSize = sizeof(info);
+    info.biWidth = copy.width;
+    info.biHeight = -LONG(copy.height);
+    info.biPlanes = 1;
+    info.biBitCount = 32;
+    BITMAPFILEHEADER file{};
+    file.bfType = 0x4D42;
+    file.bfOffBits = sizeof(file) + sizeof(info);
+    file.bfSize = file.bfOffBits + rgba.size();
+    out.write(reinterpret_cast<const char*>(&file), sizeof(file));
+    out.write(reinterpret_cast<const char*>(&info), sizeof(info));
+    std::vector<uint8_t> bgra(rgba.begin(), rgba.end());
+    for (size_t i = 0; i < bgra.size(); i += 4) std::swap(bgra[i], bgra[i+2]);
+    if (!out.write(reinterpret_cast<const char*>(bgra.data()), bgra.size()))
+        throw std::runtime_error("Cannot save display copy");
+}
+
+void Run(CpuContext& cpu, unsigned limit) {
+    const fs::path root = "disc/DATA";
+    TranslatedFunctionRegistry::Finalize();
+    ResetCpu();
+    const auto layout = Load(root);
+    InitDevices(root, layout);
+    Window window;
+    key::gx::D3D11Renderer renderer(640, 480);
+    if (!limit) {
+        window.Open();
+        renderer.AttachWindow(window.hwnd);
+    }
+    unsigned frames = 0;
+    const auto read = [](uint32_t at, uint32_t length) -> std::span<const uint8_t> {
+        if (auto* p = PhysicalRam(at, length)) return {p, length};
+        return {};
+    };
+    key::gx::Display display(renderer, {
+        .read = read,
+        .copy = [&](const auto& copy, auto rgba) {
+            auto* dst = PhysicalRam(copy.address, copy.bytes);
+            if (!dst) throw std::runtime_error("XFB outside RAM");
+            auto pixels = key::gx::EncodeLinearXfb(copy, rgba);
+            std::ranges::copy(pixels, dst);
+            ++frames;
+            if (frames == limit) SaveFrame(copy, rgba);
+        },
+        .token = [](uint16_t token, bool irq) { Pixels().SetToken(token, irq); },
+        .finish = [] { Pixels().Finish(); }
+    });
+    key::gx::CommandProcessor cp(read, [&](auto packet, const auto& vat) { display.Submit(packet, vat); });
+    GraphicsFifo().Reset();
+    GraphicsFifo().Configure(PhysicalRam, [&](auto burst) {
+        try { cp.Feed(burst); }
+        catch (const std::exception& e) {
+            throw std::runtime_error(std::format("XFB #{} FIFO burst #{}: {}", frames + 1,
+                                     GraphicsFifo().ConsumedBursts() + 1, e.what()));
+        }
+        if (limit && frames >= limit) throw Stop{};
+        if (window.hwnd) window.Pump();
+    });
+    cpu.lr = 0xFFFFFFFF;
+    cpu.pc = layout.entry;
+    std::cout << "[key] RK5E01 Rev 0 __start 0x" << std::hex << cpu.pc << std::dec << std::endl;
+    try {
+        InvokeIndirectCpu(cpu.pc, &cpu);
+    } catch (const Stop&) {
+        std::cout << std::format("[key] XFB copies={} draws={} vertices={} disc reads={} bytes={}\n",
+            frames, cp.Stats().draws, cp.Stats().vertices, Ios().Disc()->ReadCount(), Ios().Disc()->BytesRead());
+        return;
+    }
+    throw std::runtime_error("Unexpected return from __start");
+}
+}
+
+int main(int argc, char** argv) {
+    unsigned frames = 0;
+    if (argc == 3 && std::string_view(argv[1]) == "--frames") {
+        const auto* end = argv[2] + std::strlen(argv[2]);
+        const auto result = std::from_chars(argv[2], end, frames);
+        if (result.ec != std::errc{} || result.ptr != end) frames = 0;
+    }
+    if (argc != 1 && !frames) {
+        std::cerr << "Usage: key_recomp [--frames count]\n";
+        return 2;
+    }
+    auto& cpu = GetPersistentCpuContext();
+    int result = 0;
+    try {
+        Run(cpu, frames);
+    } catch (const std::exception& error) {
+        std::cerr << "[key] " << error.what() << '\n'
+                  << std::format("pc={:08X} lr={:08X} r1={:08X} r2={:08X} r13={:08X}\n",
+                                 cpu.pc, cpu.lr, cpu.gpr[1], cpu.gpr[2], cpu.gpr[13]);
+        result = 1;
+    }
+    std::cout << std::format("[key] DSP init={} IOS callbacks={} IRQ={} switches={} FIFO bursts={}\n",
+        Interrupts().Dsp().InitCount(), CompletedIosCallbacks(), DeliveredInterrupts(),
+        ThreadStackSwitches(), GraphicsFifo().Bursts());
+    GraphicsFifo().Reset();
+    ShutdownThreadStacks();
+    Memory::Reset();
+    return result;
+}

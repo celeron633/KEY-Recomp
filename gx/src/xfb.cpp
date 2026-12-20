@@ -63,14 +63,19 @@ TextureCopy TextureCopy::Decode(const std::array<uint32_t,256>& bp, uint32_t con
         throw std::runtime_error("GX texture-copy destination overflows physical memory");
     return {address,format,x,y,sw,sh,width,height,rowBytes,stride,rows,uint32_t(bytes)};
 }
-std::vector<uint8_t> EncodeXfb(const XfbCopy& c, std::span<const uint8_t> input) {
+template<bool Linear>
+static std::vector<uint8_t> Encode(const XfbCopy& c, std::span<const uint8_t> input) {
     if (!c.width || !c.height || c.width > 1024 || c.height > 1024 || (c.width & 1) ||
         c.stride != c.width * 2 || c.bytes != uint64_t(c.stride) * c.height)
         throw std::runtime_error("Invalid XFB conversion dimensions");
     const size_t tilesX = (c.width + 3) / 4;
-    if (input.size() != tilesX * ((c.height + 3) / 4) * 64)
+    if (input.size() != (Linear ? c.width * c.height * 4 : tilesX * ((c.height + 3) / 4) * 64))
         throw std::runtime_error("GX RGBA8 readback size differs from the XFB extent");
     auto color = [&](uint32_t x, uint32_t y) {
+        if constexpr (Linear) {
+            const auto i = (y * c.width + x) * 4;
+            return std::array<int, 3>{input[i], input[i+1], input[i+2]};
+        }
         const auto at = ((y / 4) * tilesX + x / 4) * 64 + ((y % 4) * 4 + x % 4) * 2;
         return std::array<int, 3>{input[at + 1], input[at + 32], input[at + 33]};
     };
@@ -93,5 +98,11 @@ std::vector<uint8_t> EncodeXfb(const XfbCopy& c, std::span<const uint8_t> input)
         result[at + 3] = channel(112*r - 94*g - 18*blue + 128*510, 510);
     }
     return result;
+}
+std::vector<uint8_t> EncodeXfb(const XfbCopy& c, std::span<const uint8_t> input) {
+    return Encode<false>(c, input);
+}
+std::vector<uint8_t> EncodeLinearXfb(const XfbCopy& c, std::span<const uint8_t> input) {
+    return Encode<true>(c, input);
 }
 }

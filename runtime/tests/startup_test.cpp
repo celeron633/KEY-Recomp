@@ -111,6 +111,9 @@ void TestTimeBase() {
         Check(PPC_ReadTimeBase() == 0x1000000F4ull && PPC_ReadSpr(269) == 1 && PPC_ReadSpr(268) == 244,
               "Time base sources disagree");
         Throws<std::runtime_error>([] { PPC_WriteSpr(268, 1); }, "SPR 268");
+        PPC_WriteSpr(22, 242);
+        now += 4000;
+        Check(PPC_ReadSpr(22) == 0xFFFFFFFF, "DEC must wrap after 243 ticks");
     }
     key::runtime::ResetCpu([] { return now; });
     now += 1'000'000'000;

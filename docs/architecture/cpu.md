@@ -1,12 +1,12 @@
 # CPU 与访存
 
-手写基线与 WiiCompiled 生成的 C++ 都包含 [guest_abi.h](../../third_party/wiicompiled/runtime/include/guest_abi/guest_abi.h)。LLVM-MinGW 保留 Win64 公开入口和 System V 函数体之间的调用约定。当前已验证启动和绘制各三段合成函数及其注册表，尚未执行 RK5E01 游戏代码。
+手写基线与 WiiCompiled 生成的 C++ 都包含 [guest_abi.h](../../third_party/wiicompiled/runtime/include/guest_abi/guest_abi.h)。LLVM-MinGW 保留 Win64 公开入口和 System V 函数体之间的调用约定。当前已验证启动和绘制各三段合成函数及其注册表，并通过[游戏启动配置](rk5e01.md#游戏启动配置)执行到腕带提示。
 
 [合成样本](../../runtime/tests/translation/Program.cs)按大端序组装 PowerPC 指令，用 `FunctionTranslator` 逐个翻译函数。关闭叶函数内联以保留一次真实的跨函数调用。`TranslatedBuildShardEmitter` 生成函数和注册表。测试从注册表查找入口，绘制函数通过 `bl` 调用顶点函数，最后经间接分发补齐写管道。见[构建方式](../build/README.md)和[通过条件](../testing/README.md)。
 
 ## 函数分发
 
-[cpu.cpp](../../runtime/src/cpu.cpp) 实现注册和特殊寄存器访问。启动阶段单线程注册基础翻译函数，拒绝空入口、未对齐地址和重复地址。若同时提供静态间接分发表，`Finalize()` 会检查地址顺序、页索引、入口和非易失浮点寄存器掩码。发布后禁止修改，保证 WiiCompiled 内联缓存里的指针有效。
+[cpu.cpp](../../runtime/src/cpu.cpp) 实现注册和特殊寄存器访问。启动阶段单线程注册基础翻译函数和完整上下文原生入口，拒绝空入口、未对齐地址和重复地址。若同时提供静态间接分发表，`Finalize()` 会检查地址顺序、页索引、入口和非易失浮点寄存器掩码。发布后禁止修改，保证 WiiCompiled 内联缓存里的指针有效。
 
 直接调用经 `InvokeDirectCpu`，间接调用经 `InvokeIndirectCpu`。静态表没有对应记录时回查已注册函数，未知目标报错。进入时由 WiiCompiled 安装当前 `CpuContext` 和浮点模式。退出或抛出异常时恢复外层执行地址、上下文和应保留的浮点寄存器。
 
@@ -18,6 +18,7 @@
 | --- | --- |
 | 1017（L2CR） | 缓存失效同步完成，L2IP 始终读零，保留其余位供软件读改写，包括由软件清除的 L2I。位掩码见 [PowerPC 寄存器定义](https://codebrowser.dev/linux/linux/arch/powerpc/include/asm/reg.h.html#693) |
 | 952–954、956–958、1011 | 分别保存和读回写入值，未模拟事件计数和中断。其他未知编号仍报错 |
+| 22（DEC） | 写入时记录低 32 位时基加计数值，读取按模 2³² 递减。闹钟投递使用 SDK 队列，不做逐指令异常检查 |
 | 268、269 | 分别读取时基低字、高字，只读 |
 
 时基从零开始，使用单调时钟，未接入日历时间。按 WiiCompiled 的 `timebase_contract.h` 将每 4000 纳秒换算为 243 个 tick（60.75 MHz），分别计算商和余数以免乘法溢出。`PPC_ReadTimeBase` 一次取完整值。`PPC_Mftbu` 和 `PPC_Mftb` 分别采样，跨低字回绕时由 guest 比较两次高字并重读。
@@ -50,4 +51,10 @@ Windows 上游默认直接访问固定的 4 GiB 主机映射。本项目使用[�
 | SPR 921 | 设置或读取写管道地址 `0x0C008000` |
 | `0xCC008000` 至 `0xCC0080FF` | 只写。MMIO 与直接调用的 `GX_HLE_FIFO_Write*` 共用同一条写管道，每满 32 字节交付一次 |
 
-当前只模拟寄存器状态和中断标志，尚未向 CPU 投递异常。RAM、FIFO 和 PE 是单实例，测试在启动前分别初始化，释放 RAM 前断开 FIFO 消费回调。详见[合成验证](../testing/README.md)。
+[设备分流](../../runtime/src/devices/interrupts.cpp)覆盖 PI 掩码与原因、MI、VI、SI、EXI、IPC、DSP、AI、Hollywood 音频时钟和 AV 编码器。只对 MMIO 窗口的 16/32 位访问轮询设备，普通 RAM 慢路径直接访问页表。对调试构建的采样发现，若每次 MEM2 慢路径读写都轮询 VI，音频回调开销会持续积压。未知地址或位域仍会报错。
+
+## 调度与中断
+
+[调度器](../../runtime/native/threading/scheduler.cpp)在恢复中断、DSP 任务上传和空闲等边界检查设备 IRQ。投递前保存异常上下文，执行原 SDK 分发函数，通过 `OSLoadContext` 恢复。空闲时检查闹钟队列、IOS 完成队列和 IRQ，持续五秒没有就绪线程则报告错误。
+
+[线程切换](../../runtime/src/threading/continuations.cpp)为每个已核对的 SDK 线程建立 Windows Fiber，主线程首次切换时转换为 Fiber。交接当前 CPU 指针、翻译执行地址、浮点控制和中断状态。工作线程失败后切回主栈再重抛异常。游戏进程每次运行一个会话，退出时断开 FIFO 回调并释放 Fiber 和 RAM。

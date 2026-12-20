@@ -1,6 +1,6 @@
 # KEY-Recomp
 
-Kirby’s Epic Yarn（美版 RK5E01）的 Windows x64 原生重编译项目。已验证合成 PowerPC 指令经 WiiCompiled 翻译、CPU 分发、访存和 FIFO 到 Direct3D 11 离屏绘制与回放的路径。尚未接入游戏启动。
+Kirby’s Epic Yarn（美版 RK5E01）的 Windows x64 原生重编译项目。已从 `__start` 进入游戏 `main`，通过 FIFO 和 Direct3D 11 在窗口中显示 Wii 腕带安全提示。尚未接入手柄和声音，标题画面与关卡待验证。
 
 按[构建说明](docs/build/README.md)准备 LLVM-MinGW、Ninja、CMake 3.25+ 和 .NET 8 SDK 后，在仓库根目录运行
 
@@ -8,7 +8,9 @@ Kirby’s Epic Yarn（美版 RK5E01）的 Windows x64 原生重编译项目。�
 cmake --workflow --preset verify
 ```
 
-该命令在 `build/llvm/` 构建 `libgx.a` 和 `libruntime.a`，并运行 10 项测试。CPU 需支持 SSSE3 和 SSE4.1。无需游戏文件或 Git 子模块。
+该命令在 `build/llvm/` 构建 `libgx.a` 和 `libruntime.a`，并运行 26 项合成测试。CPU 需支持 SSSE3 和 SSE4.1。无需游戏文件或 Git 子模块。
+
+本地已有解包数据和函数映射时，按[游戏构建说明](docs/build/README.md#本地游戏构建)运行 `cmake --workflow --preset game`，随后从根目录启动 `.\build\rk5\key_recomp.exe`。
 
 | 目录 | 用途 |
 | --- | --- |

@@ -6,7 +6,7 @@
 
 运行主机需支持 SSSE3 和 SSE4.1。WiiCompiled 的浮点栈保存和量化访存内联函数分别使用字节重排和整数扩展指令。`wiicompiled_abi` 向运行时和生成代码传递 `-mssse3 -msse4.1`，保留严格浮点选项。`gx` 单独构建时不受影响。
 
-翻译测试需要 .NET 8 SDK。可将 SDK 解压到 `local/dotnet/`，使 `local/dotnet/dotnet.exe` 可用，或使用 PATH 中的 `dotnet`。测试直接引用 `Translator.Core`，没有外部 NuGet 包依赖。关闭 `BUILD_TESTING` 时，两个 C++ 库的构建无需 .NET。
+翻译测试需要 .NET 8 SDK。可将 SDK 解压到 `local/dotnet/`，使 `local/dotnet/dotnet.exe` 可用，或使用 PATH 中的 `dotnet`。测试直接引用 `Translator.Core`，没有外部 NuGet 包依赖。仅构建两个 C++ 库时，可关闭 `BUILD_TESTING` 和 `KEY_BUILD_GAME`，无需 .NET。
 
 本机验证用 CMake 4.4、Ninja 1.13.2、LLVM-MinGW 20261104（Clang 23.1.5）和 .NET SDK 8.0.428。工具链和生成目录都由 Git 忽略。
 
@@ -18,7 +18,27 @@
 cmake --workflow --preset verify
 ```
 
-根目录的 `CMakePresets.json` 依次配置 Windows x64、编译 Release 并运行 [10 项测试](../testing/README.md)。产物在 `build/llvm/`，包括 `libgx.a`、`libruntime.a` 和测试程序。
+根目录的 `CMakePresets.json` 依次配置 Windows x64、编译 Release 并运行 [26 项测试](../testing/README.md)。产物在 `build/llvm/`，包括 `libgx.a`、`libruntime.a` 和测试程序。
+
+## 本地游戏构建
+
+`game` 预设面向 Windows 10 及以上的 x64 主机，使用硬件 D3D11 设备。除上述工具链外，还需准备两组本地输入。它们和构建产物均由 Git 忽略。
+
+| 路径 | 输入 |
+| --- | --- |
+| `disc/DATA/` | 美版 Rev 0 的解包分区，保留 `sys/`、`files/`、`tmd.bin` 和 `ticket.bin`。启动时按 FST 核对文件大小 |
+| `local/RK5E01-functions.txt` | 已核对的 32,697 行函数映射，每行是 8 位十六进制地址和符号名，以空格分隔。可复用同版 `prepare` 的映射，见[输入核对](../architecture/rk5e01.md#样本与编译边界) |
+
+在仓库根目录执行。首次构建会翻译整个 DOL，日常只改 C++ 可用 `cmake --build --preset game` 增量编译。
+
+```powershell
+cmake --workflow --preset game
+.\build\rk5\key_recomp.exe
+```
+
+[配置脚本](../../runtime/game/translate.cmake)核对 DOL SHA-256，编译仓库内的 Translator.Cli，从 `runtime/native/` 生成原生索引，使用同一份索引翻译和分片。`generated/` 保存本地配置、注册表、分片和符号表，翻译日志在 `build/rk5/runtime/game/translate.log`。装载器从已核对的 DOL 逐段复制，游戏目标不链接生成的一次性数据初始化器。
+
+关闭窗口或按 Esc 退出。软件在 `saves/RK5E01/` 创建独立的 NAND 与 SRAM，NAND 元数据使用 NTFS 备用数据流。窗口启动与[离屏读回](../testing/README.md#本地游戏启动)均需在仓库根目录运行。`verify` 预设不构建或运行游戏。
 
 ## 合成指令如何参与构建
 
@@ -31,6 +51,6 @@ cmake --workflow --preset verify
 在仓库根目录完成首次验证后，也可以只构建和测试图形模块。
 
 ```powershell
-cmake --build --preset release --target gx_stream_test gx_command_processor_test gx_xfb_test
+cmake --build --preset release --target gx_stream_test gx_command_processor_test gx_xfb_test gx_display_test
 ctest --preset release -R '^gx\.'
 ```

@@ -1,6 +1,8 @@
 The KEY-Recomp gx library is GPL-3.0-only. See ../LICENSE.
 The stream, XFB layout, conversion and corresponding tests derive from
 kirby-epic-yarn-recomp at 2e9a279a62063a2c47fc64b29f602999e2537681.
+Display-copy handling, BP write masks and PE notification ordering reference
+runtime/src/graphics/{gx_renderer,gx_draw}.cpp in the same revision.
 GX packet and vertex fields reference Aurora (Luke Street, MIT, see
 LICENSE.Aurora), revision 4613fc6fec199062ff9d0e53000a9b02e7b015e1.
 XFB coefficients and copy fields reference Dolphin Emulator Project

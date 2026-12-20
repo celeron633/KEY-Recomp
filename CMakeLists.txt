@@ -19,3 +19,8 @@ target_compile_options(wiicompiled_abi INTERFACE -mssse3 -msse4.1 -fno-fast-math
 
 add_subdirectory(gx)
 add_subdirectory(runtime)
+
+option(KEY_BUILD_GAME "Build the local RK5E01 executable" OFF)
+if(KEY_BUILD_GAME)
+    add_subdirectory(runtime/game)
+endif()

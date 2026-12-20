@@ -18,4 +18,5 @@ struct TextureCopy {
 // Converts native GX RGBA8 readback (4x4 AR/GB tiles) to linear YUYV.
 // Coefficients and normalization follow Dolphin's hardware-tested XFB encoder.
 std::vector<uint8_t> EncodeXfb(const XfbCopy& copy, std::span<const uint8_t> tiledRgba8);
+std::vector<uint8_t> EncodeLinearXfb(const XfbCopy& copy, std::span<const uint8_t> rgba8);
 }

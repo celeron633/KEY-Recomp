@@ -27,6 +27,7 @@ struct CpuHardware {
     uint32_t pm[7]{};
     uint32_t spr1011 = 0;
     uint32_t l2cr = 0;
+    uint32_t decDeadline = 0;
 };
 thread_local CpuHardware hardware;
 
@@ -83,8 +84,8 @@ extern "C" uint32_t PPC_Mftbu() { return static_cast<uint32_t>(PPC_ReadTimeBase(
 void TranslatedFunctionRegistry::Register(TranslatedFunctionInfo info) {
     if (IsLookupPublished()) throw std::logic_error("Guest registry already finalized");
     if (!info.address || (info.address & 3) || !info.rawCpuInvoker ||
-        info.kind != FunctionKind::BaseTranslated)
-        throw std::invalid_argument("Expected an aligned base translated function");
+        (info.kind != FunctionKind::BaseTranslated && info.kind != FunctionKind::Native))
+        throw std::invalid_argument("Expected an aligned guest function");
     if (!Functions().emplace(info.address, info).second)
         throw std::invalid_argument(std::format("Duplicate guest target 0x{:08X}", info.address));
 }
@@ -128,7 +129,8 @@ void TranslatedFunctionRegistry::BuildRawDispatchTableLocked() {
         const auto& entry = generated->entries[i];
         const auto* info = FindByAddressPtrSlow(entry.address);
         if (entry.address <= previous || FindStaticIndirectDispatchEntry(generated, entry.address) != &entry ||
-            !info || info->rawCpuInvoker != entry.entry || entry.preserveNonvolatileGprs ||
+            !info || info->kind != FunctionKind::BaseTranslated || info->rawCpuInvoker != entry.entry ||
+            entry.preserveNonvolatileGprs ||
             (entry.body && reinterpret_cast<void*>(entry.body) != info->entryPoint) ||
             NonvolatileFprGuardMaskFor(info) != entry.nonvolatileFprWriteMask)
             throw std::invalid_argument(std::format("Stale guest dispatch entry 0x{:08X}", entry.address));
@@ -166,12 +168,18 @@ extern "C" uint32_t PPC_ReadSpr(uint32_t spr) {
     auto& cpu = key::runtime::ActiveCpu();
     if (spr == 268) return PPC_Mftb();
     if (spr == 269) return PPC_Mftbu();
+    if (spr == 22) return hardware.decDeadline - PPC_Mftb();
     return SpecialRegister(cpu, spr);
 }
 
 extern "C" void PPC_WriteSpr(uint32_t spr, uint32_t value) {
     if (spr == 921) return key::runtime::GraphicsFifo().SetWritePipeAddress(value);
+    auto& cpu = key::runtime::ActiveCpu();
+    if (spr == 22) {
+        hardware.decDeadline = PPC_Mftb() + value;
+        return;
+    }
     // Guest cache invalidation completes synchronously. L2IP always reads idle.
     if (spr == 1017) value &= ~1u;
-    SpecialRegister(key::runtime::ActiveCpu(), spr) = value;
+    SpecialRegister(cpu, spr) = value;
 }
