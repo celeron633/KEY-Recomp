@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Register masks and FIFO behavior checked against pinned Dolphin CP/PI sources;
 // see NOTICE. This does not reuse game-specific WiiCompiled GX globals.
-#include "KEYRuntime/gx_fifo.h"
+#include "runtime/gx_fifo.h"
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
 
-namespace KEYRuntime {
+namespace key::runtime {
 namespace { constexpr uint32_t Cp = 0xCC000000, Pi = 0xCC00300C, Mask = 0x1FFFFFE0; }
 bool PixelEngine::Read16(uint32_t address, uint16_t& value) const {
     if (address >= 0xCC001000 && address <= 0xCC001008 && !(address & 1))
@@ -100,7 +100,7 @@ void GxFifo::Drain() {
     CheckRing(regs_[0], regs_[1], regs_[6]);
     if (regs_[4] > uint64_t(regs_[1]) - regs_[0] + 32)
         throw std::runtime_error("GX FIFO distance exceeds ring capacity");
-    if (!consume_) throw std::runtime_error("GX FIFO has queued commands but no KEYRuntime command consumer is connected");
+    if (!consume_) throw std::runtime_error("GX FIFO has queued commands but no runtime command consumer is connected");
     if (!resolve_) throw std::runtime_error("GX FIFO memory resolver is missing");
     while (regs_[4] && !AtBreakpoint()) {
         auto* bytes = resolve_(regs_[6], 32);

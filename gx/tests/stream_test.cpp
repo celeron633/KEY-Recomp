@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "KEYGX/gx_stream.h"
+#include "gx/gx_stream.h"
 #include <array>
 #include <algorithm>
 #include <iostream>
@@ -16,7 +16,7 @@ struct Fixture {
     std::array<uint8_t, 128> memory{};
     std::vector<std::vector<uint8_t>> received;
     uint32_t stride = 4;
-    KEYGX::GxStream stream{
+    key::gx::GxStream stream{
         [this](auto packet) { received.emplace_back(packet.begin(), packet.end()); },
         [this](auto) { return stride; },
         [this](uint32_t address, uint32_t size) -> std::span<const uint8_t> {
@@ -41,7 +41,7 @@ int main() {
         for (auto byte : commands) oneByte.stream.Feed({&byte, 1});
         Check(oneByte.received.size() == 5 && oneByte.stream.Packets() == 5, "single-byte feeds preserve all commands");
         const std::array<uint8_t, 9> call{0x40,0,0,0,32,0,0,0,32};
-        KEYGX::GxStream replay([](auto) {}, [](auto) { return 4u; }, {});
+        key::gx::GxStream replay([](auto) {}, [](auto) { return 4u; }, {});
         Throws([&] { replay.Feed(call); }, "unexpanded display list requires a resolver");
         Fixture dl;
         std::copy_n(commands.begin(), 11, dl.memory.begin() + 32);
@@ -89,7 +89,7 @@ int main() {
         std::copy(cp4.begin(),cp4.end(),child.begin());
         child[6]=0x90; child[8]=2;
         std::vector<size_t> drawSizes;
-        KEYGX::GxStream changing([&](auto packet) {
+        key::gx::GxStream changing([&](auto packet) {
             if (packet[0]==8) changingStride=packet[5];
             else if (packet[0]>=0x80) drawSizes.push_back(packet.size());
         },[&](auto) {return changingStride;},[&](uint32_t,uint32_t) {return std::span<const uint8_t>(child);});
@@ -109,7 +109,7 @@ int main() {
         Throws([&] { unknown.stream.Feed({&bad, 1}); }, "unknown opcode rejected");
         Throws([&] { unknown.stream.Feed(commands); }, "failed stream cannot retry partially dispatched commands");
         unsigned calls = 0;
-        KEYGX::GxStream rejecting([&](auto) { ++calls; throw std::runtime_error("backend rejected"); }, [](auto) {return 4;}, {});
+        key::gx::GxStream rejecting([&](auto) { ++calls; throw std::runtime_error("backend rejected"); }, [](auto) {return 4;}, {});
         Throws([&] { rejecting.Feed(commands); }, "backend failures propagate");
         Throws([&] { rejecting.Feed(commands); }, "backend failure poisons stream");
         Check(calls == 1 && rejecting.Packets() == 0, "failed packet is never replayed or reported completed");

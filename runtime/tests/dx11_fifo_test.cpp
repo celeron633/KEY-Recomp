@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "KEYRuntime/gx_capture.h"
+#include "runtime/gx_capture.h"
 #include "guest_abi/gx_fifo.h"
-#include "KEYGX/d3d11_renderer.h"
+#include "gx/d3d11_renderer.h"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -21,12 +21,12 @@ void Check(bool ok, const char* reason) {
 
 constexpr unsigned width = 65, height = 63;
 
-void Run(KEYGX::D3D11Renderer& renderer, bool injectBp, bool save) {
+void Run(key::gx::D3D11Renderer& renderer, bool injectBp, bool save) {
     const auto submit = [&](auto packet, const auto& layout) { renderer.Submit(packet, layout); };
     std::stringstream capture;
-    KEYRuntime::GxRecorder recorder(capture, Resolve, submit);
+    key::runtime::GxRecorder recorder(capture, Resolve, submit);
     const auto& cp = recorder.Processor();
-    auto& fifo = KEYRuntime::GraphicsFifo();
+    auto& fifo = key::runtime::GraphicsFifo();
     fifo.Reset();
     fifo.SetWritePipeAddress(0x0C008000);
     fifo.Configure(Resolve, [&](auto bytes) { recorder.Feed(bytes); });
@@ -88,7 +88,7 @@ void Run(KEYGX::D3D11Renderer& renderer, bool injectBp, bool save) {
     renderer.Clear({0,0,1,1});
     std::string replayFailure;
     try {
-        const auto stats = KEYRuntime::ReplayGxCapture(capture, submit);
+        const auto stats = key::runtime::ReplayGxCapture(capture, submit);
         Check(stats.draws == 1 && stats.bytes == cp.Stats().bytes, "Replay counters differ");
     } catch (const std::runtime_error& error) {
         if (!injectBp) throw;
@@ -106,19 +106,19 @@ int main(int argc, char** argv) {
         int arg = 1;
         const bool hardware = arg < argc && std::string_view(argv[arg]) == "--hardware";
         if (hardware) ++arg;
-        KEYGX::D3D11Renderer renderer(width, height, hardware ? KEYGX::Adapter::Hardware : KEYGX::Adapter::Warp);
+        key::gx::D3D11Renderer renderer(width, height, hardware ? key::gx::Adapter::Hardware : key::gx::Adapter::Warp);
         if (arg + 2 == argc && std::string_view(argv[arg]) == "--replay") {
             std::ifstream input(argv[arg+1], std::ios::binary);
             Check(bool(input), "Cannot open GX capture");
             renderer.Clear({0,0,1,1});
-            const auto stats = KEYRuntime::ReplayGxCapture(input, [&](auto packet, const auto& layout) {
+            const auto stats = key::runtime::ReplayGxCapture(input, [&](auto packet, const auto& layout) {
                 renderer.Submit(packet, layout);
             });
             std::cout << "Replayed " << stats.bytes << " expanded bytes, " << stats.draws << " draws\n";
             return 0;
         }
         const bool save = arg + 1 == argc && std::string_view(argv[arg]) == "--capture";
-        Check(save || arg == argc, "Usage: keyruntime_dx11_test [--hardware] [--capture | --replay FILE]");
+        Check(save || arg == argc, "Usage: runtime_dx11_test [--hardware] [--capture | --replay FILE]");
         Run(renderer, false, save);
         Run(renderer, true, save);
     } catch (const std::exception& error) {

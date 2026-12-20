@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "KEYGX/command_processor.h"
+#include "gx/command_processor.h"
 #include <bit>
 #include <stdexcept>
 #include <utility>
 
-namespace KEYGX {
+namespace key::gx {
 namespace {
 uint32_t FieldSize(uint32_t mode, uint32_t type, uint32_t components,
                    bool color = false, bool tripleIndex = false) {
@@ -40,7 +40,7 @@ CommandProcessor::CommandProcessor(GxStream::Resolve resolve, Sink sink)
       stream_([this](auto packet) { Dispatch(packet); },
               [this](uint8_t slot) { return Layout(slot).Stride(); },
               std::move(resolve)) {
-    if (!sink_) throw std::invalid_argument("Missing KEYGX packet sink");
+    if (!sink_) throw std::invalid_argument("Missing GX packet sink");
 }
 
 VertexLayout CommandProcessor::Layout(unsigned slot) const {

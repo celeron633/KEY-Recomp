@@ -1,34 +1,30 @@
 # Agent 快速上手
 
-在 Codex 打开 **`D:\Project\KEY-Recomp`**。根目录是工作区，四个子目录各有自己的 Git 历史。先读根目录和目标仓库的 `AGENTS.md`，按仓库检查改动、分别提交。
+在 Codex 打开 **`D:\Project\KEY-Recomp`**。整个项目共用根目录的 Git 仓库和 CMake 预设。先读[根目录约定](../../AGENTS.md)和目标模块的 `AGENTS.md`。
 
 ## 建立基线
 
-从工作区根目录运行，当前无需游戏文件。
+从仓库根目录运行，当前无需游戏文件。
 
 ```powershell
-git -C WiiCompiled status -sb
-git -C KEYRuntime status -sb
-git -C KEYGX status -sb
-git -C KEYDoc status -sb
-Set-Location .\KEYRuntime
+git status -sb
 cmake --workflow --preset verify
 ```
 
-预期 6 项通过，产物为静态库和测试程序。配置报缺少 `guest_abi/gx_fifo.h` 时先核对 [WiiCompiled 本地分支](../build/README.md)。另有[显卡测试和样本回放](../testing/README.md)。
+预期 6 项通过，静态库和测试程序在 `build/Release/`。见[构建说明](../build/README.md)和[显卡测试与样本回放](../testing/README.md)。
 
 ## 第一段读什么代码
 
-从 `KEYRuntime/tests/dx11_fifo_test.cpp` 的 `Run` 开始。它用 256 字节模拟内存把 FIFO、命令处理器和渲染器串起来。按下表定位，路径均相对工作区根目录。
+从 `runtime/tests/dx11_fifo_test.cpp` 的 `Run` 开始。它用 256 字节模拟内存把 FIFO、命令处理器和渲染器串起来。按下表定位，路径均相对仓库根目录。
 
 | 想查什么 | 从哪里读 |
 | --- | --- |
-| 翻译代码调用的六个写入函数 | `WiiCompiled/runtime/include/guest_abi/gx_fifo.h` → `KEYRuntime/src/gx_bridge.cpp` |
-| FIFO 环形队列、断点和中断 | `KEYRuntime/src/gx_fifo.cpp` |
-| 原始数据块、内存快照、展开命令和失败定位 | `KEYRuntime/src/gx_capture.cpp` 的 `GxRecorder` 与 `ReplayGxCapture` |
-| 半包、显示列表和顶点步长 | `KEYGX/src/gx_stream.cpp` → `KEYGX/src/command_processor.cpp` |
-| 支持哪些绘制状态 | `KEYGX/src/d3d11_renderer.cpp` 的 `Submit` |
-| 帧缓冲复制参数和颜色转换 | `KEYGX/src/xfb.cpp` |
+| 翻译代码调用的六个写入函数 | `third_party/wiicompiled/runtime/include/guest_abi/gx_fifo.h` → `runtime/src/gx_bridge.cpp` |
+| FIFO 环形队列、断点和中断 | `runtime/src/gx_fifo.cpp` |
+| 原始数据块、内存快照、展开命令和失败定位 | `runtime/src/gx_capture.cpp` 的 `GxRecorder` 与 `ReplayGxCapture` |
+| 半包、显示列表和顶点步长 | `gx/src/gx_stream.cpp` → `gx/src/command_processor.cpp` |
+| 支持哪些绘制状态 | `gx/src/d3d11_renderer.cpp` 的 `Submit` |
+| 帧缓冲复制参数和颜色转换 | `gx/src/xfb.cpp` |
 
 ## 下一步从哪里开始
 

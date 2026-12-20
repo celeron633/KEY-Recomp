@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "KEYGX/d3d11_renderer.h"
+#include "gx/d3d11_renderer.h"
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <sstream>
 
-namespace KEYGX {
+namespace key::gx {
 namespace {
 using Microsoft::WRL::ComPtr;
 void Check(HRESULT hr, const char* operation) {
@@ -31,7 +31,7 @@ float4 PS(Vertex v) : SV_TARGET { return v.color; }
 
 ComPtr<ID3DBlob> Compile(const char* entry, const char* profile) {
     ComPtr<ID3DBlob> code, errors;
-    HRESULT hr = D3DCompile(shader, sizeof(shader)-1, "KEYGX", nullptr, nullptr, entry,
+    HRESULT hr = D3DCompile(shader, sizeof(shader)-1, "gx", nullptr, nullptr, entry,
                            profile, D3DCOMPILE_ENABLE_STRICTNESS, 0, &code, &errors);
     if (FAILED(hr) && errors) throw std::runtime_error(static_cast<const char*>(errors->GetBufferPointer()));
     Check(hr, "D3DCompile");
@@ -139,6 +139,7 @@ void D3D11Renderer::Submit(std::span<const uint8_t> packet, const VertexLayout& 
     }
     if ((op & 0xF8) != 0x90 || packet.size() < 3) {
         std::ostringstream message;
+        // Version 1 FIFO captures compare this diagnostic verbatim.
         message << "Unsupported KEYGX DX11 packet 0x" << std::hex << unsigned(op);
         throw std::runtime_error(message.str());
     }

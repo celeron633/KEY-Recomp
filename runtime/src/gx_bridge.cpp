@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "KEYRuntime/gx_fifo.h"
+#include "runtime/gx_fifo.h"
 #include <bit>
 #include "guest_abi/gx_fifo.h"
 
 // Both translated constant-address stores and the checked memory slow paths
 // use these exports. Link exactly one provider of these symbols.
 extern "C" void GX_HLE_FIFO_WriteBurst(const uint8_t* data, uint32_t length) {
-    KEYRuntime::GraphicsFifo().Gather({data, length});
+    key::runtime::GraphicsFifo().Gather({data, length});
 }
 extern "C" void GX_HLE_FIFO_Write8(uint8_t value) {
     GX_HLE_FIFO_WriteBurst(&value, 1);

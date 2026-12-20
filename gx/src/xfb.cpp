@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "KEYGX/xfb.h"
+#include "gx/xfb.h"
 #include <algorithm>
 #include <stdexcept>
 
-namespace KEYGX {
+namespace key::gx {
 XfbCopy XfbCopy::Decode(const std::array<uint32_t, 256>& bp, uint32_t control) {
     if (!(control & 0x4000)) throw std::runtime_error("GX texture-copy destination adapter is not implemented");
     if (control & ((3u << 7) | (3u << 12) | (1u << 9)))

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "KEYRuntime/gx_capture.h"
+#include "runtime/gx_capture.h"
 #include <algorithm>
 #include <format>
 #include <istream>
@@ -7,10 +7,10 @@
 #include <stdexcept>
 #include <string_view>
 
-namespace KEYRuntime {
+namespace key::runtime {
 namespace {
 using Bytes = std::span<const uint8_t>;
-using Sink = KEYGX::CommandProcessor::Sink;
+using Sink = gx::CommandProcessor::Sink;
 constexpr uint8_t Header[]{'K','E','Y','F','I','F','O',1};
 
 // Interleaved records, big endian. B = burst, M = memory read, C = expanded
@@ -33,7 +33,7 @@ void Read(std::istream& in, std::span<uint8_t> bytes) {
 uint32_t ReadWord(std::istream& in) {
     std::array<uint8_t, 4> bytes;
     Read(in, bytes);
-    return KEYGX::GxBig32(bytes.data());
+    return gx::GxBig32(bytes.data());
 }
 void CheckEnd(std::istream& in) {
     if (in.peek() != std::istream::traits_type::eof() || in.bad())
@@ -45,14 +45,14 @@ bool MatchesFailure(std::istream& in, std::string_view reason) {
         if (in.get() != byte) return false;
     return true;
 }
-void Submit(const Sink& sink, Bytes packet, const KEYGX::VertexLayout& layout, uint64_t command) {
+void Submit(const Sink& sink, Bytes packet, const gx::VertexLayout& layout, uint64_t command) {
     try {
         sink(packet, layout);
     } catch (const std::exception& error) {
         throw std::runtime_error(std::format("command #{} opcode 0x{:02X}: {}", command, packet[0], error.what()));
     }
 }
-void ProcessBurst(KEYGX::CommandProcessor& cp, Bytes bytes, uint64_t burst) {
+void ProcessBurst(gx::CommandProcessor& cp, Bytes bytes, uint64_t burst) {
     try {
         cp.Feed(bytes);
     } catch (const std::exception& error) {
@@ -108,7 +108,7 @@ void GxRecorder::Finish() {
     End(output_, 'E');
 }
 
-KEYGX::Counters ReplayGxCapture(std::istream& input, Sink sink) {
+gx::Counters ReplayGxCapture(std::istream& input, Sink sink) {
     if (!sink) throw std::invalid_argument("Missing GX replay sink");
     std::array<uint8_t, sizeof(Header)> header;
     Read(input, header);
@@ -116,7 +116,7 @@ KEYGX::Counters ReplayGxCapture(std::istream& input, Sink sink) {
 
     uint64_t bursts = 0, commands = 0;
     std::vector<uint8_t> snapshot, recorded;
-    KEYGX::CommandProcessor processor([&](uint32_t address, uint32_t size) -> Bytes {
+    gx::CommandProcessor processor([&](uint32_t address, uint32_t size) -> Bytes {
         if (input.get() != 'M' || ReadWord(input) != address || ReadWord(input) != size)
             throw std::runtime_error("GX capture memory request mismatch");
         const auto length = ReadWord(input);

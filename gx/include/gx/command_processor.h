@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "KEYGX/gx_stream.h"
+#include "gx/gx_stream.h"
 #include <array>
 
-namespace KEYGX {
+namespace key::gx {
 struct VertexLayout {
     uint32_t low{}, high{}, a{}, b{}, c{};
     uint32_t Stride() const;

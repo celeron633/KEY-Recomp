@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "KEYRuntime/gx_capture.h"
+#include "runtime/gx_capture.h"
 #include <algorithm>
 #include <iostream>
 #include <sstream>
@@ -30,7 +30,7 @@ void CheckSnapshots() {
     inner[4] = 64;
     std::copy(inner.begin(), inner.end(), ram.begin() + 32);
     std::stringstream capture;
-    KEYRuntime::GxRecorder recorder(capture, Resolve, discard);
+    key::runtime::GxRecorder recorder(capture, Resolve, discard);
     auto burst = call;
     ram[64] = 0x08;
     ram[65] = 0x50;
@@ -43,7 +43,7 @@ void CheckSnapshots() {
     ram.fill(0);
     burst.fill(0);
     std::vector<uint32_t> values;
-    const auto stats = KEYRuntime::ReplayGxCapture(capture, [&](auto packet, const auto& layout) {
+    const auto stats = key::runtime::ReplayGxCapture(capture, [&](auto packet, const auto& layout) {
         if (packet[0] == 8) values.push_back(layout.low);
     });
     Check(values == std::vector<uint32_t>{1, 2} && stats.cp[0x50] == 2,
@@ -52,7 +52,7 @@ void CheckSnapshots() {
 
 void CheckListFailure(Burst burst, std::string_view reason) {
     std::stringstream capture;
-    KEYRuntime::GxRecorder recorder(capture, Resolve, discard);
+    key::runtime::GxRecorder recorder(capture, Resolve, discard);
     const auto error = Failure([&] { recorder.Feed(burst); });
     Check(error.starts_with("GX burst #1: ") && error.ends_with(reason), "Wrong list error");
     const auto size = capture.view().size();
@@ -60,37 +60,37 @@ void CheckListFailure(Burst burst, std::string_view reason) {
     Check(capture.view().size() == size, "Failed recorder accepted another burst");
     ram.fill(0);
     burst.fill(0);
-    Check(Failure([&] { KEYRuntime::ReplayGxCapture(capture, discard); }) == error,
+    Check(Failure([&] { key::runtime::ReplayGxCapture(capture, discard); }) == error,
           "List expansion failure did not recur");
 }
 
 void CheckSubmitFailure() {
     std::stringstream capture;
-    KEYRuntime::GxRecorder recorder(capture, Resolve, [](auto, const auto&) {
+    key::runtime::GxRecorder recorder(capture, Resolve, [](auto, const auto&) {
         throw std::runtime_error("first failure");
     });
     Burst burst{0x48};
     Failure([&] { recorder.Feed(burst); });
     const auto error = Failure([&] {
-        KEYRuntime::ReplayGxCapture(capture, [](auto, const auto&) {
+        key::runtime::ReplayGxCapture(capture, [](auto, const auto&) {
             throw std::runtime_error("different failure");
         });
     });
     Check(error.starts_with("GX replay diverged") && error.ends_with("different failure"),
           "A different error at the same command was treated as a match");
     std::istringstream accepted(capture.str());
-    Failure([&] { KEYRuntime::ReplayGxCapture(accepted, discard); });
+    Failure([&] { key::runtime::ReplayGxCapture(accepted, discard); });
 }
 
 void CheckIntegrity() {
     std::stringstream capture;
-    KEYRuntime::GxRecorder recorder(capture, Resolve, discard);
+    key::runtime::GxRecorder recorder(capture, Resolve, discard);
     Burst burst{0x48};
     recorder.Feed(burst);
     recorder.Finish();
     auto reject = [](std::string data) {
         std::istringstream input(data);
-        return Failure([&] { KEYRuntime::ReplayGxCapture(input, discard); });
+        return Failure([&] { key::runtime::ReplayGxCapture(input, discard); });
     };
     auto data = capture.str();
     for (size_t n = 0; n < data.size(); ++n) reject(data.substr(0, n));
@@ -104,7 +104,7 @@ void CheckIntegrity() {
           "Replay ignored corrupted raw FIFO");
 
     std::stringstream partial;
-    KEYRuntime::GxRecorder incomplete(partial, Resolve, discard);
+    key::runtime::GxRecorder incomplete(partial, Resolve, discard);
     Failure([&] { incomplete.Feed(std::span(burst).first(31)); });
     burst.back() = 0x08;
     incomplete.Feed(burst);

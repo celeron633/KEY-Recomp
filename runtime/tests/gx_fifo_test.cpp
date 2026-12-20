@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "KEYRuntime/gx_fifo.h"
+#include "runtime/gx_fifo.h"
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
@@ -18,11 +18,11 @@ template<class F> void Throws(F fn, const char* reason) {
     try { fn(); } catch (const std::runtime_error&) { failed = true; }
     Check(failed, reason);
 }
-void Word(KEYRuntime::GxFifo& fifo, uint32_t offset, uint32_t value) {
+void Word(key::runtime::GxFifo& fifo, uint32_t offset, uint32_t value) {
     Check(fifo.Write16(0xCC000000 + offset, value), "CP low register accepted");
     Check(fifo.Write16(0xCC000002 + offset, value >> 16), "CP high register accepted");
 }
-void Setup(KEYRuntime::GxFifo& fifo) {
+void Setup(key::runtime::GxFifo& fifo) {
     fifo.Reset();
     fifo.SetWritePipeAddress(0x0C008000);
     Word(fifo, 0x20, 32); Word(fifo, 0x24, 96);
@@ -34,14 +34,14 @@ void Setup(KEYRuntime::GxFifo& fifo) {
 }
 int main() {
     try {
-        KEYRuntime::GxFifo fifo;
+        key::runtime::GxFifo fifo;
         uint16_t half = 0; uint32_t word = 0;
         Check(fifo.WritePipeAddress() == 0, "write-pipe address resets");
         Throws([&] { const uint8_t byte = 0; fifo.Gather({&byte, 1}); }, "gather requires configured SPR 921");
         Throws([&] { fifo.SetWritePipeAddress(0x12340000); }, "unsupported write-pipe address fails explicitly");
         fifo.SetWritePipeAddress(0x0C008001);
         Check(fifo.WritePipeAddress() == 0x0C008000, "read-only BNE bit cannot be set by writing WPAR");
-        KEYRuntime::PixelEngine pe;
+        key::runtime::PixelEngine pe;
         Check(pe.Read16(0xCC00100A, half) && half == 0 && !pe.TokenInterrupt() && !pe.FinishInterrupt(), "PE reset masks both interrupts");
         pe.SetToken(0xABCD, true); pe.Finish();
         Check(!pe.TokenInterrupt() && !pe.FinishInterrupt(), "PE events retain pending state while masked");
@@ -106,7 +106,7 @@ int main() {
         fifo.Write32(0xCC003014, 64);
         Throws([&] { fifo.Gather(std::span(data).first(32)); }, "linked pointer mismatch rejected");
 
-        auto& exported = KEYRuntime::GraphicsFifo(); Setup(exported);
+        auto& exported = key::runtime::GraphicsFifo(); Setup(exported);
         received.clear(); exported.Configure(Resolve, [&](auto bytes) { received.insert(received.end(), bytes.begin(), bytes.end()); });
         exported.Write16(0xCC000002, 17);
         GX_HLE_FIFO_Write8(0x61); GX_HLE_FIFO_Write32(0x12345678);
@@ -120,7 +120,7 @@ int main() {
         GX_HLE_FIFO_WriteBurst(commandPadding.data(), commandPadding.size());
         const std::array<uint8_t, 9> command{0x40,0x81,0x23,0x45,0x67,0,0,1,0};
         Check(received.size() == 32 && std::equal(command.begin(), command.end(), received.begin()),
-              "a combined list call reaches the KEYRuntime FIFO in big-endian order");
+              "a combined list call reaches the runtime FIFO in big-endian order");
         exported.Reset();
         Check(exported.Bursts() == 0 && exported.Distance() == 0 && exported.Control() == 0, "reset clears transport");
         std::cout << checks << " GX FIFO checks passed\n";

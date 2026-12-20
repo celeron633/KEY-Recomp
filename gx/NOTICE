@@ -1,4 +1,4 @@
-KEYGX is GPL-3.0-only. See LICENSE.
+The KEY-Recomp gx library is GPL-3.0-only. See ../LICENSE.
 The stream, XFB layout, conversion and corresponding tests derive from
 kirby-epic-yarn-recomp at 2e9a279a62063a2c47fc64b29f602999e2537681.
 GX packet and vertex fields reference Aurora (Luke Street, MIT, see

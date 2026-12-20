@@ -1,4 +1,4 @@
-KEYRuntime is GPL-3.0-only. See LICENSE.
+The KEY-Recomp runtime library is GPL-3.0-only. See ../LICENSE.
 The FIFO transport, PE registers, bridge and tests derive from
 kirby-epic-yarn-recomp at 2e9a279a62063a2c47fc64b29f602999e2537681
 including the local combined WriteCommand bridge and test.
@@ -6,4 +6,4 @@ CP, PI, PE and WPAR behavior references the Dolphin Emulator Project
 (GPL-2.0-or-later), db2afcbdf8f5175a6b8414d9f5e21c978775f651,
 VideoCommon/{CommandProcessor,PixelEngine}, Core/HW/{ProcessorInterface,GPFifo}
 and Core/PowerPC/Interpreter/Interpreter_SystemRegisters.cpp.
-GX_HLE_FIFO_Write* follows WiiCompiled's guest ABI, see ../WiiCompiled/LICENSE.
+GX_HLE_FIFO_Write* follows WiiCompiled's guest ABI, see ../third_party/wiicompiled/LICENSE.

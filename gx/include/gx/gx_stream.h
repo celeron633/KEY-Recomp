@@ -5,7 +5,7 @@
 #include <span>
 #include <vector>
 
-namespace KEYGX {
+namespace key::gx {
 // Reassembles the byte-oriented hardware FIFO before passing complete packets
 // to a backend. Guest display lists are bounded and expanded here, not skipped.
 class GxStream {

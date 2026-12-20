@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "KEYGX/gx_stream.h"
+#include "gx/gx_stream.h"
 #include <stdexcept>
 #include <sstream>
 
-namespace KEYGX {
+namespace key::gx {
 namespace { constexpr size_t MaxBytes = 4 * 1024 * 1024; }
 uint32_t GxBig32(const uint8_t* p) {
     return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "KEYGX/command_processor.h"
+#include "gx/command_processor.h"
 #include <memory>
 #include <vector>
 
-namespace KEYGX {
+namespace key::gx {
 enum class Adapter { Hardware, Warp };
 
 // Offscreen target. The first supported draw is an untextured triangle list

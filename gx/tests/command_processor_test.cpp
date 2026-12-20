@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "KEYGX/command_processor.h"
+#include "gx/command_processor.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -10,7 +10,7 @@ void Check(bool ok, const char* message) {
 }
 int main() {
     try {
-        using KEYGX::VertexLayout;
+        using key::gx::VertexLayout;
         Check(VertexLayout{0x2200,0,0x16008}.Stride() == 12, "XY/F32 + RGBA8");
         Check(VertexLayout{0x1FF}.Stride() == 9, "Matrix index flags");
         Check(VertexLayout{0x1800,0,0x80000200}.Stride() == 6, "Three normal indices");
@@ -23,7 +23,7 @@ int main() {
         catch (const std::runtime_error&) { rejected = true; }
         Check(rejected, "Unknown direct type accepted");
 
-        KEYGX::CommandProcessor cp({}, [](auto, const auto&) {});
+        key::gx::CommandProcessor cp({}, [](auto, const auto&) {});
         constexpr uint8_t data[]{
             0x61,0x52,0,0,0, 0x10,0,0,0,0, 1,2,3,4, 0x20,0,0,0,0,
             8,0x50,0,0,2,0, 8,0x74,0,0,0,8, 0x94,0,1, 0,0,0,0,0,0,0,0,
@@ -34,7 +34,7 @@ int main() {
         Check(stats.bp[0x52] == 1 && stats.xfWords == 1 && stats.indexedLoads == 1, "State counts");
         Check(stats.cp[0x50] == 2 && stats.opcode[0x94] == 2 && stats.vat[4] == 2 &&
               stats.vertices == 2 && stats.bytes == sizeof(data) && !cp.Stream().PendingBytes(), "VAT change");
-        std::cout << "KEYGX vertex layout and packet counters passed\n";
+        std::cout << "GX vertex layout and packet counters passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

@@ -5,7 +5,7 @@
 #include <span>
 #include <vector>
 
-namespace KEYGX {
+namespace key::gx {
 struct XfbCopy {
     uint32_t address, width, height, stride, bytes;
     static XfbCopy Decode(const std::array<uint32_t, 256>& bp, uint32_t control);

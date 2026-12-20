@@ -5,7 +5,7 @@
 #include <functional>
 #include <span>
 
-namespace KEYRuntime {
+namespace key::runtime {
 // PE CPU access configuration and token/finish interrupt handshakes. EFB reads,
 // bounding boxes and performance counters require a renderer and are unsupported.
 class PixelEngine {
