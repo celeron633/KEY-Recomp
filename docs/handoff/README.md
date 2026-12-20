@@ -49,6 +49,6 @@ git config --local core.hooksPath .githooks
 
 ## 下一步从哪里开始
 
-先读[CPU 与访存](../architecture/cpu.md)和[开发顺序](../roadmap/README.md)。下一步核对本地 RK5E01 翻译产物的函数注册、启动入口和内存初始化要求。采集与回放沿用 `GxRecorder` 和 `ReplayGxCapture`。等游戏能通过 FIFO 正常运行，再测 SDK 热点。
+先读[RK5E01 启动前核对](../architecture/rk5e01.md)和[开发顺序](../roadmap/README.md)。下一步用合成样本覆盖量化指令和缺失的 CPU 辅助函数。旧基础分片排除了 31 个原生替换入口，接入时需要重建注册表。注意 DOL 的 BSS 总范围与已装载的 `_sdata2` 重叠。采集与回放沿用 `GxRecorder` 和 `ReplayGxCapture`。
 
 旧工程仅供对照，验收以本仓库的构建和测试为准。光盘数据、生成代码、存档和抓帧分别放在根目录的 `disc/`、`generated/`、`saves/` 和 `captures/`，本地配置放在 `local/`。这些目录都由[根目录忽略规则](../../.gitignore)排除。
