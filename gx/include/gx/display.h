@@ -27,6 +27,10 @@ public:
     Display(D3D11Renderer& renderer, Callbacks callbacks);
     Display(const Display&) = delete;
     Display& operator=(const Display&) = delete;
+    static constexpr bool SupportsDescriptor(const VertexLayout& layout) {
+        // Require a position and at most one color. VAT formats are checked separately.
+        return (layout.low & 0x600) && !(layout.low & 0x18000) && !(layout.high & ~0xFFFFu);
+    }
     void Submit(std::span<const uint8_t> packet, const VertexLayout& layout);
     // Format only on failure, while the FIFO consumer still owns the state.
     std::string DescribeState() const;

@@ -14,6 +14,7 @@ Windows x64 · Kirby’s Epic Yarn（KEY）· 美版 RK5E01
 | [编译](build/README.md) | 工具链、第三方依赖和根目录构建 |
 | [WiiCompiled](../third_party/wiicompiled/README.md) | 源码范围、固定版本、FIFO 接口差异和更新步骤 |
 | [测试](testing/README.md) | 自动测试、硬件验证和[运行时错误报告](testing/README.md#运行时错误报告) |
+| [GX 实现进度](roadmap/gx.md) | 按功能查看渲染支持范围、验证证据和剩余缺口 |
 | [GX 覆盖分析](testing/gx-audit.md) | 静态扫描游戏代码和资源，结合 FIFO 回放与实时统计定位渲染缺口 |
 | [帧耗时](testing/performance.md) | 优化概览、[Deep-Dive Deep 调试步骤](testing/deep-dive-deep.md)、关卡实测与旧工程对照 |
 | [路线图](roadmap/README.md) | 已验证的游戏流程、图形限制和后续里程碑 |

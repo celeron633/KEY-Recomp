@@ -6,6 +6,8 @@
 namespace key::gx {
 struct VertexLayout {
     uint32_t low{}, high{}, a{}, b{}, c{};
+    // VCD bits 1..8 specify one direct matrix index per selected texgen.
+    constexpr unsigned TextureMatrixMask() const { return (low >> 1) & 255; }
     uint32_t Stride() const;
 };
 

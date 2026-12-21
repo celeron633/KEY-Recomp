@@ -9,7 +9,7 @@
 | 主机构建 | C++20、LLVM-MinGW、Ninja、CMake、CTest | 沿用 WiiCompiled 的 Windows x64 编译器和调用约定，使用一个验证预设 |
 | 翻译与 ABI | [WiiCompiled 源码子集](../../third_party/wiicompiled/README.md)、.NET 8 SDK | 配置时翻译合成指令，验证生成的注册表、直接与间接调用、访存和 GX 设备接线。[RK5E01 本地产物](rk5e01.md)已进入 Patch Castle |
 | 渲染 | `gx`、Direct3D 11、功能级别 11_0 | GX 的顶点布局、混合、深度和纹理可映射到 D3D11 状态。当前支持启动所需的有限状态，使用即时上下文顺序提交 |
-| 着色器 | HLSL Shader Model 5.0、D3DCompile | 直接编译顶点和像素着色器。支持实测的多级 TEV 加法与插值，完整 TEV 待实现 |
+| 着色器 | HLSL Shader Model 5.0、D3DCompile | 直接编译顶点和像素着色器。支持多级 TEV 插值、加减、偏移和缩放，见 [GX 实现进度](../roadmap/gx.md) |
 | 验证 | WARP 软件设备和硬件显卡 | 自动测试用 WARP，显卡另跑同一组像素回读与回放检查 |
 | 输入 | Win32 键鼠、SDL3 手柄 | 合并按键和[倾斜与指针](rk5e01.md#横握手柄与指针)，共用 WPAD 采样环和回调 |
 | 系统与调度 | Win32、Windows Fiber | 在同一主机线程切换 SDK 线程栈，保存 CPU、浮点和中断状态 |

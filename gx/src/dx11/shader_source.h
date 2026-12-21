@@ -54,8 +54,7 @@ bool CompareAlpha(uint a, uint refValue, uint func) {
     default: return true;
     }
 }
-bool PassesAlphaTest(float alpha) {
-    uint a = (uint)round(saturate(alpha) * 255.0);
+bool PassesAlphaTest(uint a) {
     bool first = CompareAlpha(a, alphaTest & 255, (alphaTest >> 16) & 7);
     bool second = CompareAlpha(a, (alphaTest >> 8) & 255, (alphaTest >> 19) & 7);
     switch (alphaTest >> 22) {
@@ -70,63 +69,68 @@ float4 SwapChannels(float4 value, uint table) {
     [branch] if (map == 0xE4) return value;
     return float4(value[map & 3], value[(map >> 2) & 3], value[(map >> 4) & 3], value[map >> 6]);
 }
-float3 Color(uint sel, float4 r[4], float4 tex, float4 ras, float4 k) {
+int3 Color(uint sel, int4 r[4], int4 tex, int4 ras, int4 k) {
     if (sel < 8) {
-        float4 val = r[sel>>1];
+        int4 val = r[sel>>1];
         return (sel & 1) ? val.aaa : val.rgb;
     }
     if (sel == 8) return tex.rgb;
     if (sel == 9) return tex.aaa;
     if (sel == 10) return ras.rgb;
     if (sel == 11) return ras.aaa;
-    if (sel == 12) return 1;
-    if (sel == 13) return 0.5;
+    if (sel == 12) return 255;
+    if (sel == 13) return 128;
     if (sel == 14) return k.rgb;
     return 0;
 }
-float Alpha(uint sel, float4 r[4], float4 tex, float4 ras, float4 k) {
+int Alpha(uint sel, int4 r[4], int4 tex, int4 ras, int4 k) {
     if (sel < 4) return r[sel].a;
     if (sel == 4) return tex.a;
     if (sel == 5) return ras.a;
     if (sel == 6) return k.a;
     return 0;
 }
-float4 Input(uint rgb, uint a, float4 r[4], float4 tex, float4 ras, float4 k) {
-    return float4(Color(rgb & 15, r, tex, ras, k), Alpha(a & 7, r, tex, ras, k));
+int4 Input(uint rgb, uint a, int4 r[4], int4 tex, int4 ras, int4 k) {
+    return int4(Color(rgb & 15, r, tex, ras, k), Alpha(a & 7, r, tex, ras, k));
 }
-float TevScale(uint op) {
-    uint scale = (op >> 20) & 3;
-    return scale == 3 ? 0.5 : float(1u << scale);
+int4 TevUnits(float4 value) {
+    return int4(round(value * 255.0));
 }
-float4 Combine(uint4 op, float4 k, float4 r[4], float4 tex, float4 ras) {
+int4 Combine(uint4 op, int4 k, int4 r[4], int4 tex, int4 ras) {
     uint c = op.x, a = op.y;
-    tex = SwapChannels(tex, (a >> 2) & 3);
-    ras = SwapChannels(ras, a & 3);
-    float4 src = Input(c>>12, a>>13, r, tex, ras, k);
-    float4 dst = Input(c>>8, a>>10, r, tex, ras, k);
-    float4 weight = Input(c>>4, a>>7, r, tex, ras, k);
-    float4 add = Input(c, a>>4, r, tex, ras, k);
-    float4 result = add + lerp(src, dst, weight);
-    result.rgb *= TevScale(c);
-    result.a *= TevScale(a);
-    if (c & 0x80000) result.rgb = saturate(result.rgb);
-    if (a & 0x80000) result.a = saturate(result.a);
-    return result;
+    // A, B, C read the low byte. D preserves signed intermediate results.
+    int4 src = Input(c>>12, a>>13, r, tex, ras, k) & 255;
+    int4 dst = Input(c>>8, a>>10, r, tex, ras, k) & 255;
+    int4 weight = Input(c>>4, a>>7, r, tex, ras, k) & 255;
+    int4 add = Input(c, a>>4, r, tex, ras, k);
+    int4 flags = int4(op.xxxy >> 16);
+    int4 bias = ((flags & 1) - ((flags >> 1) & 1)) * 128;
+    int4 sub = (flags >> 2) & 1;
+    int4 scale = (flags >> 4) & 3;
+    int4 factor = 1 << (scale == 3 ? 0 : scale);
+    // Promote C to [0,256] and scale before rounding the interpolation.
+    int4 mix = src * 256 + (dst - src) * (weight + (weight >> 7));
+    int4 rounded = (mix * factor + (scale == 3 ? 0 : 128 - sub)) >> 8;
+    int4 value = (add + bias) * factor + (sub ? -rounded : rounded);
+    value = scale == 3 ? value >> 1 : value;
+    return (flags & 8) ? clamp(value, 0, 255) : clamp(value, -1024, 1023);
 }
 float4 Modulate(Vertex v) : SV_TARGET {
-    float4 r[4] = {regs[0], regs[1], regs[2], regs[3]};
+    int4 r[4] = {TevUnits(regs[0]), TevUnits(regs[1]), TevUnits(regs[2]), TevUnits(regs[3])};
     [unroll] for (uint i = 0; i < TEV_LIMIT; ++i) {
         uint4 op = stages[i];
         [branch] if (!op.w) break;
         float3 coord = v.stq[i];
         float2 uv = coord.z == 0 ? coord.xy : coord.xy / coord.z;
         float4 tex = images[i].SampleLevel(filters[i], uv, 0);
-        float4 value = Combine(op, konst[i], r, tex, v.color);
+        int4 value = Combine(op, TevUnits(konst[i]), r, TevUnits(SwapChannels(tex, (op.y>>2)&3)),
+                             TevUnits(SwapChannels(v.color, op.y&3)));
         r[op.x>>22].rgb = value.rgb;
         r[op.y>>22].a = value.a;
     }
-    if (!PassesAlphaTest(r[0].a)) discard;
-    return r[0];
+    int4 outputColor = r[0] & 255;
+    if (!PassesAlphaTest(outputColor.a)) discard;
+    return float4(outputColor) / 255.0;
 }
 )";
 }

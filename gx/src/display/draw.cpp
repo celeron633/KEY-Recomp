@@ -156,8 +156,9 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
     }
     for (unsigned i=0; i<stages; ++i) {
         const auto c = bp_[0xC0 + 2*i], a = bp_[0xC1 + 2*i];
-        if ((c | a) & 0x070000)
-            throw std::runtime_error(std::format("Unsupported TEV arithmetic {:06X}/{:06X}",c,a));
+        // Bias 3 changes the meaning of the subtract and scale fields.
+        if ((c & 0x30000)==0x30000 || (a & 0x30000)==0x30000)
+            throw std::runtime_error(std::format("Unsupported TEV comparison stage {} {:06X}/{:06X}",i,c,a));
         const auto order = (bp_[0x28+i/2] >> (12*(i%2))) & 0xFFF;
         const auto map = order & 7, coord = (order >> 3) & 7;
         if (order & 64) {
@@ -171,8 +172,10 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
         for (unsigned j=0; j<4; ++j)
             state.tev.constants[i][j] = Constant(tev_.data()+8, (selects >> (j==3 ? 5 : 0)) & 31,j);
     }
-    if ((layout.low & 0x181FE) || (layout.high & ~0xFFFFu) || !(layout.low & 0x600))
+    if (!SupportsDescriptor(layout))
         throw std::runtime_error("Unsupported GX vertex descriptor");
+    const auto textureMatrices = layout.TextureMatrixMask();
+    const auto matrixBytes = std::popcount(textureMatrices);
     const auto row = [&](unsigned i, float x, float y, float z) {
         return xf(i)*x + xf(i+1)*y + xf(i+2)*z + xf(i+3);
     };
@@ -193,6 +196,10 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
             continue;
         }
         const auto matrix = ((layout.low & 1 ? *p++ : xf_[0x1018]) & 63) * 4;
+        // Matrix bytes precede all vertex attributes, even for inactive
+        // generators. Enabled indices are packed in ascending texgen order.
+        const auto* indices = p;
+        p += matrixBytes;
         auto field = [&](unsigned slot, unsigned mode, unsigned size) -> const uint8_t* {
             if (mode == 1) { auto* data = p; p += size; return data; }
             const auto index = mode == 2 ? unsigned(*p) : detail::Word(p);
@@ -255,7 +262,9 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
             // Geometry texgen uses the original position, not the vertex
             // transformed for the screen. The selected XF matrix applies once.
             const auto& coords = source == 0 ? xyz : source == 1 ? normal : uv[source-5];
-            const auto base = detail::TextureMatrix(xf_[0x1018],xf_[0x1019],j)*4;
+            const auto index = (textureMatrices & (1u<<j)) ? (*indices++ & 63u)
+                : detail::TextureMatrix(xf_[0x1018],xf_[0x1019],j);
+            const auto base = index*4;
             const float z = (generator & 4) ? coords[2] : 1;
             float s = row(base,coords[0],coords[1],z), t = row(base+4,coords[0],coords[1],z);
             float q = (generator & 2) ? row(base+8,coords[0],coords[1],z) : 1;

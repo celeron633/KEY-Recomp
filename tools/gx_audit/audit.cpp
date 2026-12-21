@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gx_audit/audit.h"
-#include "gx/d3d11_renderer.h"
+#include "gx/display.h"
 #include "gx/texture.h"
 #include "gx/xfb.h"
 #include <algorithm>
@@ -45,16 +45,15 @@ void Sample::Texture(unsigned format) const {
 }
 
 void Sample::Stages(unsigned count) const {
-    Hit(count>MaxTevStages ? Missing : count==1 || count==6 || count==7 ? Tested : Untested,
+    Hit(count>MaxTevStages ? Missing : count==1 || count==2 || count==6 || count==7 ? Tested : Untested,
         std::format("TEV {} 级",count));
 }
 
 void Sample::Tev(unsigned op, unsigned bias) const {
     if (op >= 8 || bias == 3) Hit(Missing,"TEV 比较");
     else {
-        if (op) Hit(Missing,"TEV 减法");
-        if (bias) Hit(Missing,"TEV 偏移");
-        if (!op && !bias) Hit(Tested,"TEV 加法");
+        Hit(Tested,op ? "TEV 减法" : "TEV 加法");
+        if (bias) Hit(Tested,"TEV 偏移");
     }
 }
 
@@ -79,8 +78,9 @@ void Sample::TexGen(unsigned type, unsigned row) const {
 }
 
 void Sample::Vertex(const VertexLayout& layout) const {
-    if ((layout.low & 0x181FE) || (layout.high & ~0xFFFFu) || !(layout.low & 0x600))
+    if (!Display::SupportsDescriptor(layout))
         Hit(Missing,std::format("顶点描述 VCD {:08X}/{:08X}",layout.low,layout.high));
+    else if (layout.TextureMatrixMask()) Hit(Tested,"逐顶点纹理矩阵索引");
     if ((layout.low & 0x1800) && (layout.a & 0x200)) Hit(Missing,"NBT 法线");
     if ((layout.low & 0x6000) && ((layout.a>>14)&7)!=5) Hit(Missing,"非 RGBA8 顶点颜色");
 }

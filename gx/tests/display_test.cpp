@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gx/display.h"
 #include "gx/texture.h"
+#include <algorithm>
 #include <bit>
 #include <iostream>
 #include <stdexcept>
@@ -193,6 +194,124 @@ void TestTevSwaps(D3D11Renderer& renderer, std::span<const uint8_t> setup,
     renderer.Clear({0,0,0,1});
 }
 
+void TestTevArithmetic(D3D11Renderer& renderer, std::span<const uint8_t> setup,
+                       std::span<const uint8_t> quad) {
+    std::array<uint8_t,64> tile{};
+    for (unsigned i=0; i<16; ++i) {
+        tile[2*i]=200; tile[2*i+1]=16;
+        tile[32+2*i]=48; tile[33+2*i]=96;
+    }
+    Display display(renderer, {.read = [&](uint32_t, uint32_t) { return std::span(tile); }});
+    CommandProcessor cp({}, [&](auto bytes, const auto& layout) { display.Submit(bytes,layout); });
+    cp.Feed(setup);
+    const auto bp = [&](uint32_t v) {
+        cp.Feed(std::array<uint8_t,5>{0x61,uint8_t(v>>24),uint8_t(v>>16),uint8_t(v>>8),uint8_t(v)});
+    };
+    const auto checkPixel = [&](std::array<uint8_t,4> expected, const char* message) {
+        cp.Feed(quad);
+        const auto pixels=renderer.ReadRgba8();
+        Check(std::equal(expected.begin(),expected.end(),pixels.begin()),message);
+    };
+    bp(0x41000018); // No blending. PREV = (120,110,140,80).
+    bp(0xE0050078); bp(0xE106E08C);
+    cp.Feed(std::array<uint8_t,9>{0x10,0,0,0x10,0x0C,255,255,255,255});
+    // PLAY01 subtracts texture RGB from PREV. PGW10008 biases alpha by -128.
+    bp(0xC00C8FF0); bp(0xC10AF2F0);
+    checkPixel({104,62,44,72},"TEV texture subtraction or negative alpha bias");
+    // (PREV + 128 + texture) / 2 and (128 - texture.a * 64/256) * 2.
+    cp.Feed(std::array<uint8_t,9>{0x10,0,0,0x10,0x0C,255,255,255,64});
+    bp(0xC0398FF0); bp(0xC11DF2F0);
+    checkPixel({132,143,182,156},"TEV bias before independent scales and clamp");
+    bp(0xC02A8FF0); bp(0xC10C9F80);
+    checkPixel({32,120,255,0},"TEV negative RGB bias, 4x scale and alpha underflow");
+    // At weight 8, red contributes 0.5 and green contributes 1.5.
+    // Halfway cases round toward the larger final value for either sign.
+    cp.Feed(std::array<uint8_t,9>{0x10,0,0,0x10,0x0C,255,255,255,8});
+    bp(0xC008F8B0); bp(0xC108FF80);
+    checkPixel({121,112,143,80},"TEV additive interpolation rounding");
+    bp(0xC00CF8B0);
+    checkPixel({120,109,137,80},"TEV subtractive interpolation rounding");
+    // Keep negative RGB in REG0 until the second stage reads it through D.
+    bp(0x00000411); bp(0xC0448FFF); bp(0xC100FF80);
+    bp(0xC209FFF2); bp(0xC309FF80);
+    checkPixel({112,80,32,208},"TEV signed intermediate or positive bias");
+
+    // Bias 3 selects comparison independently in each combiner.
+    bp(0x00000011);
+    for (bool alpha : {false,true}) {
+        bp(alpha ? 0xC0098FFF : 0xC00B8FFF);
+        bp(alpha ? 0xC10BFFF0 : 0xC10AFFF0);
+        bool rejected=false;
+        try { display.Submit(quad,{0x200,1,0x41377008}); }
+        catch (const std::runtime_error& e) {
+            rejected=std::string_view(e.what()).starts_with("Unsupported TEV comparison stage 0");
+        }
+        Check(rejected,"TEV compare mode accepted as regular arithmetic");
+    }
+    renderer.Clear({0,0,0,1});
+}
+
+void TestVertexMatrices(D3D11Renderer& renderer, std::span<const uint8_t> setup) {
+    std::array<uint8_t,0x300> ram{};
+    const auto number = [&](unsigned at,float value) {
+        const auto bits=std::bit_cast<uint32_t>(value);
+        for (unsigned i=0; i<4; ++i) ram[at+i]=bits>>(24-8*i);
+    };
+    for (unsigned i=0; i<16; ++i) {
+        ram[0x100+2*i]=255;
+        ram[0x100+2*i+(i<8 ? 1 : 33)]=255; // Red top half, blue bottom half.
+    }
+    for (unsigned i=0; i<4; ++i) {
+        number(0x180+12*i,(i&1) ? 2.f : -2.f);
+        number(0x184+12*i,(i&2) ? -1.f : 1.f);
+    }
+    number(0x1C8,1.f); // Normal Z
+    number(0x1E4,0.125f); // Input T
+    number(0x200+28,0.875f); // Texture matrix 30, constant T
+    number(0x230+28,0.125f); // Texture matrix 33
+    Display display(renderer,{.read = [&](uint32_t at,uint32_t n) {
+        Check(at+n<=ram.size(),"Vertex matrix read outside test RAM");
+        return std::span(ram).subspan(at,n);
+    }});
+    CommandProcessor cp({},[&](auto bytes,const auto& layout){ display.Submit(bytes,layout); });
+    cp.Feed(setup);
+    const auto reg = [&](uint8_t index,uint32_t value) {
+        cp.Feed(std::array<uint8_t,6>{8,index,uint8_t(value>>24),uint8_t(value>>16),
+                                      uint8_t(value>>8),uint8_t(value)});
+    };
+    // cloth_fastner_01 uses PNMTXIDX, TEX1MTXIDX, POS8, NRM8 and TEX0_8.
+    reg(0x50,0x1405); reg(0x60,2); reg(0x70,0x41377009);
+    reg(0xA0,0x180); reg(0xB0,12); reg(0xA1,0x1C0); reg(0xB1,12);
+    reg(0xA4,0x1E0); reg(0xB4,8); reg(0xAE,0x200); reg(0xBE,48);
+    constexpr uint8_t config[]{
+        0x30,0,0,0xB0,0x78, 0x30,0,1,0xB0,0x84, // Indexed XF loads to rows 30 and 33.
+        0x10,0,0,0x10,0x41,0,0,2,0x80,
+        0x61,0,0,0,0x12, 0x61,0x28,0,0,0x48, 0x61,0x41,0,0,0x18,
+        0x61,0xC0,8,0xFF,0xF8, 0x61,0xC1,8,0xFF,0xC0
+    };
+    cp.Feed(config);
+    constexpr uint8_t strip[]{0x98,0,4, 0,0xDE,0,0,0, 0,30,1,0,0,
+                              0,33,2,0,0, 0,33,3,0,0};
+    for (uint8_t byte : strip) cp.Feed({&byte,1});
+    const auto image=renderer.ReadRgba8();
+    Check(image[2]==255 && image[62]==255 && image[960]==255 && image[1020]==255,
+          "Packed TEX1 matrix index, six-bit mask or interpolation");
+
+    // TEX0 has no override and must still use its XF default. Then enable
+    // TEX0 and inactive TEX7 as well. TEX1 is now the second packed index.
+    cp.Feed(std::array<uint8_t,5>{0x61,0x28,0,0,0x40});
+    cp.Feed(strip);
+    const auto fallback=renderer.ReadRgba8();
+    Check(fallback[0]==255 && fallback[960]==255,"Matrix override leaked into TEX0");
+    reg(0x50,0x1507);
+    cp.Feed(std::array<uint8_t,5>{0x61,0x28,0,0,0x48});
+    constexpr uint8_t packed[]{0x98,0,4, 0,33,30,0,0,0,0, 0,33,30,0,1,0,0,
+                               0,30,33,0,2,0,0, 0,30,33,0,3,0,0};
+    cp.Feed(packed);
+    Check(renderer.ReadRgba8()==image,"Sparse texture matrix index order or inactive index consumption");
+    renderer.Clear({0,0,0,1});
+}
+
 void TestDisplay() {
     D3D11Renderer renderer(16, 16, Adapter::Warp);
     std::array<uint8_t,64> texture{};
@@ -263,6 +382,8 @@ void TestDisplay() {
     TestTextureEviction(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
     TestDeferredCopies(std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
     TestTevSwaps(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
+    TestTevArithmetic(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
+    TestVertexMatrices(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart));
     bp(0x4A003C0F); bp(0x4B000010); bp(0x4D000001); bp(0x4E000100); bp(0x52004803);
     cp.Feed(stream);
     Check(copies == 1 && token && finish && cp.Stats().draws == 1, "PE events or quad count");

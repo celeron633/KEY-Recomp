@@ -71,9 +71,10 @@ void Archives() {
     Put(file,24,file.size()-128,true); Put(file,144,file.size()-148,true);
     Report report;
     ScanResource(report,file,"sample.gfa");
-    Check(Count(report,Status::Tested,"TEV 纹理通道交换",Source::Resource)==1 &&
-          Count(report,Status::Missing,"TEV 减法",Source::Resource)==1 &&
-          Count(report,Status::Missing,"TEV 偏移",Source::Resource)==1,"BRLYT counts or BPE decoding");
+    Check(Count(report,Status::Tested,"TEV 2 级",Source::Resource)==1 &&
+          Count(report,Status::Tested,"TEV 纹理通道交换",Source::Resource)==1 &&
+          Count(report,Status::Tested,"TEV 减法",Source::Resource)==1 &&
+          Count(report,Status::Tested,"TEV 偏移",Source::Resource)==1,"BRLYT counts or BPE decoding");
     file[149]=128;
     file[151]=0;
     file.insert(file.begin()+152,{127,0,254}); // 127 -> 128 -> 127
@@ -99,8 +100,8 @@ void Model() {
     file[shader+37]=0x61; Put(file,shader+38,0xC2010000); // Inactive second stage.
     Report report;
     ScanResource(report,file,"model.brres");
-    Check(Count(report,Status::Missing,"TEV 减法",Source::Resource)==1 &&
-          Count(report,Status::Missing,"TEV 偏移",Source::Resource)==0 &&
+    Check(Count(report,Status::Tested,"TEV 减法",Source::Resource)==1 &&
+          Count(report,Status::Tested,"TEV 偏移",Source::Resource)==0 &&
           Count(report,Status::Partial,"间接纹理级已启用",Source::Resource)==1,"MDL0 active stages");
     Put(file,mat+40,0xFFFFFFFC);
     Reject([&] { ScanResource(report,file,"invalid.brres"); });
@@ -116,14 +117,28 @@ void Capture() {
     Report report;
     ScanCapture(report,stream);
     Check(Count(report,Status::Tested,"TEV 纹理通道交换",Source::Fifo)==1 &&
-          Count(report,Status::Missing,"TEV 减法",Source::Fifo)==0 &&
+          Count(report,Status::Tested,"TEV 减法",Source::Fifo)==0 &&
           report.pipelines.size()==1 && report.pipelines.begin()->first[4]==4,"Masked FIFO state");
     std::istringstream truncated(stream.str().substr(0,30));
     Reject([&] { ScanCapture(report,truncated); });
 }
+
+void Descriptor() {
+    Report report;
+    const key::gx::VertexLayout cloth{0x1405,2,0x41377009};
+    Check(cloth.Stride()==5 && cloth.TextureMatrixMask()==2,"Cloth vertex stride");
+    Sample sample{report,Source::Resource,"cloth"};
+    sample.Vertex(cloth);
+    sample.Tev(0,3);
+    Check(Count(report,Status::Tested,"逐顶点纹理矩阵索引",Source::Resource)==1 &&
+          Count(report,Status::Missing,"TEV 比较",Source::Resource)==1 &&
+          report.risks.size()==1,"Descriptor or TEV compare status");
+    sample.Vertex({0x8200,0,0});
+    Check(report.risks.size()==2,"Second color descriptor silently accepted");
+}
 }
 
 int main() {
-    try { Dol(); Archives(); Model(); Capture(); }
+    try { Dol(); Archives(); Model(); Capture(); Descriptor(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }
