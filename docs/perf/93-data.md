@@ -2,7 +2,16 @@
 
 [性能索引](README.md) · [帧日志字段](90-frame-log.md) · [PowerShell 复算示例](91-deep-dive-deep.md#从-csv-找出长帧)
 
-归档保留 19 份 CSV 的原始数值、表头和行序。带表头的帧日志从 XFB 2 开始，因为首帧没有前一个显示间隔。早期版本只记录前八列，缺失的计数不能按零处理。以下采样区间均含首尾，按 `xfb` 列筛选。
+归档保留 23 份 CSV 的原始数值、表头和行序。完整帧日志从 XFB 2 开始，因为首帧没有前一个显示间隔。节选保留原帧号。早期版本只记录前八列，缺失的计数不能按零处理。以下采样区间均含首尾，按 `xfb` 列筛选。
+
+## Fountain Gardens
+
+[03 · 重复纹理校验](03-fountain-gardens.md)的四份日志均来自 `--gx-profile`，字段见[帧日志](90-frame-log.md)。每个文件保留同一次运行的连续行。
+
+| 位置 | 基线 `b668c85` | 优化 `92aa384` | XFB 区间 |
+| --- | --- | --- | --- |
+| 蓝色纽扣前的草坡 | [slope-before.csv](data/fountain-gardens/slope-before.csv) | [slope-after.csv](data/fountain-gardens/slope-after.csv) | 2,031～2,310 |
+| 经过坡底并停在水池台阶 | [steps-before.csv](data/fountain-gardens/steps-before.csv) | [steps-after.csv](data/fountain-gardens/steps-after.csv) | 1,925～2,430。分别统计 1,925～1,974 和 2,031～2,430，避开第 2,025 帧的截图 |
 
 ## Patch Castle
 
