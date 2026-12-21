@@ -45,6 +45,7 @@ struct Sample {
     void Tev(unsigned op, unsigned bias) const;
     void Swap(unsigned raster, unsigned texture) const;
     void Indirect(unsigned count) const;
+    void IndirectOp(uint32_t word, unsigned count) const;
     void Blend(unsigned mode) const;
     void TexGen(unsigned type, unsigned sourceRow) const;
     void Vertex(const VertexLayout& layout) const;

@@ -37,11 +37,11 @@ void Dol() {
     std::istringstream names("80000000 GXBegin\n80002000 GXSetNumTevStages\n");
     Report report;
     ScanDol(report,bytes,names);
-    Check(report.risks.size()==3 && report.risks.front().find("GX_LINES")!=std::string::npos &&
-          report.risks.front().find("0x80001004")!=std::string::npos,"Missing diagnostic detail");
-    Check(Count(report,Status::Missing,"GX_LINES",Source::Dol)==1 &&
+    Check(report.risks.size()==2 && report.risks.front().find("GXBegin")!=std::string::npos &&
+          report.risks.front().find("0x80001010")!=std::string::npos,"Missing diagnostic detail");
+    Check(Count(report,Status::Tested,"GX_LINES",Source::Dol)==1 &&
           Count(report,Status::Dynamic,"GXBegin",Source::Dol)==1 &&
-          Count(report,Status::Missing,"GX_POINTS",Source::Dol)==0 &&
+          Count(report,Status::Tested,"GX_POINTS",Source::Dol)==0 &&
           Count(report,Status::Missing,"TEV 9 级",Source::Dol)==1,"DOL call target or block boundary");
     bytes.pop_back();
     names.clear(); names.seekg(0);
@@ -98,11 +98,14 @@ void Model() {
     Put(file,mat+40,448); Put(file,mat+60,64);
     Put(file,shader,96); file[shader+32]=0x61; Put(file,shader+33,0xC0040000);
     file[shader+37]=0x61; Put(file,shader+38,0xC2010000); // Inactive second stage.
+    file[shader+42]=0x61; Put(file,shader+43,0x1006C270);
     Report report;
     ScanResource(report,file,"model.brres");
     Check(Count(report,Status::Tested,"TEV 减法",Source::Resource)==1 &&
           Count(report,Status::Tested,"TEV 偏移",Source::Resource)==0 &&
-          Count(report,Status::Partial,"间接纹理级已启用",Source::Resource)==1,"MDL0 active stages");
+          Count(report,Status::Tested,"间接纹理级已启用",Source::Resource)==1 &&
+          Count(report,Status::Tested,"间接纹理矩阵偏移",Source::Resource)==1 &&
+          Count(report,Status::Tested,"间接纹理坐标回绕",Source::Resource)==1,"MDL0 active stages");
     Put(file,mat+40,0xFFFFFFFC);
     Reject([&] { ScanResource(report,file,"invalid.brres"); });
 }
@@ -136,9 +139,28 @@ void Descriptor() {
     sample.Vertex({0x8200,0,0});
     Check(report.risks.size()==2,"Second color descriptor silently accepted");
 }
+
+void SmallDraws() {
+    Report report;
+    Fifo fifo(report);
+    const auto feed=[&](std::initializer_list<uint8_t> bytes) {
+        fifo.Submit({bytes.begin(),bytes.size()},{0x200,0,0});
+    };
+    feed({0x61,0,1,0xC0,0}); // CullAll applies to triangle faces only.
+    feed({0x61,0x27,0,0,2});
+    feed({0x61,0x8A,0x60,0,0});
+    feed({0xB8,0,1,0,0});
+    feed({0x61,0x10,0,2,0x70});
+    feed({0xB0,0,2,0,0,0,0});
+    Check(Count(report,Status::Tested,"GX_POINTS",Source::Fifo)==1 &&
+          Count(report,Status::Tested,"GX_LINESTRIP",Source::Fifo)==1 &&
+          Count(report,Status::Tested,"间接纹理级已启用",Source::Fifo)==2 &&
+          Count(report,Status::Tested,"间接纹理矩阵偏移",Source::Fifo)==1 &&
+          Count(report,Status::Tested,"纹理 RGBA8 (6)",Source::Fifo)==1,"Small draws or indirect map count");
+}
 }
 
 int main() {
-    try { Dol(); Archives(); Model(); Capture(); Descriptor(); }
+    try { Dol(); Archives(); Model(); Capture(); Descriptor(); SmallDraws(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

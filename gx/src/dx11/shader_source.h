@@ -115,16 +115,95 @@ int4 Combine(uint4 op, int4 k, int4 r[4], int4 tex, int4 ras) {
     value = scale == 3 ? value >> 1 : value;
     return (flags & 8) ? clamp(value, 0, 255) : clamp(value, -1024, 1023);
 }
+#if INDIRECT
+Texture2D offsetMaps[4] : register(t8);
+SamplerState offsetFilters[4] : register(s8);
+cbuffer Indirect : register(b1) {
+    uint4 indStages[8];
+    uint4 sources[4];
+    int4 indMatrices[6];
+    uint4 coordScales[2];
+};
+int WrapCoord(int value, uint mode) {
+    if (mode == 0) return value;
+    // Codes 1..5 wrap at 256..16 texels. Each texel has 7 fraction bits.
+    return mode >= 6 ? 0 : value & ((65536 >> mode) - 1);
+}
+int2 Translation(uint cmd, int3 data, int2 base) {
+    uint index = (cmd >> 9) & 3;
+    if (!index) return 0;
+    uint format = (cmd >> 2) & 3;
+    int3 bias = int3(cmd >> 4, cmd >> 5, cmd >> 6) & 1;
+    int3 delta = format == 0 ? data - 128 * bias : (data >> (format + 2)) + bias;
+    int4 s = indMatrices[2*index-2], t = indMatrices[2*index-1];
+    uint mode = (cmd >> 11) & 3;
+    int2 offset;
+    if (mode == 0) {
+        int3 u = delta * s.xyz, v = delta * t.xyz;
+        offset = int2(u.x+u.y+u.z, v.x+v.y+v.z) >> 3;
+    } else {
+        offset = (base * (mode == 1 ? delta.x : delta.y)) >> 8;
+    }
+    if (s.w >= 0) return offset >> s.w;
+    return s.w <= -24 ? 0 : offset << (-s.w);
+}
+#endif
 float4 Modulate(Vertex v) : SV_TARGET {
     int4 r[4] = {TevUnits(regs[0]), TevUnits(regs[1]), TevUnits(regs[2]), TevUnits(regs[3])};
+#if INDIRECT
+    // Work in GX texel units until the final lookup. A generator can feed
+    // maps of different dimensions, including maps used only for offsets.
+    int2 baseCoords[8];
+    [unroll] for (uint g=0; g<8; ++g) {
+        float3 stq = v.stq[g];
+        float2 uv = stq.z == 0 ? stq.xy : stq.xy / stq.z;
+        uint packed = coordScales[g/4][g%4];
+        baseCoords[g] = int2(uv * (uint2(packed & 65535, packed >> 16) + 1) * 128);
+    }
+    int3 offsets[4];
+    [unroll] for (uint j=0; j<4; ++j) {
+        uint4 src = sources[j];
+        offsets[j] = 0;
+        [branch] if (src.z) {
+            int2 ij = baseCoords[src.x] >> uint2(src.y & 15, src.y >> 4);
+            float2 uv = float2(ij) / (128.0 * src.zw);
+            offsets[j] = TevUnits(offsetMaps[j].SampleLevel(offsetFilters[j],uv,0)).abg;
+        }
+    }
+    int2 previous = 0;
+    int bump = 0;
+#endif
     [unroll] for (uint i = 0; i < TEV_LIMIT; ++i) {
         uint4 op = stages[i];
         [branch] if (!op.w) break;
+        float4 raster = v.color;
+#if INDIRECT
+        uint4 stage = indStages[i];
+        uint cmd = stage.x, refIndex = cmd & 3;
+        int2 base = baseCoords[op.z];
+        int2 ij = int2(WrapCoord(base.x,(cmd >> 13) & 7),WrapCoord(base.y,(cmd >> 16) & 7));
+        if (sources[refIndex].z) {
+            int3 data = offsets[refIndex];
+            ij += Translation(cmd,data,base);
+            uint component = (cmd >> 7) & 3;
+            if (component) {
+                uint fmt = (cmd >> 2) & 3;
+                bump = (data[component-1] << (fmt ? 6-fmt : 0)) & 248;
+            }
+        }
+        if (cmd & 0x100000) ij += previous;
+        previous = (ij << 8) >> 8; // Signed 24-bit TEV coordinates.
+        float2 uv = float2(previous) / (128.0 * stage.zw);
+        if (stage.y == 5) raster = bump / 255.0;
+        if (stage.y == 6) raster = (bump | (bump >> 5)) / 255.0;
+        if (stage.y == 7) raster = 0;
+#else
         float3 coord = v.stq[i];
         float2 uv = coord.z == 0 ? coord.xy : coord.xy / coord.z;
+#endif
         float4 tex = images[i].SampleLevel(filters[i], uv, 0);
         int4 value = Combine(op, TevUnits(konst[i]), r, TevUnits(SwapChannels(tex, (op.y>>2)&3)),
-                             TevUnits(SwapChannels(v.color, op.y&3)));
+                             TevUnits(SwapChannels(raster, op.y&3)));
         r[op.x>>22].rgb = value.rgb;
         r[op.y>>22].a = value.a;
     }

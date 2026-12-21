@@ -21,9 +21,9 @@ void Check(HRESULT hr, const char* operation) {
     throw std::runtime_error(message.str());
 }
 
-ComPtr<ID3DBlob> Compile(const char* entry, const char* profile, const char* stages = "8") {
+ComPtr<ID3DBlob> Compile(const char* entry, const char* profile, const char* stages = "8", bool indirect=false) {
     ComPtr<ID3DBlob> code, errors;
-    const D3D_SHADER_MACRO defines[]{{"TEV_LIMIT",stages}, {nullptr,nullptr}};
+    const D3D_SHADER_MACRO defines[]{{"TEV_LIMIT",stages}, {"INDIRECT",indirect ? "1" : "0"}, {nullptr,nullptr}};
     HRESULT hr = D3DCompile(dx11::shader, sizeof(dx11::shader)-1, "gx", defines, nullptr, entry,
                            profile, D3DCOMPILE_ENABLE_STRICTNESS, 0, &code, &errors);
     if (FAILED(hr) && errors) throw std::runtime_error(static_cast<const char*>(errors->GetBufferPointer()));
@@ -32,6 +32,8 @@ ComPtr<ID3DBlob> Compile(const char* entry, const char* profile, const char* sta
 }
 
 constexpr UINT DirectStride = 12;
+constexpr UINT TextureSlots = MaxTevStages+MaxIndirectStages;
+static_assert(TextureSlots==12 && sizeof(IndirectParameters)==320);
 static_assert(MaxTevStages == 8 && sizeof(ScreenVertex) == 112);
 static_assert(offsetof(TevParameters, alphaTest) == 320 && offsetof(TevParameters, swapTables) == 324 &&
               sizeof(TevParameters) == 336);
@@ -55,6 +57,8 @@ struct D3D11Renderer::Impl {
     ComPtr<ID3D11Buffer> buffer;
     ComPtr<ID3D11PixelShader> pixel;
     std::array<ComPtr<ID3D11PixelShader>,3> modulate;
+    ComPtr<ID3D11PixelShader> indirectShader;
+    ComPtr<ID3D11Buffer> indirectUniforms;
     ComPtr<ID3D11Buffer> uniforms;
     ComPtr<ID3D11DepthStencilView> depthView;
     std::array<ComPtr<ID3D11RasterizerState>,3> rasterizers;
@@ -112,20 +116,26 @@ struct D3D11Renderer::Impl {
         Check(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &vertex), "Create VS");
         Check(device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &pixel), "Create PS");
         context->VSSetShader(vertex.Get(), nullptr, 0);
-        // Compile the common short pipelines up front. Identical TEV math,
-        // but the driver can discard unused texture samples and registers.
+        // Keep the direct variants small and avoid compiling on the first
+        // in-game draw that uses indirect texture coordinates.
         constexpr const char* limits[]{"1","2","8"};
         for (size_t i = 0; i < modulate.size(); ++i) {
             const auto tex = Compile("Modulate", "ps_5_0", limits[i]);
             Check(device->CreatePixelShader(tex->GetBufferPointer(), tex->GetBufferSize(), nullptr, &modulate[i]),
                   "Create textured PS");
         }
+        const auto ind=Compile("Modulate","ps_5_0","8",true);
+        Check(device->CreatePixelShader(ind->GetBufferPointer(),ind->GetBufferSize(),nullptr,&indirectShader),
+              "Create indirect PS");
         D3D11_BUFFER_DESC params{};
         params.ByteWidth = sizeof(TevParameters);
         params.Usage = D3D11_USAGE_DEFAULT;
         params.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         Check(device->CreateBuffer(&params, nullptr, &uniforms), "Create TEV constants");
         context->PSSetConstantBuffers(0, 1, uniforms.GetAddressOf());
+        params.ByteWidth=sizeof(IndirectParameters);
+        Check(device->CreateBuffer(&params, nullptr, &indirectUniforms), "Create indirect constants");
+        context->PSSetConstantBuffers(1, 1, indirectUniforms.GetAddressOf());
         D3D11_INPUT_ELEMENT_DESC fields[3 + MaxTevStages]{
             {"POSITION",0,DXGI_FORMAT_R32G32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
             {"COLOR",0,DXGI_FORMAT_R8G8B8A8_UNORM,0,8,D3D11_INPUT_PER_VERTEX_DATA,0},
@@ -186,15 +196,28 @@ struct D3D11Renderer::Impl {
         context->OMSetDepthStencilState(depth.Get(), 0);
         context->OMSetBlendState(blend.Get(), nullptr, 0xFFFFFFFF);
         context->UpdateSubresource(uniforms.Get(), 0, nullptr, &state.tev, 0, 0);
-        ID3D11ShaderResourceView* srvs[MaxTevStages]{};
-        ID3D11SamplerState* filters[MaxTevStages]{};
+        ID3D11ShaderResourceView* srvs[TextureSlots]{};
+        ID3D11SamplerState* filters[TextureSlots]{};
         for (unsigned i=0; i<MaxTevStages; ++i) {
             if (!state.tev.stages[i][3]) break;
             if (state.images[i]) srvs[i] = state.images[i]->view.Get();
             filters[i] = Sampler(state.modes[i]);
         }
-        context->PSSetShaderResources(0, MaxTevStages, srvs);
-        context->PSSetSamplers(0, MaxTevStages, filters);
+        if (const auto& ind=state.indirect) {
+            context->PSSetShader(indirectShader.Get(),nullptr,0);
+            context->UpdateSubresource(indirectUniforms.Get(),0,nullptr,&ind->params,0,0);
+            for (unsigned i=0; i<MaxIndirectStages; ++i) {
+                if (!ind->images[i]) continue;
+                srvs[MaxTevStages+i]=ind->images[i]->view.Get();
+                filters[MaxTevStages+i]=Sampler(ind->modes[i]);
+            }
+        } else {
+            const auto& stages=state.tev.stages;
+            const auto variant = !stages[1][3] ? 0 : !stages[2][3] ? 1 : 2;
+            context->PSSetShader(modulate[variant].Get(), nullptr, 0);
+        }
+        context->PSSetShaderResources(0, TextureSlots, srvs);
+        context->PSSetSamplers(0, TextureSlots, filters);
     }
 
     void Draw(std::span<const ScreenVertex> vertices) {
@@ -234,7 +257,9 @@ struct D3D11Renderer::Impl {
         constexpr auto bytes = offsetof(TevParameters, swapTables) + sizeof(uint32_t);
         return state.cull == batchState.cull && state.blend == batchState.blend &&
                state.depth == batchState.depth && state.images == batchState.images &&
-               state.modes == batchState.modes && !std::memcmp(&state.tev, &batchState.tev, bytes);
+               state.modes == batchState.modes && !std::memcmp(&state.tev, &batchState.tev, bytes) &&
+               (state.indirect==batchState.indirect || (state.indirect && batchState.indirect &&
+                                                        *state.indirect==*batchState.indirect));
     }
 
     void Flush() {
@@ -242,6 +267,7 @@ struct D3D11Renderer::Impl {
         Draw(batch);
         batch.clear();
         batchState.images = {};
+        batchState.indirect.reset();
     }
 
     void Append(std::span<const ScreenVertex> vertices, const GxDrawState& state) {
@@ -252,9 +278,6 @@ struct D3D11Renderer::Impl {
         if (batch.empty()) {
             // Bind while the originating FIFO command still owns diagnostics.
             context->RSSetState(rasterizers.at(static_cast<size_t>(state.cull)).Get());
-            const auto& stages = state.tev.stages;
-            const auto variant = !stages[1][3] ? 0 : !stages[2][3] ? 1 : 2;
-            context->PSSetShader(modulate[variant].Get(), nullptr, 0);
             Bind(state);
             if (vertices.size() >= limit) return Draw(vertices);
             batchState = state;
@@ -432,9 +455,9 @@ std::shared_ptr<GpuTexture> D3D11Renderer::Snapshot(bool halfScale, bool opaque)
         ctx->CopyResource(image->snapshot.Get(), gpu.target.Get());
     } else {
         // The pooled destination may still be bound by a previous draw.
-        ID3D11ShaderResourceView* empty[MaxTevStages]{};
+        ID3D11ShaderResourceView* empty[TextureSlots]{};
         ID3D11UnorderedAccessView* none = nullptr;
-        ctx->PSSetShaderResources(0, MaxTevStages, empty);
+        ctx->PSSetShaderResources(0, TextureSlots, empty);
         ctx->OMSetRenderTargets(0, nullptr, nullptr);
         ctx->CSSetShader(gpu.copyOpaque.Get(), nullptr, 0);
         ctx->CSSetShaderResources(0, 1, gpu.source.GetAddressOf());

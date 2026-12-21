@@ -112,6 +112,12 @@ void Layout(Report& report, View file, const std::string& path) {
                 const auto stage=mat.Slice(offset,16);
                 sample.Swap(stage.Byte(3)>>1&3,stage.Byte(3)>>3&3);
                 for (auto op : {stage.Byte(6),stage.Byte(10)}) sample.Tev(op&15,op>>4&3);
+                // BRLYT packs the GXSetTevIndirect arguments differently from BP.
+                const auto matrix=stage.Byte(13), flags=stage.Byte(15);
+                const auto cmd=(stage.Byte(12)&3) | ((flags&3)<<2) | ((matrix&7)<<4) |
+                    ((flags>>4&3)<<7) | ((matrix>>3&15)<<9) | ((stage.Byte(14)&63)<<13) |
+                    ((flags>>2&1)<<20) | ((flags>>3&1)<<19);
+                sample.IndirectOp(cmd,ind);
             }
             if (flags>>23&1) offset+=4;
             if (flags>>24&1) sample.Blend(mat.Byte(offset));
@@ -166,6 +172,7 @@ void Model(Report& report, View mdl, const std::string& path) {
             const auto c=bp[0xC0+2*i], a=bp[0xC1+2*i];
             for (auto eq : {c,a}) sample.Tev(eq>>18&1,eq>>16&3);
             sample.Swap(a&3,a>>2&3);
+            sample.IndirectOp(bp[0x10+i],mat.Byte(23));
         }
     });
     if (auto pos=mdl.Word(0x38)) Group(mdl,pos,[&](size_t start) {

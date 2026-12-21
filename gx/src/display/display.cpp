@@ -79,6 +79,7 @@ std::shared_ptr<GpuTexture> Display::Texture(unsigned slot) {
 Display::Display(D3D11Renderer& renderer, Callbacks callbacks)
     : renderer_(renderer), callbacks_(std::move(callbacks)) {
     bp_[0xFE] = 0xFFFFFF;
+    bp_[0x22] = 0x0606; // One pixel for both lines and points.
     // Preserve RGBA for streams that don't initialize the TEV swap tables.
     for (unsigned i=0; i<4; ++i) {
         bp_[0xF6+2*i] = 0x4;
@@ -117,9 +118,12 @@ std::string Display::DescribeState() const {
             out += '\n';
         }
     }
+    out+=std::format("BP line_point={:06X} ind_order={:06X} ind_scales={:06X}/{:06X}\n",
+                     bp_[0x22],bp_[0x27],bp_[0x25],bp_[0x26]);
     for (unsigned i = 0; i < stages; ++i) {
         const auto order = (bp_[0x28+i/2] >> (12*(i%2))) & 0xFFF;
         out += std::format("tev[{}] color={:06X} alpha={:06X} order={:03X}", i, bp_[0xC0+2*i], bp_[0xC1+2*i], order);
+        if (bp_[0x10+i]) out+=std::format(" indirect={:06X}",bp_[0x10+i]);
         if (order & 64) {
             const auto unit = (order & 3) + (order & 4 ? 0x20 : 0);
             out += std::format(" map={} coord={} image={:06X} address=0x{:08X} mode={:06X}",
@@ -156,7 +160,7 @@ void Display::Submit(Bytes packet, const VertexLayout& layout) {
         return;
     }
     const auto primitive = op & 0xF8;
-    if ((primitive == 0x80 || primitive == 0x90 || primitive == 0x98 || primitive == 0xA0) &&
+    if ((primitive == 0x80 || (primitive >= 0x90 && primitive <= 0xB8)) &&
         packet.size() >= 3) return Draw(packet, layout);
     throw std::runtime_error(std::format("Unsupported display opcode 0x{:02X}", op));
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gx_audit/audit.h"
 #include "gx/display.h"
+#include "gx/indirect.h"
 #include "gx/texture.h"
 #include "gx/xfb.h"
 #include <algorithm>
@@ -27,9 +28,9 @@ void Sample::Primitive(unsigned op) const {
     case 0x90: Hit(Tested,"GX_TRIANGLES"); break;
     case 0x98: Hit(Tested,"GX_TRIANGLESTRIP"); break;
     case 0xA0: Hit(Tested,"GX_TRIANGLEFAN"); break;
-    case 0xA8: Hit(Missing,"GX_LINES"); break;
-    case 0xB0: Hit(Missing,"GX_LINESTRIP"); break;
-    case 0xB8: Hit(Missing,"GX_POINTS"); break;
+    case 0xA8: Hit(Tested,"GX_LINES"); break;
+    case 0xB0: Hit(Tested,"GX_LINESTRIP"); break;
+    case 0xB8: Hit(Tested,"GX_POINTS"); break;
     default: Hit(Missing,std::format("图元 0x{:02X}",op));
     }
 }
@@ -63,7 +64,20 @@ void Sample::Swap(unsigned raster, unsigned texture) const {
 }
 
 void Sample::Indirect(unsigned count) const {
-    if (count) Hit(Partial,"间接纹理级已启用");
+    if (count>MaxIndirectStages) Hit(Missing,"间接纹理超过 4 级");
+    else if (count) Hit(Tested,"间接纹理级已启用");
+}
+
+void Sample::IndirectOp(uint32_t word, unsigned count) const {
+    const IndirectCommand cmd{word};
+    if (!cmd.Samples(count) && !cmd.Wrap() && !cmd.AddPrevious()) return;
+    if (cmd.Reserved()) return Hit(Missing,"保留的间接纹理配置");
+    if (cmd.Samples(count)) {
+        if (cmd.Matrix()) Hit(Tested,"间接纹理矩阵偏移");
+        if (cmd.Bump()) Hit(Tested,"间接纹理凹凸透明度");
+    }
+    if (cmd.Wrap()) Hit(Tested,"间接纹理坐标回绕");
+    if (cmd.AddPrevious()) Hit(Tested,"间接纹理坐标累加");
 }
 
 void Sample::Blend(unsigned mode) const {
@@ -127,7 +141,8 @@ void Fifo::Submit(std::span<const uint8_t> packet, const VertexLayout& layout) {
     const auto mode = bp_[0];
     Sample draw{report_,Source::Fifo,std::format("XFB #{} 包 #{} GENMODE={:06X}",frames_+1,packets_,mode)};
     draw.Primitive(op&0xF8);
-    if ((mode>>14 & 3)==3 || (packet[1]==0 && packet[2]<3)) return;
+    const unsigned count=(packet[1]<<8) | packet[2];
+    if (op<0xA8 ? ((mode>>14 & 3)==3 || count<3) : count<(op>=0xB8 ? 1u : 2u)) return;
     draw.Vertex(layout);
     for (auto channel : {xf_[0x0E],xf_[0x10]}) {
         if ((channel&2) && (channel&0x783C) && (channel>>9&3)==1)
@@ -140,7 +155,8 @@ void Fifo::Submit(std::span<const uint8_t> packet, const VertexLayout& layout) {
         bp_[0x20]!=(left<<12 | top) || bp_[0x21]!=((left+639)<<12 | (top+479)))
         draw.Hit(Missing,"局部视口或裁剪");
     draw.Blend(bp_[0x41]&0x800 ? 3 : bp_[0x41]&3);
-    draw.Indirect(mode>>16 & 7);
+    const auto indirectCount=mode>>16 & 7;
+    draw.Indirect(indirectCount);
     if ((mode&15)>8) draw.Hit(Missing,"纹理生成器超过 8 个");
     for (unsigned j=0; j<std::min(mode&15,8u); ++j)
         draw.TexGen(xf_[0x40+j]>>4 & 7,xf_[0x40+j]>>7 & 31);
@@ -151,17 +167,22 @@ void Fifo::Submit(std::span<const uint8_t> packet, const VertexLayout& layout) {
     if (report_.pipelines.size()<4096 || report_.pipelines.contains(pipeline))
         ++report_.pipelines[pipeline];
     else ++report_.untracked;
-    for (unsigned i=0; i<stages; ++i) {
-        const auto color = bp_[0xC0+2*i], alpha = bp_[0xC1+2*i];
-        for (auto eq : {color,alpha}) draw.Tev(eq>>18&1,eq>>16&3);
-        draw.Swap(alpha&3,alpha>>2&3);
-        const auto order = bp_[0x28+i/2] >> (12*(i%2));
-        if (!(order&64)) continue;
-        const auto unit = (order&3) + (order&4 ? 0x20 : 0);
+    const auto texture=[&](unsigned map) {
+        const auto unit = (map&3) + (map&4 ? 0x20 : 0);
         draw.Texture(bp_[0x88+unit]>>20);
         const auto mode0 = bp_[0x80+unit];
         if (mode0 & 0x60) draw.Hit(Partial,"多级纹理过滤");
         if (((mode0>>7)^(mode0>>4))&1) draw.Hit(Partial,"缩小与放大滤镜不同");
+    };
+    for (unsigned i=0; i<stages; ++i) {
+        const auto color = bp_[0xC0+2*i], alpha = bp_[0xC1+2*i];
+        for (auto eq : {color,alpha}) draw.Tev(eq>>18&1,eq>>16&3);
+        draw.Swap(alpha&3,alpha>>2&3);
+        const IndirectCommand cmd{bp_[0x10+i]};
+        draw.IndirectOp(cmd.word,indirectCount);
+        if (cmd.Samples(indirectCount)) texture(bp_[0x27]>>(6*cmd.Source()));
+        const auto order = bp_[0x28+i/2] >> (12*(i%2));
+        if (order&64) texture(order);
     }
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gx/display.h"
+#include "gx/indirect.h"
 #include "fields.h"
 #include <algorithm>
 #include <bit>
@@ -112,18 +113,61 @@ void Shade(std::array<uint8_t,4>& rgba, const uint32_t* xf, const uint8_t* color
         }
     }
 }
+
+// GX widens a segment along its minor screen axis. Keeping the endpoint
+// attributes at both corners preserves color, depth and projective STQ.
+void Expand(std::vector<ScreenVertex>& out, const ScreenVertex& a, const ScreenVertex& b,
+            bool point, float dx, float dy, const std::array<float,8>& offsets) {
+    if (!point) {
+        if (a.x==b.x && a.y==b.y) return;
+        if (std::abs(b.y-a.y)*dx > std::abs(b.x-a.x)*dy) dy=0;
+        else dx=0;
+    }
+    ScreenVertex tl=a, tr=a, bl=b, br=b;
+    tl.x-=dx; tl.y+=dy;
+    br.x+=dx; br.y-=dy;
+    tr.x+=dx; tr.y+=point ? dy : -dy;
+    bl.x-=dx; bl.y+=point ? -dy : dy;
+    for (unsigned i=0; i<offsets.size(); ++i) {
+        tr.stq[i][0]+=offsets[i];
+        br.stq[i][0]+=offsets[i];
+        if (point) {
+            bl.stq[i][1]+=offsets[i];
+            br.stq[i][1]+=offsets[i];
+        }
+    }
+    out.insert(out.end(),{tl,tr,bl, bl,tr,br});
+}
+
+void IndirectMatrices(IndirectParameters& params, const std::array<uint32_t,256>& bp) {
+    for (unsigned i=0; i<8; ++i)
+        params.scales[i]=(bp[0x30+2*i]&65535) | (bp[0x31+2*i]<<16);
+    for (unsigned i=0; i<3; ++i) {
+        // BP stores a signed 2x3 matrix by column. The exponent is split
+        // across the top two bits of all three words.
+        int scale=0;
+        for (unsigned j=0; j<3; ++j) {
+            const auto col=bp[6+3*i+j];
+            for (unsigned row=0; row<2; ++row)
+                params.matrices[2*i+row][j]=int(((col>>(11*row))&2047)^1024)-1024;
+            scale |= int(col>>22) << (2*j);
+        }
+        params.matrices[2*i][3]=params.matrices[2*i+1][3]=17-scale;
+    }
+}
 }
 
 void Display::Draw(Bytes packet, const VertexLayout& layout) {
     const auto count = detail::Word(packet.data()+1), stride = layout.Stride();
     const auto primitive = packet[0] & 0xF8;
     if (packet.size() != 3 + count * stride || (primitive == 0x80 && count%4) ||
-        (primitive == 0x90 && count%3))
+        (primitive == 0x90 && count%3) || (primitive == 0xA8 && count%2))
         throw std::runtime_error("Malformed GX vertex packet");
     // BP GENMODE culls triangles by winding, including both sides of a strip.
     // Consume the packet but avoid any draw or attachment writes for CullAll.
-    const auto cull = CullMode((bp_[0] >> 14) & 3);
-    if (count < 3 || cull == CullMode::All) return;
+    const bool point = primitive==0xB8, expand = primitive>=0xA8;
+    const auto cull = expand ? CullMode::None : CullMode((bp_[0] >> 14) & 3);
+    if (count < (point ? 1u : expand ? 2u : 3u) || cull == CullMode::All) return;
     const auto xf = [&](unsigned i) { return std::bit_cast<float>(xf_[i]); };
     const float halfWidth = renderer_.Width() * 0.5f, halfHeight = renderer_.Height() * 0.5f;
     const unsigned left = (bp_[0x59] & 1023) * 2, top = ((bp_[0x59] >> 10) & 1023) * 2;
@@ -144,9 +188,38 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
     state.depth = bp_[0x40];
     const auto stages = 1 + ((bp_[0] >> 10) & 15);
     const auto generators = bp_[0] & 15;
+    const auto indirectCount = (bp_[0] >> 16) & 7;
+    if (indirectCount>MaxIndirectStages)
+        throw std::runtime_error("Too many GX indirect stages");
     if (stages > MaxTevStages || generators > 8)
         throw std::runtime_error(std::format("Unsupported GX pipeline: {} stages, {} generators", stages, generators));
     std::array<std::shared_ptr<GpuTexture>,8> bound{};
+    const auto unit = [](unsigned map) { return (map&3) + (map>=4 ? 0x20 : 0); };
+    const auto bind = [&](unsigned map) {
+        if (!bound[map]) bound[map]=Texture(unit(map));
+        return bound[map];
+    };
+    std::shared_ptr<IndirectState> indirect;
+    for (unsigned i=0; i<stages; ++i) {
+        const IndirectCommand cmd{bp_[0x10+i]};
+        const auto source=cmd.Source();
+        const bool sample=cmd.Samples(indirectCount);
+        if (!sample && !cmd.Wrap() && !cmd.AddPrevious()) continue;
+        if (cmd.Reserved())
+            throw std::runtime_error(std::format("Invalid GX indirect stage {}: {:06X}",i,cmd.word));
+        if (!indirect) {
+            indirect=std::make_shared<IndirectState>();
+            IndirectMatrices(indirect->params,bp_);
+        }
+        if (!sample || indirect->images[source]) continue;
+        const auto order=bp_[0x27]>>(6*source), map=order&7, coord=(order>>3)&7;
+        const auto scale=(bp_[0x25+source/2]>>(8*(source%2)))&255;
+        const auto image=bp_[0x88+unit(map)];
+        indirect->images[source]=bind(map);
+        indirect->modes[source]=bp_[0x80+unit(map)];
+        indirect->params.sources[source]={coord<generators ? coord : 0,scale,
+                                          (image&1023)+1,((image>>10)&1023)+1};
+    }
     state.tev.swapTables = 0;
     for (unsigned i=0; i<4; ++i) {
         state.tev.registers[i] = Register(tev_.data()+2*i);
@@ -162,16 +235,20 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
         const auto order = (bp_[0x28+i/2] >> (12*(i%2))) & 0xFFF;
         const auto map = order & 7, coord = (order >> 3) & 7;
         if (order & 64) {
-            const auto unit = (map & 3) + (map >= 4 ? 0x20 : 0);
-            if (!bound[map]) bound[map] = Texture(unit);
-            state.images[i] = bound[map];
-            state.modes[i] = bp_[0x80+unit];
+            state.images[i] = bind(map);
+            state.modes[i] = bp_[0x80+unit(map)];
         }
-        state.tev.stages[i] = {c, a, coord, 1};
+        if (indirect) {
+            const auto image=bp_[0x88+unit(map)];
+            indirect->params.stages[i]={bp_[0x10+i],(order>>7)&7,
+                                        (image&1023)+1,((image>>10)&1023)+1};
+        }
+        state.tev.stages[i] = {c, a, indirect && coord>=generators ? 0 : coord, 1};
         const auto selects = bp_[0xF6+i/2] >> (4+10*(i%2));
         for (unsigned j=0; j<4; ++j)
             state.tev.constants[i][j] = Constant(tev_.data()+8, (selects >> (j==3 ? 5 : 0)) & 31,j);
     }
+    state.indirect=std::move(indirect);
     if (!SupportsDescriptor(layout))
         throw std::runtime_error("Unsupported GX vertex descriptor");
     const auto textureMatrices = layout.TextureMatrixMask();
@@ -181,7 +258,21 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
     };
     auto& vertices = vertexBuffer_;
     vertices.clear();
-    vertices.reserve(primitive == 0x90 ? count : count * 3);
+    vertices.reserve(primitive==0x90 ? count : count*(expand ? 6 : 3));
+    std::array<float,8> offsets{};
+    float dx=0, dy=0;
+    if (expand) {
+        const auto size=bp_[0x22];
+        const float pixels=float((size >> (point ? 8 : 0)) & 255)/6;
+        dx=pixels/renderer_.Width();
+        dy=pixels/renderer_.Height();
+        constexpr float offset[]{0,1.f/16,1.f/8,1.f/4,1.f/2,1,1,1};
+        const auto amount=offset[(size >> (point ? 19 : 16))&7];
+        for (unsigned j=0; j<(state.indirect ? generators : stages); ++j) {
+            const auto coord=state.indirect ? j : state.tev.stages[j][2];
+            if (bp_[0x30+coord*2] & (point ? 0x80000 : 0x40000)) offsets[j]=amount;
+        }
+    }
     std::array<Bytes,12> arrays{};
     // In a direct triangle list, equal records under the same XF state
     // produce equal vertices. Adjacent faces often share the last edge.
@@ -282,7 +373,14 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
                     generated[j][k] = std::clamp(generated[j][k]*0.5f,-1.f,1.f);
             }
         }
-        for (unsigned j=0; j<stages; ++j) v.stq[j] = generated[state.tev.stages[j][2]];
+        if (state.indirect) v.stq=generated;
+        else for (unsigned j=0; j<stages; ++j) v.stq[j] = generated[state.tev.stages[j][2]];
+        if (expand) {
+            if (point || (primitive==0xB0 ? i!=0 : (i&1)!=0))
+                Expand(vertices,point ? v : prev,v,point,dx,dy,offsets);
+            prev=v;
+            continue;
+        }
         if (primitive == 0x90) {
             vertices.push_back(v);
             continue;

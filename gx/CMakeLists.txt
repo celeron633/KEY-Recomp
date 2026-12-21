@@ -20,7 +20,7 @@ target_compile_features(gx PUBLIC cxx_std_20)
 target_include_directories(gx PUBLIC include)
 
 if(BUILD_TESTING)
-    foreach(name IN ITEMS stream xfb command_processor display)
+    foreach(name IN ITEMS stream xfb command_processor display effects)
         add_executable(gx_${name}_test tests/${name}_test.cpp)
         target_link_libraries(gx_${name}_test PRIVATE gx)
         add_test(NAME gx.${name} COMMAND gx_${name}_test)

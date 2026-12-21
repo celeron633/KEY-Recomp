@@ -11,11 +11,12 @@ struct ID3D11ShaderResourceView;
 namespace key::gx {
 enum class Adapter { Hardware, Warp };
 inline constexpr unsigned MaxTevStages = 8;
+inline constexpr unsigned MaxIndirectStages = 4;
 struct ScreenVertex {
     float x, y;
     std::array<uint8_t,4> rgba;
     float z;
-    // Keep Q through interpolation for projected textures.
+    // Per TEV stage for direct draws, per generator for indirect draws.
     std::array<std::array<float,3>,MaxTevStages> stq;
 };
 
@@ -33,10 +34,27 @@ struct alignas(16) TevParameters {
     // Four RGBA maps, two bits per output component. 0xE4 preserves RGBA.
     uint32_t swapTables = 0xE4E4E4E4;
 };
+// Only indirect draws need a second pixel constant buffer and source maps.
+struct alignas(16) IndirectParameters {
+    // Command, raster channel, direct image width and height.
+    std::array<std::array<uint32_t,4>,MaxTevStages> stages{};
+    // Coordinate, packed S/T shifts, source image width and height.
+    std::array<std::array<uint32_t,4>,MaxIndirectStages> sources{};
+    std::array<std::array<int32_t,4>,6> matrices{}; // Two rows per matrix, w = right shift.
+    std::array<uint32_t,8> scales{}; // S and T scale minus one, 16 bits each.
+    bool operator==(const IndirectParameters&) const = default;
+};
+struct IndirectState {
+    IndirectParameters params;
+    std::array<std::shared_ptr<GpuTexture>,MaxIndirectStages> images;
+    std::array<uint32_t,MaxIndirectStages> modes{};
+    bool operator==(const IndirectState&) const = default;
+};
 struct GxDrawState {
     TevParameters tev;
     std::array<std::shared_ptr<GpuTexture>,MaxTevStages> images;
     std::array<uint32_t,MaxTevStages> modes{};
+    std::shared_ptr<const IndirectState> indirect;
     uint32_t blend{}, depth{};
     CullMode cull = CullMode::None;
 };
