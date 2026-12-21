@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "guest_abi/guest_abi.h"
 #include "audio_output.h"
-#include "input/gamepad.h"
+#include "window.h"
 #include "gx/display.h"
 #include "runtime/boot_memory.h"
 #include "runtime/boot/clock.h"
@@ -18,8 +18,6 @@
 #include "runtime/threading/continuations.h"
 #include "runtime/threading/scheduler.h"
 #include "runtime/rk5e01.h"
-#define NOMINMAX
-#include <windows.h>
 #include <bcrypt.h>
 #include <algorithm>
 #include <array>
@@ -47,6 +45,7 @@ std::array<uint8_t, 8192> axCode;
 AxMailbox ax;
 AudioOutput audio;
 GamepadInput gamepad;
+Settings active;
 
 std::vector<uint8_t> Read(const fs::path& path, size_t limit) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
@@ -112,61 +111,6 @@ void InitDevices(const fs::path& root, const fs::path& saves, const BootLayout& 
 
 struct Stop {};
 
-LRESULT CALLBACK WindowProc(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_CLOSE || (msg == WM_KEYDOWN && wp == VK_ESCAPE)) {
-        PostQuitMessage(0);
-        return 0;
-    }
-    if (msg == WM_KILLFOCUS || msg == WM_SETFOCUS) WpadFocus(msg == WM_SETFOCUS);
-    if (msg == WM_MOUSELEAVE || msg == WM_SIZE) WpadMouse({}, false);
-    if (msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP) {
-        TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, 0};
-        TrackMouseEvent(&track);
-        RECT rect{};
-        GetClientRect(window, &rect);
-        const POINT point{short(LOWORD(lp)), short(HIWORD(lp))};
-        // DXGI stretches the rendered image over the full client area.
-        if (PtInRect(&rect, point) && rect.right > 1 && rect.bottom > 1)
-            WpadMouse(Pointer{2.f * point.x / (rect.right - 1) - 1, 2.f * point.y / (rect.bottom - 1) - 1},
-                      (wp & MK_LBUTTON) != 0);
-        else WpadMouse({}, false);
-        return 0;
-    }
-    if (msg == WM_KEYDOWN || msg == WM_KEYUP) {
-        if (msg == WM_KEYUP || !(lp & (1u << 30))) WpadKey(uint32_t(wp), msg == WM_KEYDOWN);
-        return 0;
-    }
-    return DefWindowProcW(window, msg, wp, lp);
-}
-
-struct Window {
-    HWND hwnd{};
-    void Open() {
-        WNDCLASSW wc{};
-        wc.lpfnWndProc = WindowProc;
-        wc.hInstance = GetModuleHandleW(nullptr);
-        wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
-        wc.lpszClassName = L"KEY-Recomp";
-        if (!RegisterClassW(&wc)) throw std::runtime_error("Cannot register game window");
-        RECT rect{0, 0, 960, 540};
-        AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
-        hwnd = CreateWindowW(wc.lpszClassName, L"KEY-Recomp | RK5E01", WS_OVERLAPPEDWINDOW,
-                             CW_USEDEFAULT, CW_USEDEFAULT, rect.right-rect.left, rect.bottom-rect.top,
-                             nullptr, nullptr, wc.hInstance, nullptr);
-        if (!hwnd) throw std::runtime_error("Cannot open game window");
-        ShowWindow(hwnd, SW_SHOW);
-    }
-    void Pump() {
-        MSG msg;
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-            if (msg.message == WM_QUIT) throw Stop{};
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
-    ~Window() { if (hwnd) DestroyWindow(hwnd); }
-};
-
 void SaveFrame(const fs::path& path, unsigned width, unsigned height, std::span<const uint8_t> rgba) {
     if (rgba.size() != size_t(width)*height*4) throw std::runtime_error("Invalid frame size");
     fs::create_directories(path.parent_path());
@@ -190,7 +134,9 @@ void SaveFrame(const fs::path& path, unsigned width, unsigned height, std::span<
 }
 
 struct Options {
-    MotionSettings motion;
+    Settings disk;
+    fs::path config;
+    bool loadError{};
     unsigned frames = 0;
     bool mute = false;
     bool testProfile = false, frameLog = false, vsync = true, syncCopies = false, gxProfile = false;
@@ -209,11 +155,8 @@ bool MotionOption(MotionSettings& settings, std::string_view name, std::string_v
         const auto parsed = std::from_chars(value.data(), end, out);
         return parsed.ec == std::errc{} && parsed.ptr == end && out >= min && out <= max;
     };
-    if (name == "--tilt")
-        return source(settings.tilt, std::array{"auto","sensor","triggers","right_stick_y","right_stick_x",
-                                               "shoulders","keyboard","disabled"});
-    if (name == "--cursor")
-        return source(settings.pointer, std::array{"auto","mouse","gyro","right_stick","disabled"});
+    if (name == "--tilt") return source(settings.tilt, TiltNames);
+    if (name == "--cursor") return source(settings.pointer, PointerNames);
     if (name == "--tilt-gain") return number(settings.tiltGain, .25f, 3);
     if (name == "--cursor-speed") return number(settings.sensitivity, .1f, 5);
     if (name == "--stick-deadzone") return number(settings.stickDeadzone, 0, .9f);
@@ -340,15 +283,21 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     ResetCpu();
     const auto layout = Load(root);
     InitDevices(root, options.testProfile ? "local/test-profile/RK5E01" : "saves/RK5E01", layout);
-    const GamepadReader poll = [] { return gamepad.Read(); };
-    ResetWpad(true, options.motion, limit ? nullptr : poll);
+    const GamepadReader poll = [] {
+        const auto pad = gamepad.Poll();
+        if (Overlay::Chord(pad)) return GamepadState{};
+        return pad.Map(active.controls, active.motion, active.calibration);
+    };
+    ResetWpad(true, active.motion, limit ? nullptr : poll);
+    ConfigureWpad(active.motion, active.controls.keys);
     Window window;
     key::gx::D3D11Renderer renderer(640, 480);
     if (!limit) {
         gamepad.Open();
-        window.Open();
+        window.Open(gamepad, active, options.disk, options.config, options.loadError);
         renderer.AttachWindow(window.hwnd, options.vsync);
         if (!options.mute) audio.Open();
+        audio.Volume(active.volume);
     }
     FrameLog log;
     if (options.frameLog) log.Open(options.gxProfile);
@@ -419,8 +368,10 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
         if (options.gxProfile) log.EndBurst(FrameLog::Clock::now());
         if (limit && frames >= limit) throw Stop{};
         // A scene can contain more than 10,000 bursts per frame.
-        if (window.hwnd && (previous != frames || (GraphicsFifo().ConsumedBursts() & 127) == 0))
-            window.Pump();
+        if (window.hwnd && (previous != frames || (GraphicsFifo().ConsumedBursts() & 127) == 0)) {
+            if (!window.Pump()) throw Stop{};
+            if (previous != frames) window.Frame(renderer, audio, active);
+        }
     });
     cpu.lr = 0xFFFFFFFF;
     cpu.pc = layout.entry;
@@ -450,9 +401,19 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
 
 int main(int argc, char** argv) {
     Options options;
+    const auto has = [&](std::string_view flag) { return std::find(argv + 1, argv + argc, flag) != argv + argc; };
+    if (!has("--frames")) {
+        options.config = has("--test-profile") ? "local/test-profile/settings.json" : "local/settings.json";
+        try {
+            options.disk = active = LoadSettings(options.config);
+        } catch (const std::exception& e) {
+            options.loadError = true;
+            std::cerr << "[key] Cannot load " << options.config << ", using defaults: " << e.what() << '\n';
+        }
+    }
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
-        auto& motion = options.motion;
+        auto& motion = active.motion;
         if (arg == "--invert-tilt") { motion.invertTilt = true; continue; }
         if (arg == "--invert-x") { motion.invertX = true; continue; }
         if (arg == "--invert-y") { motion.invertY = true; continue; }

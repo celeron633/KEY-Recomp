@@ -61,6 +61,9 @@ struct D3D11Renderer::Impl {
     std::unordered_map<unsigned,ComPtr<ID3D11DepthStencilState>> depths;
     std::unordered_map<unsigned,ComPtr<ID3D11SamplerState>> samplers;
     ComPtr<IDXGISwapChain> swap;
+    HWND window{};
+    Overlay overlay;
+    UINT backWidth{}, backHeight{};
     UINT syncInterval = 1;
     uint32_t width, height;
     UINT capacity = 0, cursor = 0;
@@ -350,7 +353,14 @@ void D3D11Renderer::AttachWindow(void* hwnd, bool vsync) {
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     Check(factory->CreateSwapChain(impl_->device.Get(), &desc, &impl_->swap), "Create swap chain");
     Check(factory->MakeWindowAssociation(desc.OutputWindow, DXGI_MWA_NO_ALT_ENTER), "Set window options");
+    impl_->window = desc.OutputWindow;
+    impl_->backWidth = desc.BufferDesc.Width;
+    impl_->backHeight = desc.BufferDesc.Height;
     impl_->syncInterval = vsync ? 1 : 0;
+}
+
+void D3D11Renderer::SetOverlay(Overlay overlay) {
+    impl_->overlay = std::move(overlay);
 }
 
 void D3D11Renderer::Present() {
@@ -361,9 +371,31 @@ void D3D11Renderer::Present() {
         impl_->context->Flush();
         return;
     }
+    auto& gpu = *impl_;
+    UINT w = gpu.width, h = gpu.height;
+    if (gpu.overlay) {
+        RECT rect{};
+        if (GetClientRect(gpu.window, &rect) && rect.right > 0 && rect.bottom > 0) {
+            w = rect.right;
+            h = rect.bottom;
+        }
+    }
+    if (w != gpu.backWidth || h != gpu.backHeight) {
+        Check(gpu.swap->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0), "Resize presentation surface");
+        gpu.backWidth = w;
+        gpu.backHeight = h;
+    }
     ComPtr<ID3D11Texture2D> back;
-    Check(impl_->swap->GetBuffer(0, IID_PPV_ARGS(&back)), "Acquire back buffer");
-    impl_->context->CopyResource(back.Get(), impl_->target.Get());
+    Check(gpu.swap->GetBuffer(0, IID_PPV_ARGS(&back)), "Acquire back buffer");
+    if (gpu.overlay) {
+        ComPtr<ID3D11RenderTargetView> view;
+        Check(gpu.device->CreateRenderTargetView(back.Get(), nullptr, &view), "Create overlay target");
+        gpu.context->OMSetRenderTargets(1, view.GetAddressOf(), nullptr);
+        gpu.overlay(gpu.context.Get(), gpu.source.Get(), w, h);
+        gpu.context->OMSetRenderTargets(1, gpu.view.GetAddressOf(), gpu.depthView.Get());
+    } else {
+        gpu.context->CopyResource(back.Get(), gpu.target.Get());
+    }
     Check(impl_->swap->Present(impl_->syncInterval, 0), "Present GX display copy");
 }
 

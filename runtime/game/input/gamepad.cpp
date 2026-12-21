@@ -3,13 +3,90 @@
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_events.h>
-#include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_timer.h>
 #include <algorithm>
 #include <iostream>
 
 namespace key::runtime {
+uint64_t PadSample::Pressed(int stick, int trigger) const {
+    static_assert(SDL_GAMEPAD_BUTTON_COUNT <= 32 && PadInputCount <= 64);
+    uint64_t mask = buttons;
+    for (int i = 0; i < 4; ++i) {
+        if (std::abs(axes[i]) * 100 >= stick)
+            mask |= 1ull << (LeftXMinus + 2*i + (axes[i] > 0));
+    }
+    if (axes[SDL_GAMEPAD_AXIS_LEFT_TRIGGER] * 100 >= trigger) mask |= 1ull << LeftTrigger;
+    if (axes[SDL_GAMEPAD_AXIS_RIGHT_TRIGGER] * 100 >= trigger) mask |= 1ull << RightTrigger;
+    return mask;
+}
+
+GamepadState PadSample::Map(const Controls& controls, const MotionSettings& motion, const Calibration& calibration) const {
+    auto out = state;
+    const auto pressed = Pressed(controls.stick, controls.trigger);
+    const auto used = [&](int code) { return std::ranges::find(controls.pad, code) != controls.pad.end(); };
+    constexpr std::array movement{LeftYMinus, LeftYPlus, LeftXMinus, LeftXPlus};
+    for (size_t i = 0; i < Actions.size(); ++i) {
+        const int code = controls.pad[i];
+        if (code < 0) continue;
+        if ((pressed & (1ull << code)) || (i < movement.size() && code == DefaultPad[i] &&
+            (pressed & (1ull << movement[i])) && !used(movement[i])))
+            out.buttons |= Actions[i];
+    }
+    // Explicit motion sources may share a binding. Auto only uses free axes.
+    if (motion.tilt == TiltSource::Auto) {
+        if (used(LeftTrigger) || used(RightTrigger)) out.triggers.reset();
+        if (used(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) || used(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER))
+            out.shoulders.reset();
+    }
+    if (motion.pointer != PointerSource::RightStick) {
+        if (motion.tilt != TiltSource::RightStickX && (used(RightXMinus) || used(RightXPlus))) out.stickX.reset();
+        if (motion.tilt != TiltSource::RightStickY && (used(RightYMinus) || used(RightYPlus))) out.stickY.reset();
+    }
+    if (out.gyro && !guid.empty() && guid == calibration.guid)
+        for (int i = 0; i < 3; ++i) (*out.gyro)[i] -= calibration.bias[i];
+    return out;
+}
+
+namespace {
+SDL_Gamepad* OpenPad(SDL_JoystickID id) {
+    auto* pad = SDL_OpenGamepad(id);
+    if (pad) {
+        for (auto sensor : {SDL_SENSOR_ACCEL, SDL_SENSOR_GYRO})
+            if (SDL_GamepadHasSensor(pad, sensor)) SDL_SetGamepadSensorEnabled(pad, sensor, true);
+    }
+    return pad;
+}
+
+PadSample Sample(SDL_Gamepad* pad) {
+    PadSample sample;
+    auto& state = sample.state;
+    state.id = SDL_GetGamepadID(pad);
+    char guid[33]{};
+    SDL_GUIDToString(SDL_GetGamepadGUIDForID(state.id), guid, sizeof(guid));
+    sample.guid = guid;
+    const auto button = [&](SDL_GamepadButton b) { return SDL_GetGamepadButton(pad, b); };
+    for (int i = 0; i < SDL_GAMEPAD_BUTTON_COUNT; ++i)
+        if (button(SDL_GamepadButton(i))) sample.buttons |= 1u << i;
+    for (int i = 0; i < SDL_GAMEPAD_AXIS_COUNT; ++i)
+        sample.axes[i] = std::max(-1.f, SDL_GetGamepadAxis(pad, SDL_GamepadAxis(i)) / 32767.f);
+    state.recenter = button(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+    if (SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX)) state.stickX = sample.axes[SDL_GAMEPAD_AXIS_RIGHTX];
+    if (SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY)) state.stickY = sample.axes[SDL_GAMEPAD_AXIS_RIGHTY];
+    if (SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) && SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER))
+        state.triggers = sample.axes[SDL_GAMEPAD_AXIS_RIGHT_TRIGGER] - sample.axes[SDL_GAMEPAD_AXIS_LEFT_TRIGGER];
+    if (SDL_GamepadHasButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) && SDL_GamepadHasButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER))
+        state.shoulders = button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) - button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+    MotionVector data;
+    if (SDL_GamepadSensorEnabled(pad, SDL_SENSOR_ACCEL) && SDL_GetGamepadSensorData(pad, SDL_SENSOR_ACCEL, data.data(), 3))
+        state.accel = data;
+    if (SDL_GamepadSensorEnabled(pad, SDL_SENSOR_GYRO) && SDL_GetGamepadSensorData(pad, SDL_SENSOR_GYRO, data.data(), 3))
+        state.gyro = data;
+    return sample;
+}
+}
+
 GamepadInput::~GamepadInput() {
+    EndPreview();
     if (pad) SDL_CloseGamepad(pad);
     if (ready) SDL_Quit();
 }
@@ -20,7 +97,7 @@ void GamepadInput::Open() {
     if (!ready) std::cerr << "[key] Gamepad unavailable: " << SDL_GetError() << '\n';
 }
 
-GamepadState GamepadInput::Read() {
+PadSample GamepadInput::Poll() {
     if (!ready) return {};
     // Win32 owns the window and message queue. Only pump SDL's device state.
     SDL_UpdateGamepads();
@@ -36,38 +113,36 @@ GamepadState GamepadInput::Read() {
         nextScan = now + 500;
         int count = 0;
         auto* ids = SDL_GetGamepads(&count);
-        for (int i = 0; i < count && !pad; ++i) pad = SDL_OpenGamepad(ids[i]);
+        for (int i = 0; i < count && !pad; ++i) pad = OpenPad(ids[i]);
         SDL_free(ids);
         if (!pad) return {};
-        accel = SDL_GamepadHasSensor(pad, SDL_SENSOR_ACCEL) && SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_ACCEL, true);
-        gyro = SDL_GamepadHasSensor(pad, SDL_SENSOR_GYRO) && SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_GYRO, true);
     }
+    return Sample(pad);
+}
 
-    GamepadState state{.id = SDL_GetGamepadID(pad)};
-    const auto button = [&](SDL_GamepadButton b) { return SDL_GetGamepadButton(pad, b); };
-    const auto axis = [&](SDL_GamepadAxis a) { return std::max(-1.f, SDL_GetGamepadAxis(pad, a) / 32767.f); };
-    const auto x = axis(SDL_GAMEPAD_AXIS_LEFTX), y = axis(SDL_GAMEPAD_AXIS_LEFTY);
-    if (button(SDL_GAMEPAD_BUTTON_DPAD_LEFT) || x < -.5f) state.buttons |= MoveLeft;
-    if (button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || x > .5f) state.buttons |= MoveRight;
-    if (button(SDL_GAMEPAD_BUTTON_DPAD_UP) || y < -.5f) state.buttons |= MoveUp;
-    if (button(SDL_GAMEPAD_BUTTON_DPAD_DOWN) || y > .5f) state.buttons |= MoveDown;
-    if (button(SDL_GAMEPAD_BUTTON_SOUTH)) state.buttons |= Two;
-    if (button(SDL_GAMEPAD_BUTTON_EAST)) state.buttons |= One;
-    if (button(SDL_GAMEPAD_BUTTON_NORTH)) state.buttons |= WiiA;
-    if (button(SDL_GAMEPAD_BUTTON_WEST)) state.buttons |= WiiB;
-    if (button(SDL_GAMEPAD_BUTTON_START)) state.buttons |= Plus;
-    if (button(SDL_GAMEPAD_BUTTON_BACK)) state.buttons |= Minus;
-    if (button(SDL_GAMEPAD_BUTTON_GUIDE)) state.buttons |= Home;
-    state.recenter = button(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
-    if (SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX)) state.stickX = axis(SDL_GAMEPAD_AXIS_RIGHTX);
-    if (SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY)) state.stickY = axis(SDL_GAMEPAD_AXIS_RIGHTY);
-    if (SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) && SDL_GamepadHasAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER))
-        state.triggers = axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) - axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
-    if (SDL_GamepadHasButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) && SDL_GamepadHasButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER))
-        state.shoulders = button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) - button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
-    MotionVector data;
-    if (accel && SDL_GetGamepadSensorData(pad, SDL_SENSOR_ACCEL, data.data(), 3)) state.accel = data;
-    if (gyro && SDL_GetGamepadSensorData(pad, SDL_SENSOR_GYRO, data.data(), 3)) state.gyro = data;
-    return state;
+void GamepadInput::EndPreview() {
+    if (preview) SDL_CloseGamepad(preview);
+    preview = nullptr;
+}
+
+PadSample GamepadInput::Preview(const PadSample& primary, int direction, std::string& name) {
+    if (preview && !SDL_GamepadConnected(preview)) EndPreview();
+    if (ready && direction) {
+        int count = 0;
+        auto* ids = SDL_GetGamepads(&count);
+        const auto current = preview ? SDL_GetGamepadID(preview) : primary.state.id;
+        for (int i = 0; i < count; ++i) {
+            if (ids[i] != current) continue;
+            const auto next = ids[(i + direction + count) % count];
+            EndPreview();
+            if (next != primary.state.id) preview = OpenPad(next);
+            break;
+        }
+        SDL_free(ids);
+    }
+    auto* selected = preview ? preview : pad;
+    const char* label = selected ? SDL_GetGamepadName(selected) : nullptr;
+    name = label ? label : "";
+    return preview ? Sample(preview) : primary;
 }
 }

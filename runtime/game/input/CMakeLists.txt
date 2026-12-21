@@ -12,7 +12,7 @@ FetchContent_Declare(SDL3
 FetchContent_MakeAvailable(SDL3)
 
 add_library(gamepad STATIC gamepad.cpp)
-target_link_libraries(gamepad PUBLIC runtime PRIVATE SDL3::SDL3-static)
+target_link_libraries(gamepad PUBLIC runtime SDL3::SDL3-static)
 if(KEY_TEST_GAMEPAD)
     add_executable(runtime_gamepad_test ../../tests/input/gamepad_test.cpp)
     target_link_libraries(runtime_gamepad_test PRIVATE gamepad SDL3::SDL3-static)

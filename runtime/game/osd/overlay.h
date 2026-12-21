@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "settings.h"
+#include "gx/d3d11_renderer.h"
+#define NOMINMAX
+#include <windows.h>
+#include <bitset>
+#include <chrono>
+
+namespace key::runtime {
+class Overlay {
+public:
+    Overlay(GamepadInput&, Settings& active, const Settings& disk, std::filesystem::path file, bool loadError);
+    ~Overlay();
+    Overlay(const Overlay&) = delete;
+    Overlay& operator=(const Overlay&) = delete;
+    bool Message(HWND window, UINT msg, WPARAM wp, LPARAM lp);
+    void Tick();
+    bool Visible() const { return open; }
+    int Volume() const { return open ? draft.volume : active.volume; }
+    void Draw(ID3D11DeviceContext*, ID3D11ShaderResourceView*, unsigned width, unsigned height);
+    static bool Chord(const PadSample& pad);
+
+private:
+    enum Tab { Basic, Graphics, Bindings, Motion, TabCount };
+    enum MotionRow {
+        Controller,
+        Tilt,
+        InvertTilt,
+        Gain,
+        Aim,
+        Speed,
+        InvertX,
+        InvertY,
+        GyroZone,
+        StickZone,
+        Keyboard,
+        Calibrate,
+        Recenter,
+        Defaults,
+        MotionRows
+    };
+    enum class Status { None, Saved, Error, Required, Complete, Canceled, Timeout, NoFont };
+    enum class Capture { Idle, Listening, Conflict, Release };
+    using Clock = std::chrono::steady_clock;
+    GamepadInput& gamepad;
+    Settings& active;
+    Settings saved, draft;
+    std::filesystem::path file;
+    bool loadError{}, open{}, focused = true, releasing{}, mouseDown{}, initialized{}, cjk{};
+    std::bitset<256> held;
+    uint64_t previous{}, blocked{};
+    uint32_t device{};
+    Capture capture{};
+    Clock::time_point deadline{}, last{};
+    int conflict{}, tab{}, row{}, column{};
+    Status status{};
+    bool scroll{};
+    MotionState preview, gyroPreview;
+    MotionSample sensors;
+    PadSample selected;
+    std::string controller;
+    std::optional<GyroCalibration> calibration;
+    int selectNext{};
+    bool recenter{};
+    float unit = 1;
+
+    const char* T(const char* en, const char* zh) const { return draft.chinese && cjk ? zh : en; }
+    int RowCount() const {
+        constexpr int counts[]{2, 1, int(Actions.size()) + 2, MotionRows};
+        return counts[tab];
+    }
+    void Open();
+    void Save(bool close);
+    void Discard();
+    void Page(int index);
+    void Navigate(unsigned key);
+    void Change(int direction);
+    void Reset();
+    void Bind(int code);
+    void Swap();
+    void Clear();
+    void Suspend();
+    void Preview(const PadSample&, float dt);
+    void Layout();
+    void Rows();
+    void Help();
+    void Dialog();
+};
+}

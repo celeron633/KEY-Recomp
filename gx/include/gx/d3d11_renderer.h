@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "gx/command_processor.h"
+#include <functional>
 #include <memory>
 #include <vector>
+
+struct ID3D11DeviceContext;
+struct ID3D11ShaderResourceView;
 
 namespace key::gx {
 enum class Adapter { Hardware, Warp };
@@ -49,6 +53,10 @@ public:
     std::shared_ptr<GpuTexture> Upload(uint32_t width, uint32_t height, std::span<const uint8_t> rgba);
     void DrawTriangles(std::span<const ScreenVertex> vertices, const GxDrawState& state);
     void AttachWindow(void* hwnd, bool vsync = true);
+    // Composite the EFB into the bound client-sized back buffer. The callback
+    // must restore pipeline state and must not retain back-buffer references.
+    using Overlay = std::function<void(ID3D11DeviceContext*, ID3D11ShaderResourceView*, unsigned, unsigned)>;
+    void SetOverlay(Overlay overlay);
     void Present();
     std::vector<uint8_t> ReadRgba8();
     // Immutable full-target copy, independent of subsequent clears and draws.

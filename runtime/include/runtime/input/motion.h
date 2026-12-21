@@ -28,7 +28,8 @@ struct MotionSettings {
     TiltSource tilt = TiltSource::Auto;
     PointerSource pointer = PointerSource::Auto;
     float tiltGain = 1, sensitivity = 1.5f, stickDeadzone = .2f, gyroDeadzone = .008f;
-    bool invertTilt{}, invertX{}, invertY{};
+    bool invertTilt{}, invertX{}, invertY{}, keyboard = true;
+    bool operator==(const MotionSettings&) const = default;
 };
 
 struct Pointer { float x{}, y{}; }; // [-1, 1], right/down positive
@@ -38,19 +39,26 @@ struct MotionSample {
     bool mouse{};
 };
 
+class GyroCalibration {
+public:
+    // No result until at least two uninterrupted seconds of stationary samples.
+    std::optional<MotionVector> Sample(const GamepadState& pad, float dt);
+    float Seconds() const { return seconds; }
+private:
+    MotionVector sum{};
+    float seconds{};
+    unsigned samples{};
+};
+
 class MotionState {
 public:
     void Calibrate();
+    TiltSource Tilt() const { return tilt; }
+    PointerSource Aim() const { return pointer; }
     MotionSample Update(const MotionSettings& settings, const GamepadState& pad, float seconds,
                         int keyboardTilt, bool recenter, std::optional<Pointer> mouse);
 private:
-    void SampleBias(const GamepadState& pad, float dt);
-    struct Calibration {
-        MotionVector sum{};
-        float seconds{};
-        unsigned samples{};
-    };
-    std::optional<Calibration> calibration;
+    std::optional<GyroCalibration> calibration;
     MotionVector bias{};
     uint32_t device{};
     TiltSource tilt = TiltSource::Disabled;

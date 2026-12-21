@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "window.h"
+#include <algorithm>
+
+namespace key::runtime {
+namespace {
+LRESULT CALLBACK WindowProc(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
+    auto* self = reinterpret_cast<Window*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (self && self->menu->Message(window, msg, wp, lp)) return 0;
+    if (msg == WM_CLOSE || (msg == WM_KEYDOWN && wp == VK_ESCAPE && self && self->escapeExits)) {
+        PostQuitMessage(0);
+        return 0;
+    }
+    if (msg == WM_MOUSELEAVE || msg == WM_SIZE) WpadMouse({}, false);
+    if (msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP) {
+        TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, 0};
+        TrackMouseEvent(&track);
+        RECT rect{};
+        GetClientRect(window, &rect);
+        const POINT point{short(LOWORD(lp)), short(HIWORD(lp))};
+        // DXGI stretches the rendered image over the full client area.
+        if (PtInRect(&rect, point) && rect.right > 1 && rect.bottom > 1)
+            WpadMouse(Pointer{2.f * point.x / (rect.right - 1) - 1, 2.f * point.y / (rect.bottom - 1) - 1},
+                      (wp & MK_LBUTTON) != 0);
+        else
+            WpadMouse({}, false);
+        return 0;
+    }
+    if (msg == WM_KEYDOWN || msg == WM_KEYUP) {
+        if (msg == WM_KEYUP || !(lp & (1u << 30))) WpadKey(uint32_t(wp), msg == WM_KEYDOWN);
+        return 0;
+    }
+    return DefWindowProcW(window, msg, wp, lp);
+}
+
+}
+
+Window::~Window() {
+    if (hwnd) DestroyWindow(hwnd);
+}
+
+void Window::Open(GamepadInput& pad, Settings& active, const Settings& disk, const std::filesystem::path& file,
+                  bool loadError) {
+    menu.emplace(pad, active, disk, file, loadError);
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = WindowProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+    wc.lpszClassName = L"KEY-Recomp";
+    if (!RegisterClassW(&wc)) throw std::runtime_error("Cannot register game window");
+    RECT rect{0, 0, 960, 540};
+    AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
+    hwnd = CreateWindowW(wc.lpszClassName, L"KEY-Recomp | RK5E01", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                         rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, wc.hInstance, nullptr);
+    if (!hwnd) throw std::runtime_error("Cannot open game window");
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    volume = active.volume;
+    escapeExits = std::ranges::find(active.controls.keys, VK_ESCAPE) == active.controls.keys.end();
+    ShowWindow(hwnd, SW_SHOW);
+    Fullscreen(active.fullscreen);
+}
+
+void Window::Fullscreen(bool enable) {
+    if (enable == fullscreen) return;
+    if (enable) {
+        MONITORINFO info{sizeof(info)};
+        if (!GetWindowPlacement(hwnd, &placement) ||
+            !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &info))
+            return;
+        const auto& r = info.rcMonitor;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, WS_VISIBLE | WS_POPUP);
+        SetWindowPos(hwnd, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                     SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    } else {
+        SetWindowLongPtrW(hwnd, GWL_STYLE, WS_VISIBLE | WS_OVERLAPPEDWINDOW);
+        SetWindowPlacement(hwnd, &placement);
+        SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                     SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    }
+    fullscreen = enable;
+}
+
+bool Window::Pump() {
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT) return false;
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return true;
+}
+
+void Window::Frame(gx::D3D11Renderer& renderer, AudioOutput& audio, const Settings& active) {
+    menu->Tick();
+    if (visible != menu->Visible()) {
+        visible = menu->Visible();
+        if (visible)
+            renderer.SetOverlay([this](auto... args) { menu->Draw(args...); });
+        else
+            renderer.SetOverlay({});
+    }
+    if (volume != menu->Volume()) {
+        volume = menu->Volume();
+        audio.Volume(volume);
+    }
+    escapeExits = std::ranges::find(active.controls.keys, VK_ESCAPE) == active.controls.keys.end();
+    Fullscreen(active.fullscreen);
+}
+}

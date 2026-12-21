@@ -150,6 +150,17 @@ int main() {
         WpadFocus(true);
         read();
         if (Memory::Read16(128) != One || !Memory::Read16(140)) throw std::runtime_error("Focus regain");
+        pad = {};
+        auto keys = DefaultKeys;
+        keys[4] = 'Q';
+        ConfigureWpad({.keyboard = false}, keys);
+        WpadKey('Q', true);
+        read();
+        if (Memory::Read16(128) != Two || Memory::Read16(132))
+            throw std::runtime_error("Remapped keyboard input or disabled motion helper");
+        ConfigureWpad({}, DefaultKeys);
+        read();
+        if (Memory::Read16(128)) throw std::runtime_error("Reconfigure left a stuck button");
         Memory::Reset();
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

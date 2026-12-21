@@ -45,24 +45,19 @@ void MotionState::Calibrate() {
     if (pointer == PointerSource::Gyro) calibration.emplace();
 }
 
-void MotionState::SampleBias(const GamepadState& pad, float dt) {
-    if (pointer != PointerSource::Gyro || !Valid(pad.accel)) {
-        calibration.reset();
-        return;
-    }
+std::optional<MotionVector> GyroCalibration::Sample(const GamepadState& pad, float dt) {
     const auto length = [](const MotionVector& v) { return std::hypot(v[0], v[1], v[2]); };
-    if (!dt || length(*pad.gyro) > .15f || std::abs(length(*pad.accel) - Gravity) > .7f) {
-        calibration.emplace();
-        return;
+    if (!(dt > 0 && dt <= .1f) || !Valid(pad.gyro) || !Valid(pad.accel) ||
+        length(*pad.gyro) > .15f || std::abs(length(*pad.accel) - Gravity) > .7f) {
+        *this = {};
+        return {};
     }
-    auto& c = *calibration;
-    for (unsigned i = 0; i < 3; ++i) c.sum[i] += (*pad.gyro)[i] * dt;
-    c.seconds += dt;
-    ++c.samples;
-    if (c.seconds < 2 || c.samples < 50) return;
-    for (unsigned i = 0; i < 3; ++i) bias[i] = c.sum[i] / c.seconds;
-    calibration.reset();
-    position = {};
+    for (unsigned i = 0; i < 3; ++i) sum[i] += (*pad.gyro)[i] * dt;
+    seconds += dt;
+    if (++samples < 50 || seconds < 2) return {};
+    MotionVector bias;
+    for (unsigned i = 0; i < 3; ++i) bias[i] = sum[i] / seconds;
+    return bias;
 }
 
 MotionSample MotionState::Update(const MotionSettings& s, const GamepadState& pad, float dt,
@@ -106,7 +101,14 @@ MotionSample MotionState::Update(const MotionSettings& s, const GamepadState& pa
 
     const bool center = recenter || (pad.recenter && !centerDown);
     centerDown = pad.recenter;
-    if (calibration) SampleBias(pad, dt);
+    if (pointer != PointerSource::Gyro || !Valid(pad.accel)) calibration.reset();
+    if (calibration) {
+        if (const auto result = calibration->Sample(pad, dt)) {
+            bias = *result;
+            calibration.reset();
+            position = {};
+        }
+    }
     if (pointer == PointerSource::Mouse) {
         if (mouse && std::abs(mouse->x) <= 1 && std::abs(mouse->y) <= 1) {
             out.pointer = mouse;

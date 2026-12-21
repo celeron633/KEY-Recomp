@@ -41,6 +41,31 @@ int main() {
         if (pad.buttons != (Two | MoveLeft) || !pad.recenter || pad.stickX != 1 || pad.stickY != -1 ||
             pad.triggers != 1 || pad.shoulders != 1 || pad.accel != accel || pad.gyro != gyro)
             throw std::runtime_error("Incorrect gamepad sample");
+        const auto raw = input.Poll();
+        Controls controls;
+        controls.pad[4] = LeftXMinus;
+        controls.pad[5] = RightTrigger;
+        controls.pad[6] = RightXPlus;
+        controls.pad[7] = RightYMinus;
+        const auto mapped = raw.Map(controls, {}, {raw.guid, {.1f,0,0}});
+        if (mapped.buttons != (Two|One|WiiA|WiiB) || mapped.triggers || mapped.stickX ||
+            mapped.stickY || !mapped.gyro || (*mapped.gyro)[0] != .4f)
+            throw std::runtime_error("Remap, reserved axes or calibration");
+        if (raw.Map(controls, {.tilt=TiltSource::Triggers}, {"different",{.1f,0,0}}).gyro != gyro ||
+            !raw.Map(controls, {.tilt=TiltSource::Triggers}, {}).triggers)
+            throw std::runtime_error("Explicit tilt or GUID mismatch");
+        auto partial = raw;
+        partial.axes[SDL_GAMEPAD_AXIS_LEFTX] = -.3f;
+        partial.axes[SDL_GAMEPAD_AXIS_RIGHT_TRIGGER] = .6f;
+        controls.stick = 25;
+        controls.trigger = 70;
+        if (partial.Map(controls, {}, {}).buttons != (Two|WiiA|WiiB))
+            throw std::runtime_error("Custom stick or trigger activation");
+        std::string name;
+        const auto second = SDL_AttachVirtualJoystick(&desc);
+        if (!second || input.Preview(input.Poll(), 1, name).state.id != second || input.Read().id != id ||
+            !SDL_DetachVirtualJoystick(second) || input.Preview(input.Poll(), 0, name).state.id != id)
+            throw std::runtime_error("Preview changed player or failed to reconnect");
         if (!SDL_DetachVirtualJoystick(id) || input.Read().id)
             throw std::runtime_error("Stale gamepad after detach");
     } catch (const std::exception& e) {

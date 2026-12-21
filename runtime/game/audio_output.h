@@ -15,6 +15,7 @@ public:
     AudioOutput& operator=(const AudioOutput&) = delete;
     ~AudioOutput();
     void Open();
+    void Volume(int percent);
     void Push(const std::array<int16_t,16>& block);
     void Report() const;
 private:

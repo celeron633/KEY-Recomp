@@ -15,15 +15,10 @@
 | 系统与调度 | Win32、Windows Fiber | 在同一主机线程切换 SDK 线程栈，保存 CPU、浮点和中断状态 |
 | 画面显示 | Win32 窗口、DXGI 交换链 | 在显示复制时呈现，VI 负责计时和中断 |
 | 音频 | [AX 混音、XAudio2 2.9](rk5e01.md#ax-混音与播放) | Windows 10 已提供播放后端。LLVM-MinGW 自带导入库，游戏无需额外部署 SDL3 |
-
-## 已选定，待接入
-
-| 环节 | 选择 | 归属和目的 |
-| --- | --- | --- |
-| 游戏内设置 | Dear ImGui、SDL3 与 DX11 后端 | `runtime` 管理设置与输入焦点，复用现有图形设备 |
+| 游戏内设置 | Dear ImGui、DX11 后端、nlohmann/json | [OSD](../../runtime/game/osd/) 复用 Win32 消息和 SDL3 采样，独立于游戏输入绑定，设置保存在本地 JSON 文件 |
 
 ## 依赖约束
 
 KEY 构建直接使用 D3D11。Aurora 仅供行为对照，主构建不引入 WebGPU、Dawn 或 Vulkan。`wiicompiled_abi` 提供 guest 头文件及编译选项，`runtime/src/gx_bridge.cpp` 是 `GX_HLE_FIFO_Write*` 的唯一实现。
 
-[SDL3](../../runtime/game/input/CMakeLists.txt) 固定版本和源码摘要，静态链接到游戏和可选虚拟手柄测试。窗口、音频、图形仍由 Win32、XAudio2、DX11 负责。Dear ImGui 待接入。
+[SDL3](../../runtime/game/input/CMakeLists.txt) 固定版本和源码摘要，静态链接到游戏和可选虚拟手柄测试。窗口、音频、图形仍由 Win32、XAudio2、DX11 负责。[OSD 依赖](../../runtime/game/osd/CMakeLists.txt)同样固定版本和源码摘要，仅构建游戏或可选输入测试时下载。

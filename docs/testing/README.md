@@ -38,17 +38,23 @@
 
 ## 倾斜与指针
 
-默认验证使用合成手柄状态。另可从仓库根目录运行 SDL3 虚拟手柄测试，首次配置需下载 SDL 源码，无需游戏或实体手柄。
+默认验证使用合成手柄状态。另可从仓库根目录运行 SDL3 虚拟手柄测试，首次配置需下载 SDL 和 OSD 依赖源码，无需游戏或实体手柄。
 
 ```powershell
 cmake --preset windows -B build/input -DKEY_TEST_GAMEPAD=ON -DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang
-cmake --build build/input --target runtime_gamepad_test -j6
-ctest --test-dir build/input -R '^runtime.gamepad$' --output-on-failure
+cmake --build build/input --target runtime_gamepad_test runtime_osd_test -j6
+ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 ```
 
-`runtime.gamepad` 注入左摇杆、右摇杆、扳机、肩键、面键、加速度计和陀螺仪样本，检查方向、量程及传感器数据，移除设备后应读到空状态。本机通过上述测试。使用隔离存档、静音、扳机倾斜和右摇杆指针启动窗口版，完成 224 次显示复制后正常退出。该检查只覆盖启动和退出。
+`runtime.gamepad` 注入左摇杆、右摇杆、扳机、肩键、面键、加速度计和陀螺仪样本，检查方向、量程及传感器数据，验证改绑、自动来源避让、阈值、校准匹配和预览设备切换，移除设备后应读到空状态。本机通过上述测试。使用隔离存档、静音、扳机倾斜和右摇杆指针启动窗口版，完成 224 次显示复制后正常退出。该检查只覆盖启动和退出。
 
 实体设备待验证。按[倾斜与指针](../build/README.md#倾斜与指针)启动，进入需要倾斜的场景。分别按 LT、RT 应向相反方向转动，等量按下应回正。按 Q 或 E 应暂时覆盖手柄，松开恢复。进入启用红外的菜单，核对鼠标位置、左键确认、陀螺仪方向和右摇杆回中。拔掉手柄应能继续用键鼠，失焦期间不应产生操作。
+
+## 游戏内设置
+
+上方命令中的 [runtime.osd](../../runtime/tests/input/osd_test.cpp) 使用临时 JSON、隐藏窗口、WARP 和虚拟手柄。检查配置往返、非法值和外部修改保护、音量预览、语言切换、键盘冲突交换、失焦取消、鼠标放弃、手柄组合键和摇杆方向录入。菜单开关前后 EFB 读回应逐字节一致。
+
+本机用隔离配置和静音窗口验证了实际 RK5E01 启动。用 Insert 打开，将音量调到 99%，切到中文并保存全屏，客户区从 960 × 540 变为 2560 × 1440。重启后仍为全屏，F10 打开并关闭全屏后恢复 960 × 540，配置中保留中文和音量。其他显示器应以所在屏幕尺寸为准。实际音量听感、实体手柄校准和长时间游玩期间切换仍需人工核对。
 
 ## 音频输出
 

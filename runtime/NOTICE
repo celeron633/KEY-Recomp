@@ -53,3 +53,34 @@ Voice layout and SRC cross-checked with Dolphin Emulator Project
 (GPL-2.0-or-later), 60499873ee70e28fa0c573ef0a836a16ede0ae38,
 Core/HW/DSPHLE/UCodes/{AXStructs.h,AXVoice.h,AXWii.cpp}.
 See ../third_party/wiicompiled/LICENSE and ../third_party/wiicompiled/README.md.
+
+The in-game overlay adapts the layout, palette, bindings and motion UI of
+kirby-epic-yarn-recomp at 2e9a279a62063a2c47fc64b29f602999e2537681,
+runtime/src/app/{settings_overlay.cpp,osd/}. The Win32 event handling,
+DX11 presentation integration and JSON configuration are local.
+The game and optional overlay test use unmodified Dear ImGui v1.92.5
+(https://github.com/ocornut/imgui/tree/v1.92.5) and nlohmann/json v3.12.0
+(https://github.com/nlohmann/json/tree/v3.12.0).
+
+The MIT License (MIT)
+
+Copyright (c) 2014-2025 Omar Cornut
+Copyright (c) 2013-2025 Niels Lohmann
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -40,6 +40,12 @@ void AudioOutput::Open() {
     if (FAILED(hr)) return Failed(hr);
 }
 
+void AudioOutput::Volume(int percent) {
+    if (!master_) return;
+    const auto hr = master_->SetVolume(percent / 100.f);
+    if (FAILED(hr)) Failed(hr);
+}
+
 void AudioOutput::Push(const std::array<int16_t,16>& block) {
     ++blocks_;
     int peak = 0;

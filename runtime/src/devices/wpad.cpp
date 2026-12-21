@@ -27,6 +27,7 @@ constexpr int GravityUnit = 100;
 uint64_t nextSample;
 GamepadReader readGamepad;
 MotionSettings settings;
+KeyboardBindings bindings;
 
 // KPAD may consume only the latest report once per video frame. Stretch
 // a short Win32 tap across six 5 ms samples so it survives that read.
@@ -72,23 +73,6 @@ struct HostInput {
 };
 HostInput input;
 RemoteSample sample;
-
-uint16_t Button(uint32_t key) {
-    switch (key) {
-    case VK_LEFT: return MoveLeft;
-    case VK_RIGHT: return MoveRight;
-    case VK_UP: return MoveUp;
-    case VK_DOWN: return MoveDown;
-    case VK_SPACE: return Two;
-    case VK_CONTROL: return One;
-    case 'X': return WiiA;
-    case 'Z': return WiiB;
-    case VK_RETURN: return Plus;
-    case VK_TAB: return Minus;
-    case VK_F1: return Home;
-    default: return 0;
-    }
-}
 
 void Report(uint32_t address, const Channel& channel) {
     if (!address) throw std::runtime_error("Missing WPAD report");
@@ -147,22 +131,31 @@ void WpadFocus(bool active) {
 void ResetWpad(bool connected, MotionSettings config, GamepadReader read) {
     channels = {};
     enabled = connected;
-    settings = config;
+    ConfigureWpad(config, DefaultKeys);
     readGamepad = read;
     focused = true;
     initialized = polling = false;
     nextSample = 0;
+}
+
+void ConfigureWpad(const MotionSettings& motion, const KeyboardBindings& keys) {
+    settings = motion;
+    bindings = keys;
     ReleaseWpadKeys();
 }
 
 void WpadKey(uint32_t key, bool down) {
-    if (!focused) return;
-    if (key == 'Q') input.left = down;
-    if (key == 'E') input.right = down;
-    if (key == 'R' && down) input.recenter = true;
-    if (key == 'C' && down) input.motion.Calibrate();
-    const auto mask = Button(key);
-    if (mask) input.keys.Set(down ? input.keys.held | mask : input.keys.held & ~mask);
+    if (!focused || !key) return;
+    if (settings.keyboard) {
+        if (key == 'Q') input.left = down;
+        if (key == 'E') input.right = down;
+        if (key == 'R' && down) input.recenter = true;
+        if (key == 'C' && down) input.motion.Calibrate();
+    }
+    const auto it = std::ranges::find(bindings, key);
+    if (it == bindings.end()) return;
+    const auto mask = Actions[it - bindings.begin()];
+    input.keys.Set(down ? input.keys.held | mask : input.keys.held & ~mask);
 }
 
 void WpadMouse(std::optional<Pointer> position, bool down) {
