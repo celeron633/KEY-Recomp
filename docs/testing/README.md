@@ -30,7 +30,9 @@
 
 在仓库根目录运行 `python -B tools/build/test_build.py -v`。这组[独立测试](../../tools/build/test_build.py)使用合成光盘、符号表、压缩包和模拟的外部命令，不联网。检查首次导入和复用、错误修订与文件损坏、部分导出清理、已有文件保护、下载摘要和工具复用。保留独立入口，让 `verify` 无需 Python。
 
-已在隔离目录验证固定版本的工具下载、解压和启动，从上游符号生成的映射与本机映射逐字节一致。使用已有 `disc/DATA/` 运行 `python tools/build/build.py` 已完成游戏构建。真实 WBFS 导入仍需在没有 `disc/DATA/` 的检出中按[从 WBFS 构建](../build/README.md#从-wbfs-构建)复测，确认导入后能启动，再省略镜像路径确认可以复用。
+真实镜像验收在全新源码目录中进行，起初没有 `disc/`、`local/`、`generated/` 和 `build/`。按[从 WBFS 构建](../build/README.md#从-wbfs-构建)传入美版 RK5E01 Rev 0 镜像。已验证含中文、空格和单引号的路径，脚本复用 PATH 中的 CMake 和 Ninja，自动下载 DolphinTool、LLVM-MinGW 和 .NET 8 SDK。导出的 2,815 个文件与已有解包数据逐个比对 SHA-256，全部一致。由上游符号生成的 32,697 行函数映射也与本机映射逐字节一致。
+
+首次编译完成后运行 `.\build\rk5\key_recomp.exe --frames 120 --test-profile`，按[本地游戏启动](#本地游戏启动)检查入口和截图。实测已进入 `main`，第 120 帧正常显示腕带提示，程序返回 0。再次运行 `python tools/build/build.py`，复用已有解包数据、映射和工具链，Ninja 报告 `no work to do`。
 
 ## 内部分辨率与抗锯齿
 
