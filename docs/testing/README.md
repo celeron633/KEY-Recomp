@@ -36,6 +36,12 @@
 
 首次编译完成后运行 `.\build\rk5\key_recomp.exe --frames 120 --test-profile`，按[本地游戏启动](#本地游戏启动)检查入口和截图。实测已进入 `main`，第 120 帧正常显示腕带提示，程序返回 0。再次运行 `python tools/build/build.py`，复用已有解包数据、映射和工具链，Ninja 报告 `no work to do`。
 
+## 运行包
+
+上面的 Python 测试也检查 ZIP 名称、目录结构和逐文件内容。额外放入光盘目录的文件、存档、设置和抓帧均应排除。缺少输入或写入失败时，原有同名 ZIP 应保持不变，临时目录应清理。
+
+本机验收时按[打包运行](../build/README.md#打包运行)生成 ZIP，核对文件名后缀与 `git rev-parse HEAD` 输出的前五位一致。完整解压到仓库外的新目录，从该目录执行 `.\key_recomp.exe --frames 120 --test-profile`，按[本地游戏启动](#本地游戏启动)检查入口、截图和退出码。
+
 ## 内部分辨率与抗锯齿
 
 [合成测试](../../gx/tests/quality_test.cpp)使用隐藏窗口，在 OSD 绘制前读取真实后缓冲。默认使用 WARP，也可在仓库根目录运行 `.\build\llvm\gx_quality_test.exe --hardware`。本机两种设备均通过。

@@ -95,12 +95,15 @@ def build_environment(local: Path) -> tuple[Path, dict[str, str]]:
     return tools["cmake"], env
 
 
-def validate_disc(data: Path) -> None:
+def validate_disc(data: Path) -> list[Path]:
+    """校验解包分区，返回运行时所需的系统文件和 FST 资源。"""
+    files = []
     for name in ("sys/boot.bin", "sys/bi2.bin", "sys/apploader.img", "sys/main.dol",
                  "sys/fst.bin", "ticket.bin", "tmd.bin"):
         path = data / name
         if not path.is_file() or not path.stat().st_size:
             raise ValueError(f"光盘文件缺失或为空：{path}")
+        files.append(path)
     boot = (data / "sys/boot.bin").read_bytes()
     if len(boot) != 0x440 or boot[:8] != b"RK5E01\0\0":
         raise ValueError("需要未修改的美版 RK5E01 Rev 0，请检查光盘版本")
@@ -121,8 +124,11 @@ def validate_disc(data: Path) -> None:
         path = directories[-1][1] / fst[start:fst.index(b"\0", start)].decode("ascii")
         if node >> 24:
             directories.append((size, path))
-        elif not path.is_file() or path.stat().st_size != size:
+            continue
+        if not path.is_file() or path.stat().st_size != size:
             raise ValueError(f"游戏资源缺失或大小错误：{path}")
+        files.append(path)
+    return files
 
 
 def prepare_disc(root: Path, image: Path | None) -> None:

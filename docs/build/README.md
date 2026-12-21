@@ -58,6 +58,20 @@ cmake --workflow --preset game
 
 排查 GX 功能缺口时可加 [`--gx-audit`](../testing/gx-audit.md#运行时统计)，退出时将绘制统计写入 `captures/gx-live.md`。
 
+## 打包运行
+
+完成[本地游戏构建](#本地游戏构建)后，在仓库根目录运行以下命令。需要 Git 和 Python 3.10+。
+
+```powershell
+python tools/build/package.py
+```
+
+[打包脚本](../../tools/build/package.py)使用已有的 `build/rk5/key_recomp.exe`，不会重新编译。输出为 `build/key_recomp-xxxxx.zip`，其中 `xxxxx` 取当前 Git HEAD 完整提交哈希的前五个字符。同名包在新包写完后替换。
+
+压缩包根目录包含 `key_recomp.exe` 和 `disc/DATA/`。脚本复用构建时的光盘校验，只收录启动文件、标题元数据和文件表列出的资源，跳过存档、个人设置和抓帧。包内含游戏数据，请仅供本地使用。
+
+完整解压到可写的 NTFS 目录，在该目录中双击 `key_recomp.exe` 即可运行。使用快捷方式时将“起始位置”设为解压目录，程序按工作目录查找 `disc/DATA/` 并创建存档。
+
 ## 增量编译
 
 首次游戏构建成功后，保留 `disc/DATA/`、`generated/` 和 `build/rk5/`。日常修改 C++ 后，在仓库根目录运行以下命令，**无需再传入 WBFS**。

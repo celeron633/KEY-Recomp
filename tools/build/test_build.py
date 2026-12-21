@@ -10,6 +10,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import build
+import package
 
 
 def digest(data):
@@ -119,6 +120,45 @@ class BuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "已存在"):
             build.prepare_disc(self.root, self.image)
         build.validate_disc(self.data)
+
+    def test_package_runtime_files(self):
+        export(self.data)
+        game = self.root / "build/rk5/key_recomp.exe"
+        game.parent.mkdir(parents=True)
+        game.write_bytes(b"game")
+        expected = {"key_recomp.exe": b"game"}
+        expected.update({path.relative_to(self.root).as_posix(): path.read_bytes()
+                         for path in self.data.rglob("*") if path.is_file()})
+        for name in ("disc/DATA/files/a/extra", "local/settings.json", "saves/RK5E01/sram.bin",
+                     "captures/boot.bmp", "build/rk5/build.ninja"):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"private")
+        with patch.object(subprocess, "check_output", return_value="012abcde" * 5 + "\n") as git:
+            archive = package.package(self.root)
+        git.assert_called_once_with(["git", "rev-parse", "--verify", "HEAD"], cwd=self.root, text=True)
+        self.assertEqual(archive, self.root / "build/key_recomp-012ab.zip")
+        with ZipFile(archive) as result:
+            self.assertCountEqual(result.namelist(), expected.keys())
+            for name, content in expected.items():
+                self.assertEqual(result.read(name), content)
+
+    def test_package_failure_preserves_previous_zip(self):
+        with self.assertRaisesRegex(ValueError, "key_recomp.exe"):
+            package.package(self.root)
+        game = self.root / "build/rk5/key_recomp.exe"
+        game.parent.mkdir(parents=True)
+        game.write_bytes(b"game")
+        archive = self.root / "build/key_recomp-aaaaa.zip"
+        archive.write_bytes(b"previous")
+        with patch.object(subprocess, "check_output", return_value="a" * 40):
+            with self.assertRaisesRegex(ValueError, "光盘"):
+                package.package(self.root)
+            export(self.data)
+            with patch.object(ZipFile, "write", side_effect=OSError), self.assertRaises(OSError):
+                package.package(self.root)
+        self.assertEqual(archive.read_bytes(), b"previous")
+        self.assertCountEqual(archive.parent.iterdir(), [archive, game.parent])
 
     def test_prebuilt_map_is_required_and_read_only(self):
         (self.local / self.mapping.name).write_bytes(MAPPING)
