@@ -127,6 +127,6 @@ cmake --workflow --preset game
 在仓库根目录完成首次验证后，也可以只构建和测试图形模块。
 
 ```powershell
-cmake --build --preset release --target gx_stream_test gx_command_processor_test gx_xfb_test gx_display_test
+cmake --build --preset release --target gx_stream_test gx_command_processor_test gx_xfb_test gx_display_test gx_effects_test gx_quality_test
 ctest --preset release -R '^gx\.'
 ```

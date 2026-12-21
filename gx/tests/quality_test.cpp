@@ -64,10 +64,15 @@ Pixels Triangle(HWND window, Adapter adapter, RenderQuality quality) {
     state.blend = 0x18;
     state.tev.stages[0] = {0x8FFFA,0x8FFD0,0,1};
     renderer.DrawTriangles(triangle, state);
+    // Present must flush and resolve a pending batch on its own. A later
+    // native readback must preserve the scaled source for the next present.
+    renderer.Present();
+    const auto first = red;
     const auto native = renderer.ReadRgba8();
     Check(native.size() == size*size*4 && renderer.Width() == size && renderer.Height() == size, "GX extent");
     const auto xfb = renderer.Snapshot(false, false);
     renderer.Present();
+    Check(red == first, "Presentation changed across native readback");
     Check(red.size() == side*side && red.front() == 255 && red.back() == 0, "Output extent or RGB with zero alpha");
     Check((quality.samples == 4 || quality.fxaa) ? Partial(red) >= size/2 : !Partial(red), "Edge coverage");
     Check(renderer.ReadRgba8() == native, "Presentation modified EFB");

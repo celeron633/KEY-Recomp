@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "gx/d3d11_renderer.h"
+#include <d3d11.h>
+#include <wrl/client.h>
+#include <unordered_map>
+
+namespace key::gx {
+using Microsoft::WRL::ComPtr;
+
+namespace dx11 {
+void Check(HRESULT hr, const char* operation);
+
+struct Surface {
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11ShaderResourceView> view;
+    ComPtr<ID3D11UnorderedAccessView> output;
+    uint32_t width{}, height{};
+};
+}
+
+struct GpuTexture {
+    ComPtr<ID3D11ShaderResourceView> view;
+    dx11::Surface snapshot, scaled;
+};
+
+struct D3D11Renderer::Impl {
+    static constexpr UINT TextureSlots = MaxTevStages + MaxIndirectStages;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    RenderQuality quality;
+    uint32_t width, height;
+    RendererStats stats;
+
+    Impl(uint32_t w, uint32_t h, Adapter adapter, RenderQuality q);
+    void ComputeShader(const char* entry, ComPtr<ID3D11ComputeShader>& shader);
+
+    // Pipeline state and the pending triangle batch.
+    ComPtr<ID3D11Buffer> buffer;
+    ComPtr<ID3D11PixelShader> pixel;
+    std::array<ComPtr<ID3D11PixelShader>,3> modulate;
+    ComPtr<ID3D11PixelShader> indirectShader;
+    ComPtr<ID3D11Buffer> indirectUniforms;
+    ComPtr<ID3D11Buffer> uniforms;
+    std::array<ComPtr<ID3D11RasterizerState>,3> rasterizers;
+    std::unordered_map<unsigned,ComPtr<ID3D11BlendState>> blends;
+    std::unordered_map<unsigned,ComPtr<ID3D11DepthStencilState>> depths;
+    std::unordered_map<unsigned,ComPtr<ID3D11SamplerState>> samplers;
+    UINT capacity = 0, cursor = 0;
+    std::vector<ScreenVertex> batch;
+    GxDrawState batchState;
+
+    ID3D11SamplerState* Sampler(unsigned mode);
+    void Bind(const GxDrawState& state);
+    void Draw(std::span<const ScreenVertex> vertices);
+    bool Matches(const GxDrawState& state) const;
+    void Append(std::span<const ScreenVertex> vertices, const GxDrawState& state);
+    void Flush();
+
+    // Native readback and presentation share the resolved EFB.
+    ComPtr<ID3D11Texture2D> target, resolved, staging;
+    ComPtr<ID3D11RenderTargetView> view;
+    ComPtr<ID3D11DepthStencilView> depthView;
+    ComPtr<ID3D11ShaderResourceView> source;
+    ComPtr<ID3D11ComputeShader> copyOpaque, downsample;
+    dx11::Surface native;
+    bool resolveDirty = true, nativeDirty = true;
+    std::vector<std::shared_ptr<GpuTexture>> snapshots;
+
+    void InitEfb();
+    dx11::Surface CreateSurface(UINT w, UINT h);
+    void Resolve();
+    void Dispatch(ID3D11ComputeShader* shader, ID3D11ShaderResourceView* input, const dx11::Surface& dest);
+    ID3D11Texture2D* NativePixels();
+
+    // Client-sized surfaces never feed GX copies.
+    ComPtr<ID3D11ComputeShader> resample, fxaa;
+    dx11::Surface resized, filtered;
+    ComPtr<IDXGISwapChain> swap;
+    HWND window{};
+    Overlay overlay;
+    UINT backWidth{}, backHeight{};
+    UINT syncInterval = 1;
+};
+}

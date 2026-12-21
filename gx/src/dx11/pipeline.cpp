@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "renderer_impl.h"
+#include <algorithm>
+#include <bit>
+#include <cstring>
+#include <sstream>
+#include <stdexcept>
+
+namespace key::gx {
+using dx11::Check;
+
+ID3D11SamplerState* D3D11Renderer::Impl::Sampler(unsigned mode) {
+    auto& sampler = samplers[mode & 31];
+    if (!sampler) {
+        const D3D11_TEXTURE_ADDRESS_MODE wrap[]{D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_WRAP,
+            D3D11_TEXTURE_ADDRESS_MIRROR};
+        if ((mode & 3) == 3 || ((mode >> 2) & 3) == 3) throw std::runtime_error("Invalid GX wrap mode");
+        D3D11_SAMPLER_DESC s{};
+        s.AddressU = wrap[mode & 3];
+        s.AddressV = wrap[(mode >> 2) & 3];
+        s.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        s.Filter = mode & 16 ? D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT : D3D11_FILTER_MIN_MAG_MIP_POINT;
+        Check(device->CreateSamplerState(&s, &sampler), "Create sampler");
+    }
+    return sampler.Get();
+}
+
+void D3D11Renderer::Impl::Bind(const GxDrawState& state) {
+    const auto b = state.blend;
+    auto& blend = blends[b & 0xFFF];
+    if (!blend) {
+        const D3D11_BLEND factors[]{D3D11_BLEND_ZERO,D3D11_BLEND_ONE,D3D11_BLEND_SRC_COLOR,
+            D3D11_BLEND_INV_SRC_COLOR,D3D11_BLEND_SRC_ALPHA,D3D11_BLEND_INV_SRC_ALPHA,
+            D3D11_BLEND_DEST_ALPHA,D3D11_BLEND_INV_DEST_ALPHA};
+        const unsigned src = b>>8 & 7, dst = b>>5 & 7;
+        D3D11_BLEND_DESC desc{};
+        auto& rt = desc.RenderTarget[0];
+        rt.BlendEnable = b & 1;
+        rt.SrcBlend = src == 2 ? D3D11_BLEND_DEST_COLOR : src == 3 ? D3D11_BLEND_INV_DEST_COLOR : factors[src];
+        rt.DestBlend = factors[dst];
+        rt.BlendOp = D3D11_BLEND_OP_ADD;
+        rt.SrcBlendAlpha = D3D11_BLEND_ONE;
+        rt.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+        rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        rt.RenderTargetWriteMask = ((b & 8) ? 7 : 0) | ((b & 16) ? 8 : 0);
+        Check(device->CreateBlendState(&desc, &blend), "Create blend state");
+    }
+    auto& depth = depths[state.depth & 31];
+    if (!depth) {
+        D3D11_DEPTH_STENCIL_DESC desc{};
+        desc.DepthEnable = state.depth & 1;
+        desc.DepthWriteMask = (state.depth & 16) ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
+        desc.DepthFunc = D3D11_COMPARISON_FUNC(1 + ((state.depth >> 1) & 7));
+        Check(device->CreateDepthStencilState(&desc, &depth), "Create depth state");
+    }
+    context->OMSetDepthStencilState(depth.Get(), 0);
+    context->OMSetBlendState(blend.Get(), nullptr, 0xFFFFFFFF);
+    context->UpdateSubresource(uniforms.Get(), 0, nullptr, &state.tev, 0, 0);
+    ID3D11ShaderResourceView* srvs[TextureSlots]{};
+    ID3D11SamplerState* filters[TextureSlots]{};
+    for (unsigned i=0; i<MaxTevStages; ++i) {
+        if (!state.tev.stages[i][3]) break;
+        if (state.images[i]) srvs[i] = state.images[i]->view.Get();
+        filters[i] = Sampler(state.modes[i]);
+    }
+    if (const auto& ind=state.indirect) {
+        context->PSSetShader(indirectShader.Get(),nullptr,0);
+        context->UpdateSubresource(indirectUniforms.Get(),0,nullptr,&ind->params,0,0);
+        for (unsigned i=0; i<MaxIndirectStages; ++i) {
+            if (!ind->images[i]) continue;
+            srvs[MaxTevStages+i]=ind->images[i]->view.Get();
+            filters[MaxTevStages+i]=Sampler(ind->modes[i]);
+        }
+    } else {
+        const auto& stages=state.tev.stages;
+        const auto variant = !stages[1][3] ? 0 : !stages[2][3] ? 1 : 2;
+        context->PSSetShader(modulate[variant].Get(), nullptr, 0);
+    }
+    context->PSSetShaderResources(0, TextureSlots, srvs);
+    context->PSSetSamplers(0, TextureSlots, filters);
+}
+
+void D3D11Renderer::Impl::Draw(std::span<const ScreenVertex> vertices) {
+    const UINT count = vertices.size();
+    if (!count) return;
+    if (count > capacity) {
+        D3D11_BUFFER_DESC desc{};
+        // Reserve room for many small GX packets. Do not rename a large
+        // dynamic resource for every subsequent three-vertex draw.
+        desc.ByteWidth = UINT(sizeof(ScreenVertex)) * std::bit_ceil(std::max(count, 32768u));
+        desc.Usage = D3D11_USAGE_DYNAMIC;
+        desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        ComPtr<ID3D11Buffer> next;
+        Check(device->CreateBuffer(&desc, nullptr, &next), "Create vertex buffer");
+        buffer = std::move(next);
+        capacity = desc.ByteWidth / sizeof(ScreenVertex);
+        cursor = 0;
+        const UINT stride = sizeof(ScreenVertex), offset = 0;
+        context->IASetVertexBuffers(0, 1, buffer.GetAddressOf(), &stride, &offset);
+    }
+    // Only append to unused storage. At wrap, DISCARD allows the driver
+    // to keep the old contents alive for draws still in flight.
+    if (count > capacity - cursor) cursor = 0;
+    const auto mode = cursor ? D3D11_MAP_WRITE_NO_OVERWRITE : D3D11_MAP_WRITE_DISCARD;
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    Check(context->Map(buffer.Get(), 0, mode, 0, &mapped), "Map vertices");
+    std::memcpy(static_cast<ScreenVertex*>(mapped.pData) + cursor, vertices.data(), vertices.size_bytes());
+    context->Unmap(buffer.Get(), 0);
+    context->Draw(count, cursor);
+    resolveDirty = nativeDirty = true;
+    ++stats.draws;
+    cursor += count;
+}
+
+bool D3D11Renderer::Impl::Matches(const GxDrawState& state) const {
+    // Compare float bit patterns and exclude the constant buffer's tail padding.
+    constexpr auto bytes = offsetof(TevParameters, swapTables) + sizeof(uint32_t);
+    return state.cull == batchState.cull && state.blend == batchState.blend &&
+           state.depth == batchState.depth && state.images == batchState.images &&
+           state.modes == batchState.modes && !std::memcmp(&state.tev, &batchState.tev, bytes) &&
+           (state.indirect==batchState.indirect || (state.indirect && batchState.indirect &&
+                                                    *state.indirect==*batchState.indirect));
+}
+
+void D3D11Renderer::Impl::Flush() {
+    if (batch.empty()) return;
+    Draw(batch);
+    batch.clear();
+    batchState.images = {};
+    batchState.indirect.reset();
+}
+
+void D3D11Renderer::Impl::Append(std::span<const ScreenVertex> vertices, const GxDrawState& state) {
+    if (vertices.empty() || state.cull == CullMode::All) return;
+    if (vertices.size() % 3) throw std::invalid_argument("Incomplete GX triangle");
+    constexpr size_t limit = 8192;
+    if (!batch.empty() && (batch.size() + vertices.size() > limit || !Matches(state))) Flush();
+    if (batch.empty()) {
+        // Bind while the originating FIFO command still owns diagnostics.
+        context->RSSetState(rasterizers.at(static_cast<size_t>(state.cull)).Get());
+        Bind(state);
+        if (vertices.size() >= limit) return Draw(vertices);
+        batchState = state;
+    }
+    batch.insert(batch.end(), vertices.begin(), vertices.end());
+}
+
+void D3D11Renderer::Submit(std::span<const uint8_t> packet, const VertexLayout& layout) {
+    if (packet.empty()) throw std::invalid_argument("Empty GX packet");
+    const uint8_t op = packet[0];
+    if ((op == 0 || op == 0x48) && packet.size() == 1) return;
+    if (op == 8 && packet.size() == 6) {
+        const auto reg = packet[1];
+        if (reg == 0x50 || reg == 0x60 || (reg >= 0x70 && reg <= 0x97 && (reg & 15) < 8)) return;
+    }
+    if ((op & 0xF8) != 0x90 || packet.size() < 3) {
+        std::ostringstream message;
+        // Version 1 FIFO captures compare this diagnostic verbatim.
+        message << "Unsupported KEYGX DX11 packet 0x" << std::hex << unsigned(op);
+        throw std::runtime_error(message.str());
+    }
+    constexpr UINT DirectStride = 12;
+    // VCD direct POS + CLR0, VAT XY/F32 + RGBA/RGBA8.
+    if (layout.low != 0x2200 || layout.high || (layout.a & 0x1E00F) != 0x16008)
+        throw std::runtime_error("DX11 requires direct XY/F32 and RGBA8");
+    const UINT count = (UINT(packet[1]) << 8) | packet[2];
+    if (count % 3 || packet.size() != 3 + count * DirectStride)
+        throw std::runtime_error("Invalid triangle list");
+    std::vector<ScreenVertex> vertices(count);
+    for (UINT i = 0; i < count; ++i) {
+        const auto* p = packet.data() + 3 + i * DirectStride;
+        vertices[i].x = std::bit_cast<float>(GxBig32(p));
+        vertices[i].y = std::bit_cast<float>(GxBig32(p + 4));
+        std::memcpy(vertices[i].rgba.data(), p + 8, 4);
+    }
+    impl_->Flush();
+    impl_->context->RSSetState(impl_->rasterizers[0].Get());
+    impl_->context->PSSetShader(impl_->pixel.Get(), nullptr, 0);
+    impl_->context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+    impl_->context->OMSetDepthStencilState(nullptr, 0);
+    impl_->Draw(vertices);
+}
+
+std::shared_ptr<GpuTexture> D3D11Renderer::Upload(uint32_t w, uint32_t h, std::span<const uint8_t> rgba) {
+    if (!w || !h || w > 1024 || h > 1024 || rgba.size() != w * h * 4)
+        throw std::runtime_error("Invalid GX quad texture extent");
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = w;
+    desc.Height = h;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    const D3D11_SUBRESOURCE_DATA data{rgba.data(), w * 4, 0};
+    ComPtr<ID3D11Texture2D> image;
+    auto texture = std::make_shared<GpuTexture>();
+    Check(impl_->device->CreateTexture2D(&desc, &data, &image), "Upload GX texture");
+    Check(impl_->device->CreateShaderResourceView(image.Get(), nullptr, &texture->view), "Bind GX texture");
+    ++impl_->stats.uploads;
+    impl_->stats.uploadBytes += rgba.size();
+    return texture;
+}
+
+void D3D11Renderer::DrawTriangles(std::span<const ScreenVertex> vertices, const GxDrawState& state) {
+    impl_->Append(vertices, state);
+}
+}

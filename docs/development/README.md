@@ -30,7 +30,11 @@
 | 位置矩阵上传与回退 | [SDK 入口](../../runtime/native/pos_matrix.cpp) → [FIFO 写入](../../runtime/src/pos_matrix.cpp) |
 | BP、CP、XF 状态与纹理缓存 | [display.cpp](../../gx/src/display/display.cpp) 和 [纹理解码](../../gx/src/display/texture.cpp) |
 | 顶点属性、光照、投影及纹理坐标 | [draw.cpp](../../gx/src/display/draw.cpp) |
-| DX11 资源、合批和着色器 | [d3d11_renderer.cpp](../../gx/src/dx11/d3d11_renderer.cpp) 和 [shader_source.h](../../gx/src/dx11/shader_source.h) |
+| TEV 寄存器、纹理选择和间接采样 | [绘制状态](../../gx/src/display/tev.cpp) → [顶点和像素着色器](../../gx/src/dx11/draw_shader.h) |
+| DX11 设备与着色器编译 | [d3d11_renderer.cpp](../../gx/src/dx11/d3d11_renderer.cpp) 和[私有资源定义](../../gx/src/dx11/renderer_impl.h) |
+| DX11 纹理上传、状态绑定和顶点合批 | [pipeline.cpp](../../gx/src/dx11/pipeline.cpp) |
+| 内部分辨率、MSAA、快照和原生读回 | [efb.cpp](../../gx/src/dx11/efb.cpp) 和[计算着色器](../../gx/src/dx11/compute_shader.h) |
+| 窗口缩放、FXAA、OSD 合成和呈现 | [present.cpp](../../gx/src/dx11/present.cpp) 和[计算着色器](../../gx/src/dx11/compute_shader.h) |
 | 帧缓冲复制参数和颜色转换 | [gx/src/display/xfb.cpp](../../gx/src/display/xfb.cpp) |
 
 ## 提交约定

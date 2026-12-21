@@ -11,9 +11,13 @@ add_library(gx STATIC
     src/fifo/command_processor.cpp
     src/display/display.cpp
     src/display/draw.cpp
+    src/display/tev.cpp
     src/display/texture.cpp
     src/display/xfb.cpp
-    src/dx11/d3d11_renderer.cpp)
+    src/dx11/d3d11_renderer.cpp
+    src/dx11/pipeline.cpp
+    src/dx11/efb.cpp
+    src/dx11/present.cpp)
 target_link_libraries(gx PRIVATE d3d11 dxgi d3dcompiler)
 target_compile_definitions(gx PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_features(gx PUBLIC cxx_std_20)
