@@ -34,7 +34,7 @@ python tools/build/build.py "D:\Games\Kirby.wbfs"
 cmake --workflow --preset verify
 ```
 
-根目录的 `CMakePresets.json` 依次配置 Windows x64、编译 Release 并运行 [32 项测试](../testing/README.md)。产物在 `build/llvm/`，包括 `libgx.a`、`libruntime.a`、[gx_audit.exe](../testing/gx-audit.md) 和测试程序。
+根目录的 `CMakePresets.json` 依次配置 Windows x64、编译 Release 并运行 [33 项测试](../testing/README.md)。产物在 `build/llvm/`，包括 `libgx.a`、`libruntime.a`、[gx_audit.exe](../testing/gx-audit.md) 和测试程序。
 
 ## 本地游戏构建
 
@@ -55,6 +55,8 @@ cmake --workflow --preset game
 [配置脚本](../../runtime/game/translate.cmake)核对 DOL SHA-256，编译仓库内的 Translator.Cli，从 `runtime/native/` 生成原生索引，使用同一份索引翻译和分片。`generated/` 保存本地配置、注册表、分片和符号表，翻译日志在 `build/rk5/runtime/game/translate.log`。装载器从已核对的 DOL 逐段复制，游戏目标不链接生成的一次性数据初始化器。
 
 游戏构建通过 [key_recomp.rc](../../runtime/game/key_recomp.rc) 将[多尺寸图标](../../runtime/game/key_recomp.ico)嵌入 `key_recomp.exe`。游戏窗口从同一资源加载图标，运行时无需另放 ICO。替换图标后执行[增量编译](#增量编译)，可在资源管理器和游戏窗口标题栏核对效果。
+
+性能测试可用 `--stage list` 查看关卡编号，或加 `--stage 22` 直接进入 Deep-Dive Deep。选关使用已有 1 号档的临时副本，进度不会写回。见[直接进入关卡](../testing/deep-dive-deep.md#直接进入关卡)。
 
 排查 GX 功能缺口时可加 [`--gx-audit`](../testing/gx-audit.md#运行时统计)，退出时将绘制统计写入 `captures/gx-live.md`。
 

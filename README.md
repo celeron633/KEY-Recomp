@@ -29,7 +29,7 @@ python tools/build/build.py "D:\Games\Kirby.wbfs"
 cmake --workflow --preset verify
 ```
 
-该命令在 `build/llvm/` 构建 `libgx.a`、`libruntime.a` 和 `gx_audit.exe`，并运行 32 项合成测试。CPU 需支持 SSSE3 和 SSE4.1。无需游戏文件或 Git 子模块。
+该命令在 `build/llvm/` 构建 `libgx.a`、`libruntime.a` 和 `gx_audit.exe`，并运行 33 项合成测试。CPU 需支持 SSSE3 和 SSE4.1。无需游戏文件或 Git 子模块。
 
 方向键选择，空格确认，Ctrl 返回，Enter 对应 Wii ＋ 键。按 Insert、F10 或手柄 Back + Start 打开[游戏内设置](docs/build/README.md#游戏内设置)。[完整键位与存档位置](docs/build/README.md#键盘与存档)。若运行时报错退出，查看 `captures/crashes/` 下的[诊断日志与截图](docs/testing/README.md#运行时错误报告)。
 

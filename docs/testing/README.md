@@ -1,12 +1,13 @@
 # 测试
 
-先运行[一键构建](../build/README.md)。自动测试使用合成数据，32 项均应通过。游戏性能另见 [Deep-Dive Deep 记录与复测](deep-dive-deep.md)及[帧耗时对照](performance.md)。
+先运行[一键构建](../build/README.md)。自动测试使用合成数据，33 项均应通过。游戏性能另见 [Deep-Dive Deep 记录与复测](deep-dive-deep.md)及[帧耗时对照](performance.md)。
 
 | CTest | 检查内容 |
 | --- | --- |
 | runtime.cpu | 嵌套分发、原生入口回退、寄存器和浮点环境恢复、RAM 别名、跨页边界、延迟写回与重叠覆盖、栈写入和缓存行清零、MMIO 宽度和写管道 |
 | runtime.crash_report | 符号与地址偏移、损坏栈回链、FIFO 最近八块、异常现场保留、日志文件互不覆盖 |
 | runtime.boot_memory | DOL 逐段装载、低内存与 IOS56 布局、非法输入拒绝、重置后再装载 |
+| runtime.stage | [直接进入关卡](deep-dive-deep.md#直接进入关卡)的编号校验、存档隔离、场景请求来源、单次跳转、寄存器保护、任务与空档拒绝、加载结果与超时 |
 | runtime.startup | 三段翻译入口及直接 ABI 调用覆盖启动阶段的 13 个主机符号、SPR、时基回绕和量化访存 |
 | runtime.clock、runtime.audio_dma、runtime.ax_mailbox、runtime.dsp_boot | Hollywood 时钟写掩码、音频 DMA、AX 消息和截断列表、DSP 初始化与任务上传 |
 | runtime.ax_mixer | PCM8、PCM16、ADPCM、循环、重采样历史、声部叠加、滤波、AUX 回送、压缩、DPL2 写回、AID 声道顺序和非法地址 |

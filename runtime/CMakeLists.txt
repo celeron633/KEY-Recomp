@@ -1,6 +1,6 @@
 add_library(runtime STATIC src/cpu.cpp src/ppc_helpers.cpp src/ppc_quantized.cpp src/crash_report.cpp
     src/memory.cpp src/boot_memory.cpp src/gx_fifo.cpp src/gx_bridge.cpp src/gx_capture.cpp src/pos_matrix.cpp
-    src/boot/clock.cpp src/devices/audio_dma.cpp src/devices/ax_mailbox.cpp src/devices/ax_mixer.cpp
+    src/boot/clock.cpp src/rk5e01/stage.cpp src/devices/audio_dma.cpp src/devices/ax_mailbox.cpp src/devices/ax_mixer.cpp
     src/devices/ax_voice.cpp src/devices/dsp.cpp src/devices/interrupts.cpp
     src/devices/ipl.cpp src/devices/video_si.cpp src/devices/wpad.cpp src/services/disc.cpp src/services/es_metadata.cpp
     src/services/ios_service.cpp src/services/nand.cpp src/input/motion.cpp)
@@ -29,7 +29,7 @@ if(BUILD_TESTING)
     target_link_libraries(runtime_capture_test PRIVATE runtime)
     add_test(NAME runtime.capture COMMAND runtime_capture_test)
 
-    foreach(test IN ITEMS boot/clock devices/audio_dma devices/ax_mailbox devices/ax_mixer devices/ave_gpio devices/dsp_boot devices/wpad
+    foreach(test IN ITEMS boot/clock rk5e01/stage devices/audio_dma devices/ax_mailbox devices/ax_mixer devices/ave_gpio devices/dsp_boot devices/wpad
             devices/exi_dma devices/interrupts devices/ipl devices/video_si input/motion
             services/disc services/es_metadata services/ios_nand services/ios_service services/nand)
         get_filename_component(name "${test}" NAME)
@@ -37,6 +37,7 @@ if(BUILD_TESTING)
         target_link_libraries(runtime_${name}_test PRIVATE runtime)
         add_test(NAME runtime.${name} COMMAND runtime_${name}_test)
     endforeach()
+    target_sources(runtime_stage_test PRIVATE native/scene.cpp)
 
     add_subdirectory(tests/translation)
 

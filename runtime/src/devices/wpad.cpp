@@ -154,8 +154,12 @@ void WpadKey(uint32_t key, bool down) {
     }
     const auto it = std::ranges::find(bindings, key);
     if (it == bindings.end()) return;
-    const auto mask = Actions[it - bindings.begin()];
-    input.keys.Set(down ? input.keys.held | mask : input.keys.held & ~mask);
+    WpadButton(Actions[it - bindings.begin()], down);
+}
+
+void WpadButton(RemoteButton button, bool down) {
+    if (!focused) return;
+    input.keys.Set(down ? input.keys.held | button : input.keys.held & ~button);
 }
 
 void WpadMouse(std::optional<Pointer> position, bool down) {

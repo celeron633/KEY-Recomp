@@ -19,6 +19,7 @@
 #include "runtime/threading/continuations.h"
 #include "runtime/threading/scheduler.h"
 #include "runtime/rk5e01.h"
+#include "runtime/rk5e01/stage.h"
 #include <bcrypt.h>
 #include <algorithm>
 #include <array>
@@ -285,7 +286,9 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     TranslatedFunctionRegistry::Finalize();
     ResetCpu();
     const auto layout = Load(root);
-    InitDevices(root, options.testProfile ? "local/test-profile/RK5E01" : "saves/RK5E01", layout);
+    auto& launch = stage::Current();
+    const fs::path profile = options.testProfile ? "local/test-profile/RK5E01" : "saves/RK5E01";
+    InitDevices(root, launch ? launch->CopySave(profile) : profile, layout);
     const GamepadReader poll = [] {
         const auto pad = gamepad.Poll();
         if (Overlay::Chord(pad)) return GamepadState{};
@@ -322,6 +325,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
                 std::ranges::copy(pixels, dst);
             }
             ++frames;
+            if (launch && !launch->Loaded()) launch->OnFrame(frames);
             if (frames == limit) SaveFrame("captures/boot.bmp",copy.width,copy.height,rgba);
         },
         .token = [](uint16_t token, bool irq) { Pixels().SetToken(token, irq); },
@@ -408,7 +412,12 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
 }
 
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--stage" && std::string_view(argv[2]) == "list") {
+        stage::List();
+        return 0;
+    }
     Options options;
+    auto& launch = stage::Current();
     const auto has = [&](std::string_view flag) { return std::find(argv + 1, argv + argc, flag) != argv + argc; };
     if (!has("--frames")) {
         options.config = has("--test-profile") ? "local/test-profile/settings.json" : "local/settings.json";
@@ -433,13 +442,20 @@ int main(int argc, char** argv) {
         if (arg == "--gx-profile") { options.gxProfile = options.frameLog = true; continue; }
         if (arg == "--gx-audit") { options.gxAudit = true; continue; }
         if (arg == "--frame-log") { options.frameLog = true; continue; }
+        if (arg == "--stage" && !launch && i + 1 < argc) {
+            if (const auto id = stage::ParseId(argv[++i])) {
+                launch.emplace(*id);
+                continue;
+            }
+        }
         if (arg == "--frames" && !options.frames && i + 1 < argc) {
             const auto* begin = argv[++i];
             const auto* end = begin + std::strlen(begin);
             const auto result = std::from_chars(begin, end, options.frames);
             if (result.ec == std::errc{} && result.ptr == end && options.frames) continue;
         }
-        std::cerr << "Usage: key_recomp [--test-profile] [--frames count] [--mute] [--no-vsync] [--frame-log] [--gx-profile] [--gx-audit] [--sync-copies]\n"
+        std::cerr << "Usage: key_recomp --stage list\n"
+                     "  key_recomp [--stage 0..42] [--test-profile] [--frames count] [--mute] [--no-vsync] [--frame-log] [--gx-profile] [--gx-audit] [--sync-copies]\n"
                      "  [--tilt auto|sensor|triggers|right_stick_y|right_stick_x|shoulders|keyboard|disabled]\n"
                      "  [--cursor auto|mouse|gyro|right_stick|disabled] [--invert-tilt] [--invert-x] [--invert-y]\n"
                      "  [--tilt-gain 0.25..3] [--cursor-speed 0.1..5] [--stick-deadzone 0..0.9] [--gyro-deadzone 0..0.1]\n";
@@ -450,6 +466,10 @@ int main(int argc, char** argv) {
     int result = 0;
     try {
         Run(cpu, options, diagnostics);
+        if (launch && !launch->Loaded()) {
+            std::cerr << "[stage] Stopped before the requested stage loaded\n";
+            result = 1;
+        }
     } catch (const std::exception& error) {
         std::cerr << "[key] " << error.what() << '\n'
                   << std::format("pc={:08X} lr={:08X} r1={:08X} r2={:08X} r13={:08X}\n",

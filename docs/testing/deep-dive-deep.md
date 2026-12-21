@@ -52,9 +52,31 @@ $sorted | Select-Object -Last 5 | Format-Table xfb, interval_us, uploads, upload
 
 详细列仅在 `--gx-profile` 下提供。时间可能重叠，见[字段定义](performance.md#记录方法)。
 
+## 直接进入关卡
+
+完成[本地游戏构建](../build/README.md#本地游戏构建)后，从仓库根目录运行。第一条列出编号 0～42 的关卡。第二条自动确认启动提示、跳过标题和世界地图，在第 1050 次显示复制后退出。去掉 `--frames 1050` 可在窗口中操作。
+
+```powershell
+.\build\rk5\key_recomp.exe --stage list
+.\build\rk5\key_recomp.exe --stage 22 --frames 1050 --frame-log
+```
+
+需要已有进度且未接任务的 1 号档。启动时从 `saves/RK5E01/` 复制 NAND 和 SRAM，加 `--test-profile` 则从 `local/test-profile/RK5E01/` 复制。本次进度只写入 `local/stage/` 下的临时副本，正常退出后清理。窗口配置仍按[游戏内设置](../build/README.md#游戏内设置)保存。
+
+检查 `[stage]` 日志、`captures/boot.bmp` 和 `captures/frame-times.csv`。下次记录会覆盖输出。下面的离屏样本核对了角色、场地和宝石计数。关卡结算、返回地图和其余关卡待验证。
+
+| 已验证关卡 | `--stage` | 内部标识 | 关卡 / 资源 / 分区 | 样本进入加载阶段 5 的 XFB |
+| --- | ---: | --- | --- | ---: |
+| Patch Castle | 0 | `SN01` | 0 / 100 / 1 | 493 |
+| Melody Town | 16 | `SN34` | 16 / 116 / 1 | 491 |
+| Deep-Dive Deep | 22 | `SN44` | 22 / 122 / 1 | 524 |
+| Battleship Halberd | 42 | `SN76` | 42 / 142 / 1 | 514 |
+
+同一存档按原路线进门时，Deep-Dive Deep 在 XFB 2524 到达相同[加载阶段](../architecture/rk5e01.md#选关入口)。此标记用于对齐加载进度，启动白幕未消失时也能读到阶段 5。复测红色纽扣附近的负载仍需从起点游到相同位置，重新划定采样区间。若帧数上限过短、2000 次显示复制仍未进入关卡或关卡信息不匹配，程序返回非零退出码。
+
 ## 当时怎样重复同一段操作
 
-以下步骤使用本地诊断版，工具和数据留在 Git 忽略的 `local/dive/`。当时的窗口实录共 4,776 次显示复制，`frames.csv` 记录帧间隔，`detail.csv` 记录 GX 内部分段耗时。正式程序的 `--frames` 只能指定离屏结束帧，不能自动选档或进入关卡。
+以下步骤使用本地诊断版，工具和数据留在 Git 忽略的 `local/dive/`。当时的窗口实录共 4,776 次显示复制，`frames.csv` 记录帧间隔，`detail.csv` 记录 GX 内部分段耗时。当时使用完整的菜单和地图路线，未用 `--stage`。
 
 1. **记录输入。** 使用独立的 `profile/` 存档副本。在游戏窗口处理按键消息时，只记录映射到 Wii Remote 的按下和松开事件，过滤键盘自动重复。`input.csv` 每行依次为已完成的 XFB 序号、Windows 虚拟键码和按下标记（1 按下，0 松开）。失焦时写入键码 0、标记 0，表示全部释放。
 2. **重放路线。** 从同一启动状态读取 `replay-input.csv`，每次显示复制后按文件顺序把已到期的事件交给 `WpadKey` 或 `ReleaseWpadKeys`。最初的短按 ↑ 在慢速版本上错过了入口，因此在回放副本中改为第 2,160 帧按下、第 2,190 帧松开，再用同一份修订记录测各版本。保留原始输入。
