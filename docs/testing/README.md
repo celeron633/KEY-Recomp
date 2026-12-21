@@ -26,6 +26,12 @@
 | runtime.dx11_warp | 软件渲染、像素回读、清空内存后回放与 BP 失败定位 |
 | runtime.translated | 通过生成的两张注册表调用绘制样本，检查寄存器与访存，逐字节比较 FIFO 样本和像素 |
 
+## 命令行构建
+
+在仓库根目录运行 `python -B tools/build/test_build.py -v`。这组[独立测试](../../tools/build/test_build.py)使用合成光盘、符号表、压缩包和模拟的外部命令，不联网。检查首次导入和复用、错误修订与文件损坏、部分导出清理、已有文件保护、下载摘要和工具复用。保留独立入口，让 `verify` 无需 Python。
+
+已在隔离目录验证固定版本的工具下载、解压和启动，从上游符号生成的映射与本机映射逐字节一致。使用已有 `disc/DATA/` 运行 `python tools/build/build.py` 已完成游戏构建。真实 WBFS 导入仍需在没有 `disc/DATA/` 的检出中按[从 WBFS 构建](../build/README.md#从-wbfs-构建)复测，确认导入后能启动，再省略镜像路径确认可以复用。
+
 ## 内部分辨率与抗锯齿
 
 [合成测试](../../gx/tests/quality_test.cpp)使用隐藏窗口，在 OSD 绘制前读取真实后缓冲。默认使用 WARP，也可在仓库根目录运行 `.\build\llvm\gx_quality_test.exe --hardware`。本机两种设备均通过。

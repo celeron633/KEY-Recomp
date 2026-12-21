@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: GPL-3.0-only
+import hashlib
+from io import BytesIO
+from pathlib import Path
+import struct
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import build
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+# files/a/b and files/c exercise entering and leaving a directory.
+FST = (struct.pack(">12I", 0x1000000, 0, 4, 0x1000000, 0, 3, 2, 0, 1, 4, 0, 2)
+       + b"a\0b\0c\0")
+SYMBOLS = b"""second = .text:0x800040ac; // type:function size:0x4
+ignored = .data:0x80005000; // type:object size:0x4
+first = .init:0x80004000; // type:function size:0x4
+"""
+MAPPING = b"80004000 first\n800040AC second\n"
+
+
+def export(data):
+    (data / "sys").mkdir(parents=True)
+    (data / "files/a").mkdir(parents=True)
+    (data / "sys/boot.bin").write_bytes(b"RK5E01".ljust(0x440, b"\0"))
+    (data / "sys/fst.bin").write_bytes(FST)
+    (data / "sys/main.dol").write_bytes(b"dol")
+    (data / "files/a/b").write_bytes(b"b")
+    (data / "files/c").write_bytes(b"cc")
+    for name in ("sys/bi2.bin", "sys/apploader.img", "ticket.bin", "tmd.bin"):
+        (data / name).write_bytes(b"x")
+
+
+@patch.multiple(build, DOL_HASH=digest(b"dol"), FST_HASH=digest(FST), MAP_HASH=digest(MAPPING))
+class BuildTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.local = self.root / "local"
+        self.local.mkdir()
+        self.data = self.root / "disc/DATA"
+        self.image = self.root / "测试 game.WBFS"
+        self.image.write_bytes(b"synthetic")
+
+    def test_first_build_and_reuse(self):
+        def run(command, **kwargs):
+            self.assertTrue(kwargs["check"])
+            if command[1] == "extract":
+                self.assertEqual(command[2:5], ["-i", self.image.resolve(), "-o"])
+                self.assertIn("-g", command)
+                export(Path(command[5]) / "DATA")
+            else:
+                self.assertEqual(command[1:], ["--workflow", "--preset", "game"])
+                self.assertEqual(kwargs["cwd"], self.root)
+
+        with (patch.object(build, "ROOT", self.root),
+              patch.object(build, "tool", side_effect=lambda name, local: local / name),
+              patch.object(build, "download", side_effect=lambda name, path: path.write_bytes(SYMBOLS)) as fetch,
+              patch.object(subprocess, "run", side_effect=run) as process):
+            with patch("sys.argv", ["build.py", str(self.image)]):
+                build.main()
+            self.assertEqual((self.local / "RK5E01-functions.txt").read_bytes(), MAPPING)
+            with patch("sys.argv", ["build.py", "--prepare-only"]):
+                build.main()
+            self.assertEqual(process.call_count, 2)
+            fetch.assert_called_once()
+
+    def test_failed_export_is_not_published(self):
+        def partial(command, **kwargs):
+            data = Path(command[5]) / "DATA"
+            export(data)
+            (data / "files/c").write_bytes(b"c")
+
+        with (patch.object(build, "tool", return_value="DolphinTool.exe"),
+              patch.object(subprocess, "run", side_effect=partial),
+              self.assertRaisesRegex(ValueError, "资源")):
+            build.prepare_disc(self.root, self.image)
+        self.assertEqual(list(self.data.parent.iterdir()), [])
+
+    def test_reject_wrong_revision_and_damaged_files(self):
+        export(self.data)
+        cases = {
+            "sys/boot.bin": b"RK5E01\0\1".ljust(0x440, b"\0"),
+            "sys/main.dol": b"other",
+            "sys/fst.bin": b"other",
+            "files/a/b": b"",
+            "ticket.bin": None,
+        }
+        for name, replacement in cases.items():
+            with self.subTest(name=name):
+                path = self.data / name
+                original = path.read_bytes()
+                if replacement is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(replacement)
+                with self.assertRaises(ValueError):
+                    build.validate_disc(self.data)
+                path.write_bytes(original)
+
+    def test_failed_build_does_not_launch_game(self):
+        export(self.data)
+        (self.local / "RK5E01-functions.txt").write_bytes(MAPPING)
+        with (patch.object(build, "ROOT", self.root), patch("sys.argv", ["build.py", "--run"]),
+              patch.object(build, "build_environment", return_value=("cmake", {})),
+              patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(1, ["cmake"])) as run,
+              self.assertRaises(subprocess.CalledProcessError)):
+            build.main()
+        run.assert_called_once()
+
+    def test_existing_inputs_are_protected(self):
+        export(self.data)
+        with self.assertRaisesRegex(ValueError, "已存在"):
+            build.prepare_disc(self.root, self.image)
+        build.validate_disc(self.data)
+        target = self.local / "RK5E01-functions.txt"
+        target.write_bytes(MAPPING.replace(b"\n", b"\r\n"))
+        build.prepare_map(self.local)
+        target.write_bytes(b"custom")
+        with self.assertRaises(ValueError):
+            build.prepare_map(self.local)
+        self.assertEqual(target.read_bytes(), b"custom")
+
+    def test_checked_tool_install_and_reuse(self):
+        archive = BytesIO()
+        with ZipFile(archive, "w") as package:
+            package.writestr("wrapper/ninja.exe", b"tool")
+        pin = dict(build.PACKAGES["ninja"], sha256=digest(archive.getvalue()))
+        with (patch.dict(build.PACKAGES, ninja=pin), patch("shutil.which", return_value=None),
+              patch.object(build, "urlopen", side_effect=[BytesIO(b"broken"), archive]) as fetch):
+            with self.assertRaisesRegex(ValueError, "校验失败"):
+                build.tool("ninja", self.local)
+            self.assertFalse((self.local / "ninja").exists())
+            archive.seek(0)
+            exe = build.tool("ninja", self.local)
+            self.assertEqual(exe.read_bytes(), b"tool")
+            self.assertEqual(build.tool("ninja", self.local), exe)
+            self.assertEqual(fetch.call_count, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,211 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""从 RK5E01 Rev 0 的 WBFS 构建 Windows x64 游戏。"""
+
+import argparse
+import hashlib
+from http.client import HTTPException
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from urllib.request import urlopen
+from zipfile import BadZipFile, ZipFile
+
+ROOT = Path(__file__).resolve().parents[2]
+PACKAGES = json.loads(Path(__file__).with_name("packages.json").read_text(encoding="utf-8"))
+DOL_HASH = "a73cd2f5b1768268451aa28efa649bcf95461b25a481fc4b6cd053c941cf9079"
+FST_HASH = "bb3820045ddac06b1c84fc356f25e2ea7340bd9ed9f8e3b98608422846fcfeb2"
+MAP_HASH = "501451661f4bdfd9e6056c3efc02944d6ab44df3c3b5cd6e9b554a522d0fc757"
+
+
+def download(name: str, target: Path) -> None:
+    package = PACKAGES[name]
+    url = package["url"]
+    digest = hashlib.sha512() if "sha512" in package else hashlib.sha256()
+    print(f"下载 {url}", flush=True)
+    with urlopen(url, timeout=90) as response, target.open("xb") as output:
+        while block := response.read(1024 * 1024):
+            digest.update(block)
+            output.write(block)
+    if digest.hexdigest() != package[digest.name]:
+        raise ValueError(f"{name} 下载校验失败，请重新运行")
+
+
+def usable(name: str, exe: Path) -> bool:
+    if not exe.is_file():
+        return False
+    if name == "llvm-mingw":
+        return exe.with_name("x86_64-w64-mingw32-clang++.exe").is_file()
+    if name == "cmake":
+        version = subprocess.check_output([exe, "--version"])
+        match = re.search(rb"cmake version (\d+)\.(\d+)", version)
+        return bool(match and tuple(map(int, match.groups())) >= (3, 25))
+    if name == "dotnet":
+        sdks = subprocess.check_output([exe, "--list-sdks"])
+        return any(line.startswith(b"8.") for line in sdks.splitlines())
+    return True
+
+
+def tool(name: str, local: Path) -> Path:
+    """Prefer the project tool, then PATH. Publish only a verified, complete package."""
+    directory = local / name
+    entry = Path(PACKAGES[name]["exe"])
+    exe = directory / entry
+    if usable(name, exe):
+        return exe
+    if directory.exists():
+        raise ValueError(f"{directory} 中的 {name} 不完整或版本不符，请先移走该目录")
+    system = shutil.which(entry.name)
+    if system and usable(name, Path(system)):
+        return Path(system).resolve()
+
+    with TemporaryDirectory(dir=local) as temp:
+        stage = Path(temp)
+        archive = stage / "package"
+        download(name, archive)
+        unpacked = stage / "out"
+        if name == "dolphin":
+            sevenzip = stage / "7zr.exe"
+            download("sevenzip", sevenzip)
+            subprocess.run([sevenzip, "x", archive, f"-o{unpacked}", "-y"], check=True)
+        else:
+            with ZipFile(archive) as package:
+                package.extractall(unpacked)
+        # LLVM-MinGW, CMake and Dolphin wrap their files in a single directory.
+        if not (unpacked / entry).is_file():
+            children = list(unpacked.iterdir())
+            if len(children) == 1:
+                unpacked = children[0]
+        if not usable(name, unpacked / entry):
+            raise ValueError(f"{name} 解压后未找到可用的 {entry}")
+        unpacked.rename(directory)
+    return exe
+
+
+def build_environment(local: Path) -> tuple[Path, dict[str, str]]:
+    tools = {name: tool(name, local) for name in ("cmake", "ninja", "llvm-mingw", "dotnet")}
+    paths = [str(exe.parent) for exe in tools.values()]
+    env = dict(os.environ, PATH=os.pathsep.join([*paths, os.environ["PATH"]]),
+               DOTNET_ROOT=str(tools["dotnet"].parent), DOTNET_CLI_TELEMETRY_OPTOUT="1")
+    return tools["cmake"], env
+
+
+def validate_disc(data: Path) -> None:
+    for name in ("sys/boot.bin", "sys/bi2.bin", "sys/apploader.img", "sys/main.dol",
+                 "sys/fst.bin", "ticket.bin", "tmd.bin"):
+        path = data / name
+        if not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"光盘文件缺失或为空：{path}")
+    boot = (data / "sys/boot.bin").read_bytes()
+    if len(boot) != 0x440 or boot[:8] != b"RK5E01\0\0":
+        raise ValueError("需要未修改的美版 RK5E01 Rev 0，请检查光盘版本")
+    if hashlib.sha256((data / "sys/main.dol").read_bytes()).hexdigest() != DOL_HASH:
+        raise ValueError("main.dol 与 RK5E01 Rev 0 不匹配")
+
+    # Dolphin can leave a partial export. Walk only the known Rev 0 file table.
+    fst = (data / "sys/fst.bin").read_bytes()
+    if hashlib.sha256(fst).hexdigest() != FST_HASH:
+        raise ValueError("fst.bin 与 RK5E01 Rev 0 不匹配")
+    count = struct.unpack_from(">I", fst, 8)[0]
+    directories = [(count, data / "files")]
+    for index in range(1, count):
+        while index == directories[-1][0]:
+            directories.pop()
+        node, _, size = struct.unpack_from(">III", fst, index * 12)
+        start = count * 12 + (node & 0xffffff)
+        path = directories[-1][1] / fst[start:fst.index(b"\0", start)].decode("ascii")
+        if node >> 24:
+            directories.append((size, path))
+        elif not path.is_file() or path.stat().st_size != size:
+            raise ValueError(f"游戏资源缺失或大小错误：{path}")
+
+
+def prepare_disc(root: Path, image: Path | None) -> None:
+    data = root / "disc/DATA"
+    if image is None:
+        if not data.is_dir():
+            raise ValueError("未找到 disc/DATA，请传入美版 RK5E01 Rev 0 的 .wbfs 文件")
+        validate_disc(data)
+        return
+    if image.suffix.lower() != ".wbfs" or not image.is_file():
+        raise ValueError(f"请指定存在的 .wbfs 文件：{image}")
+    if data.exists():
+        raise ValueError("disc/DATA 已存在。复用时请省略 WBFS 路径，重新解包请先移走该目录")
+
+    dolphin = tool("dolphin", root / "local")
+    print(f"解包 {image}", flush=True)
+    data.parent.mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=data.parent) as temp:
+        subprocess.run([dolphin, "extract", "-i", image.resolve(), "-o", temp, "-g", "-q"],
+                       check=True)
+        exported = Path(temp) / "DATA"
+        validate_disc(exported)
+        exported.rename(data)
+
+
+def function_map(symbols: str) -> bytes:
+    # Swiftshine/key RK5E01 marks .init and .text as code. WiiCompiled expects
+    # address-sorted records without 0x prefixes.
+    pattern = r"^(\S+) = \.(?:init|text):0x([0-9a-fA-F]{8}); // type:function\b"
+    entries = re.findall(pattern, symbols, re.MULTILINE)
+    return "".join(sorted(f"{address.upper()} {name}\n" for name, address in entries)).encode()
+
+
+def prepare_map(local: Path) -> None:
+    target = local / "RK5E01-functions.txt"
+    if target.exists():
+        contents = target.read_bytes().replace(b"\r\n", b"\n")
+        if hashlib.sha256(contents).hexdigest() != MAP_HASH:
+            raise ValueError(f"已有映射与 RK5E01 Rev 0 不符，请先移走 {target}")
+        return
+    with TemporaryDirectory(dir=local) as temp:
+        symbols = Path(temp) / "symbols.txt"
+        download("symbols", symbols)
+        contents = function_map(symbols.read_text(encoding="utf-8"))
+        if hashlib.sha256(contents).hexdigest() != MAP_HASH:
+            raise ValueError("生成的函数映射与 RK5E01 Rev 0 不符")
+        staged = Path(temp) / target.name
+        staged.write_bytes(contents)
+        staged.rename(target)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("wbfs", nargs="?", type=Path, help="首次解包的镜像路径，省略时复用 disc/DATA")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--prepare-only", action="store_true", help="只准备光盘、函数映射和工具链")
+    mode.add_argument("--run", action="store_true", help="构建成功后启动游戏")
+    args = parser.parse_args()
+    local = ROOT / "local"
+    local.mkdir(exist_ok=True)
+    prepare_disc(ROOT, args.wbfs)
+    print("RK5E01 Rev 0 光盘检查通过，准备函数映射和工具链", flush=True)
+    prepare_map(local)
+    cmake, env = build_environment(local)
+    if args.prepare_only:
+        print("准备完成。省略 --prepare-only 和镜像路径即可构建。")
+        return
+    subprocess.run([cmake, "--workflow", "--preset", "game"], cwd=ROOT, env=env, check=True)
+    game = ROOT / "build/rk5/key_recomp.exe"
+    print(f"构建完成：{game}", flush=True)
+    if args.run:
+        subprocess.run([game], cwd=ROOT, check=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        program = Path(error.cmd[0]).name
+        if error.returncode == 0xC0000135 and program.lower() == "dolphintool.exe":
+            sys.exit("DolphinTool 缺少 DLL，请检查 Visual C++ x64 运行库，见 docs/build/README.md")
+        sys.exit(f"{program} 执行失败，退出码 {error.returncode}，请查看上方输出")
+    except (OSError, ValueError, HTTPException, BadZipFile) as error:
+        sys.exit(f"构建失败：{error}")
+    except KeyboardInterrupt:
+        sys.exit("构建已中止")

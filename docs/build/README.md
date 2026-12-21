@@ -1,5 +1,21 @@
 # Windows 构建
 
+## 从 WBFS 构建
+
+Windows 10 及以上 x64 主机需支持 SSSE3、SSE4.1 和硬件 D3D11。安装 Python 3.10 或更新版本，无需 pip 包。在仓库根目录运行[构建脚本](../../tools/build/build.py)，把示例路径换成你自己的美版 RK5E01 Rev 0 镜像。
+
+```powershell
+python tools/build/build.py "D:\Games\Kirby.wbfs"
+.\build\rk5\key_recomp.exe
+```
+
+已有 `disc/DATA/` 时，直接运行 `python tools/build/build.py`。加 `--run` 会在成功后启动游戏。只想先准备光盘、映射和工具链时加 `--prepare-only`，后续构建省略镜像路径。游戏仍需从仓库根目录读取解包数据。
+
+1. 首次导入调用 DolphinTool 的 `extract -g`，在 `disc/` 的临时目录中解包。核对版本、`main.dol`、`fst.bin` 和文件表中每个资源的大小后才写入 `disc/DATA/`。已有该目录时显式传入镜像会停止，换盘前请先移走旧目录。
+2. 缺少函数映射时，从 [Swiftshine/key 的固定版本](https://github.com/Swiftshine/key/blob/dd51bc4501a3ac34a2cb3ab34eeccf2c509f2072/config/RK5E01/symbols.txt)（[CC0-1.0](https://github.com/Swiftshine/key/blob/dd51bc4501a3ac34a2cb3ab34eeccf2c509f2072/LICENSE)）读取 `.init` 和 `.text` 的函数符号，按地址排序生成 32,697 行映射。按 LF 换行核对 SHA-256。已有文件不匹配时请先移走 `local/RK5E01-functions.txt` 再重试。
+3. 工具优先使用项目 `local/` 下的版本，再检查 PATH，缺少时从[固定下载地址](../../tools/build/packages.json)获取并核对摘要。CMake、Ninja、LLVM-MinGW、.NET 8 SDK 分别放在 `local/cmake/`、`local/ninja/`、`local/llvm-mingw/`、`local/dotnet/`。仅解包时需要 `DolphinTool.exe`，自动安装到 `local/dolphin/` 时会临时下载 7zr。脚本不修改系统 PATH。如果 DolphinTool 提示缺少 MSVCP 或 VCRUNTIME，请安装 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
+4. 脚本从根目录调用下文的 `game` 工作流。首次构建需联网下载依赖。若 CMake 和 Ninja 仅在 `local/` 中，后续继续使用 Python 入口即可。
+
 ## 工具链
 
 使用 WiiCompiled 的 Windows x64 工具链。准备 CMake 3.25+、Ninja 和 LLVM-MinGW 的 UCRT x86_64 发行包。确保 `cmake`、`ninja` 在 PATH 中，将 LLVM-MinGW 解压到仓库的 `local/llvm-mingw/`，使 `bin/x86_64-w64-mingw32-clang++.exe` 位于该目录下。若这个编译器已在 PATH 中，可直接使用。
@@ -27,7 +43,7 @@ cmake --workflow --preset verify
 | 路径 | 输入 |
 | --- | --- |
 | `disc/DATA/` | 美版 Rev 0 的解包分区，保留 `sys/`、`files/`、`tmd.bin` 和 `ticket.bin`。启动时按 FST 核对文件大小 |
-| `local/RK5E01-functions.txt` | 已核对的 32,697 行函数映射，每行是 8 位十六进制地址和符号名，以空格分隔。可复用同版 `prepare` 的映射，见[输入核对](../architecture/rk5e01.md#样本与编译边界) |
+| `local/RK5E01-functions.txt` | 已核对的 32,697 行函数映射，每行是 8 位十六进制地址和符号名，以空格分隔。已有解包数据时可用 `python tools/build/build.py --prepare-only` 生成 |
 
 在仓库根目录执行。首次构建会翻译整个 DOL，日常只改 C++ 可用 `cmake --build --preset game` 增量编译。
 
