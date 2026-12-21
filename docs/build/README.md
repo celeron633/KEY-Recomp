@@ -18,7 +18,7 @@
 cmake --workflow --preset verify
 ```
 
-根目录的 `CMakePresets.json` 依次配置 Windows x64、编译 Release 并运行 [27 项测试](../testing/README.md)。产物在 `build/llvm/`，包括 `libgx.a`、`libruntime.a` 和测试程序。
+根目录的 `CMakePresets.json` 依次配置 Windows x64、编译 Release 并运行 [28 项测试](../testing/README.md)。产物在 `build/llvm/`，包括 `libgx.a`、`libruntime.a` 和测试程序。
 
 ## 本地游戏构建
 
@@ -56,6 +56,8 @@ cmake --workflow --preset game
 正常启动使用 `saves/RK5E01/` 下的 NAND 和 SRAM。NAND 元数据使用 NTFS 备用数据流。需要隔离验证时，从仓库根目录运行 `.\build\rk5\key_recomp.exe --test-profile`，存档放在 `local/test-profile/RK5E01/`，下次加同一参数即可复用。请等待游戏完成存档写入再退出。
 
 窗口启动与[离屏读回](../testing/README.md#本地游戏启动)均需在仓库根目录运行。`verify` 预设不构建或运行游戏。
+
+窗口模式默认使用 Windows 的 XAudio2 2.9 向默认音频设备播放立体声，无需安装额外组件。`--mute` 与 `--frames` 均保留 AX 混音、DMA 和中断，跳过主机播放。无声时可查看退出日志中的[音频统计](../testing/README.md#音频输出)。
 
 窗口默认启用垂直同步。`--no-vsync` 将 DXGI 呈现间隔设为 0，保留游戏自身的 VI 时序。`--frame-log` 记录[帧耗时](../testing/performance.md)，每次启用会覆盖 `captures/frame-times.csv`。排查长帧时可改用 `--gx-profile`，额外记录 FIFO 消费耗时和最长间隔。逐块计时会增加开销，日常游玩可不带记录选项。
 

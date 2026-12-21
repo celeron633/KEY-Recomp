@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "guest_abi/guest_abi.h"
+#include "audio_output.h"
 #include "gx/display.h"
 #include "runtime/boot_memory.h"
 #include "runtime/boot/clock.h"
@@ -42,6 +43,7 @@ namespace fs = std::filesystem;
 std::array<uint8_t, 128> dspInit;
 std::array<uint8_t, 8192> axCode;
 AxMailbox ax;
+AudioOutput audio;
 
 std::vector<uint8_t> Read(const fs::path& path, size_t limit) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
@@ -95,8 +97,11 @@ void InitDevices(const fs::path& root, const fs::path& saves, const BootLayout& 
         return true;
     }, [](uint32_t& mail) { return ax.Read(mail); }, [](uint32_t mail) { ax.Send(mail); },
     [] { ax = {}; }, [] { return GetInterruptState().context != 0; });
-    // Keep AID transfers and IRQ timing active without opening a host audio device.
-    dsp.Audio().Configure(PhysicalRam, PPC_ReadTimeBase, [](const uint8_t*, uint32_t) { return true; });
+    dsp.Audio().Configure(PhysicalRam, PPC_ReadTimeBase, [](const uint8_t* data, uint32_t bytes) {
+        if (bytes != 32) return false;
+        audio.Push(DecodeAudioBlock(std::span<const uint8_t,32>(data, 32)));
+        return true;
+    });
     Interrupts().ConfigureIpl(saves / "sram.bin", [](uint32_t address, uint32_t size) {
         if ((address & 0x3FFFFFFFu) >= Memory::kMem1Size) throw std::runtime_error("EXI DMA outside MEM1");
         return Memory::GetPointer(address, size);
@@ -170,6 +175,7 @@ void SaveFrame(const fs::path& path, unsigned width, unsigned height, std::span<
 
 struct Options {
     unsigned frames = 0;
+    bool mute = false;
     bool testProfile = false, frameLog = false, vsync = true, syncCopies = false, gxProfile = false;
 };
 
@@ -297,6 +303,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     if (!limit) {
         window.Open();
         renderer.AttachWindow(window.hwnd, options.vsync);
+        if (!options.mute) audio.Open();
     }
     FrameLog log;
     if (options.frameLog) log.Open(options.gxProfile);
@@ -400,6 +407,7 @@ int main(int argc, char** argv) {
     Options options;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
+        if (arg == "--mute") { options.mute = true; continue; }
         if (arg == "--test-profile") { options.testProfile = true; continue; }
         if (arg == "--no-vsync") { options.vsync = false; continue; }
         if (arg == "--sync-copies") { options.syncCopies = true; continue; }
@@ -411,7 +419,7 @@ int main(int argc, char** argv) {
             const auto result = std::from_chars(begin, end, options.frames);
             if (result.ec == std::errc{} && result.ptr == end && options.frames) continue;
         }
-        std::cerr << "Usage: key_recomp [--test-profile] [--frames count] [--no-vsync] [--frame-log] [--gx-profile] [--sync-copies]\n";
+        std::cerr << "Usage: key_recomp [--test-profile] [--frames count] [--mute] [--no-vsync] [--frame-log] [--gx-profile] [--sync-copies]\n";
         return 2;
     }
     auto& cpu = GetPersistentCpuContext();
@@ -429,6 +437,7 @@ int main(int argc, char** argv) {
     std::cout << std::format("[key] DSP init={} IOS callbacks={} IRQ={} switches={} FIFO bursts={}\n",
         Interrupts().Dsp().InitCount(), CompletedIosCallbacks(), DeliveredInterrupts(),
         ThreadStackSwitches(), GraphicsFifo().Bursts());
+    audio.Report();
     GraphicsFifo().Reset();
     ShutdownThreadStacks();
     Memory::Reset();

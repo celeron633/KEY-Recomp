@@ -1,8 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Register/latch behavior: Dolphin Emulator Project DSP.cpp (GPL-2.0-or-later).
 #include "runtime/devices/audio_dma.h"
+#include "isa/big_endian.h"
 #include <stdexcept>
 namespace key::runtime {
+std::array<int16_t, 16> DecodeAudioBlock(std::span<const uint8_t, 32> bytes) {
+    std::array<int16_t,16> samples;
+    for (unsigned i = 0; i < samples.size(); i += 2) {
+        samples[i] = int16_t(BigEndian::Read16(bytes.data()+2*i+2));
+        samples[i+1] = int16_t(BigEndian::Read16(bytes.data()+2*i));
+    }
+    return samples;
+}
+
 void AudioDma::Configure(Resolver memory, uint64_t (*clock)(), bool (*sink)(const uint8_t*, uint32_t)) {
     memory_ = memory; clock_ = clock; sink_ = sink;
 }

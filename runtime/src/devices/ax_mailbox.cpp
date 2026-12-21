@@ -2,13 +2,13 @@
 // RK5E01 uses the new AXWii command layout. See runtime/NOTICE for sources.
 #include "runtime/devices/ax_mailbox.h"
 #include "runtime/memory.h"
-#include <array>
+#include "isa/big_endian.h"
 #include <stdexcept>
 
 namespace key::runtime {
 void AxMailbox::Start() {
-    words_ = 0;
-    replies_ = {0xDCD10000}; // DSP_INIT
+    *this = {};
+    replies_.push_back(0xDCD10000); // DSP_INIT
 }
 
 bool AxMailbox::Read(uint32_t& value) {
@@ -19,20 +19,27 @@ bool AxMailbox::Read(uint32_t& value) {
 }
 
 void AxMailbox::Send(uint32_t value) {
+    constexpr unsigned capacity = 512;
     if (!words_) {
-        if ((value >> 16) == 0xBABE && (value & 0xFFFF)) words_ = value & 0xFFFF;
+        if ((value >> 16) == 0xBABE && (value & 0xFFFF) && (value & 0xFFFF) <= capacity)
+            words_ = value & 0xFFFF;
         else if (value == 0xCDD10000) replies_.push_back(0xDCD10001); // resume
         else if (value != 0xCDD10003) throw std::runtime_error("Unsupported AX task mail");
         return;
     }
-    // Count output commands before publishing sync replies and the final yield.
+    // Snapshot before execution. A guest output can alias a later command.
     constexpr std::array<unsigned,14> operands{2,2,2,2,2,5,5,5,13,13,4,5,5,8};
-    Memory::GetPointer(value, words_ * 2);
+    std::array<uint16_t, capacity> list;
+    const auto* data = Memory::GetPointer(value, words_ * 2);
+    for (unsigned i = 0; i < words_; ++i) list[i] = BigEndian::Read16(data + 2*i);
+
     unsigned outputs = 0;
-    for (uint32_t i = 0; i < words_;) {
-        const auto cmd = Memory::Read16(value + 2 * i++);
+    for (unsigned i = 0; i < words_;) {
+        const auto cmd = list[i++];
         if (cmd == 0x0E) {
             words_ = 0;
+            for (unsigned pos = 0; pos < i-1; pos += 1 + operands[list[pos]])
+                Execute(list[pos], list.data() + pos + 1);
             replies_.insert(replies_.end(), outputs, 0xDCD10004);
             replies_.push_back(0xDCD10002);
             return;

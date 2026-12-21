@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <array>
 #include <cstdint>
+#include <span>
 namespace key::runtime {
+// One AID fetch, converted from big-endian R/L to host L/R.
+std::array<int16_t, 16> DecodeAudioBlock(std::span<const uint8_t, 32> bytes);
+
 // Wii AID at the verified 32 kHz rate: eight stereo samples per 32-byte fetch.
 class AudioDma {
 public:

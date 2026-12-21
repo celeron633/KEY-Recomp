@@ -35,7 +35,13 @@ CPU dispatch, register access, memory helpers and GX_HLE_FIFO_Write* follow
 WiiCompiled at e91045b399c1bffae8f5859ef7eb747c254d95da, including adaptations
 from runtime/src/{abi_bridge,memory,ppc_helpers,fpu_helpers,ppc_quantized}.cpp
 and runtime/include/timebase_contract.h.
-The silent AXWii command lengths and mailbox protocol follow that revision's
-runtime/src/hle/audio/{ax_mix.cpp,ax_internal.h} and the hardware task
-adaptation in kirby-epic-yarn-recomp/patches/wiicompiled/04-ax-hardware.patch.
+The AXWii mailbox, voice decoder, buses and output conversion adapt that
+revision's runtime/src/hle/audio/{ax_mix.cpp,ax_internal.h,ax_memory.cpp,
+ax_mix_kernels.h}, runtime/src/audio_backend.cpp and the hardware task
+integration in kirby-epic-yarn-recomp/patches/wiicompiled/04-ax-hardware.patch.
+Only the RK5E01 layout is used, with checked RAM, synchronous mixing, linear
+SRC fallback and Windows XAudio2 playback. No DSP ROM is included.
+Voice layout and SRC cross-checked with Dolphin Emulator Project
+(GPL-2.0-or-later), 60499873ee70e28fa0c573ef0a836a16ede0ae38,
+Core/HW/DSPHLE/UCodes/{AXStructs.h,AXVoice.h,AXWii.cpp}.
 See ../third_party/wiicompiled/LICENSE and ../third_party/wiicompiled/README.md.

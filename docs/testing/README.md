@@ -1,6 +1,6 @@
 # 测试
 
-先运行[一键构建](../build/README.md)。自动测试使用合成数据，27 项均应通过。游戏性能另见 [Deep-Dive Deep 记录与复测](deep-dive-deep.md)及[帧耗时对照](performance.md)。
+先运行[一键构建](../build/README.md)。自动测试使用合成数据，28 项均应通过。游戏性能另见 [Deep-Dive Deep 记录与复测](deep-dive-deep.md)及[帧耗时对照](performance.md)。
 
 | CTest | 检查内容 |
 | --- | --- |
@@ -9,6 +9,7 @@
 | runtime.boot_memory | DOL 逐段装载、低内存与 IOS56 布局、非法输入拒绝、重置后再装载 |
 | runtime.startup | 三段翻译入口及直接 ABI 调用覆盖启动阶段的 13 个主机符号、SPR、时基回绕和量化访存 |
 | runtime.clock、runtime.audio_dma、runtime.ax_mailbox、runtime.dsp_boot | Hollywood 时钟写掩码、音频 DMA、AX 消息和截断列表、DSP 初始化与任务上传 |
+| runtime.ax_mixer | PCM8、PCM16、ADPCM、循环、重采样历史、声部叠加、滤波、AUX 回送、压缩、DPL2 写回、AID 声道顺序和非法地址 |
 | runtime.ave_gpio、runtime.video_si、runtime.interrupts、runtime.exi_dma、runtime.ipl | AV 编码器应答、VI 扫描、SI 端口、PI 掩码、EXI 传输与 SRAM |
 | runtime.wpad | 连接与断开、未连接通道、横握方向、短按和释放、回调与自动采样环、越界保护 |
 | runtime.disc、runtime.es_metadata、runtime.ios_service、runtime.ios_nand、runtime.nand | 合成光盘范围、标题元数据、IOS 请求、独立临时存储及重解析点拒绝 |
@@ -32,7 +33,17 @@
 - 从 `__start` 进入 `main`，主机日志应出现 `entered main 0x80647640`，栈为 `0x809E4270`。检查 DSP 初始化、IOS 回调、中断和线程切换均实际发生。
 - `--frames` 按 XFB 显示复制次数结束。第 120 次读回为 640 × 480 的 DX11 彩色图像，应能看清英文腕带提示、手柄和安全距离插图。截图来自写入 YUYV 前的渲染目标。程序应返回 0。
 - Release 样本记录了 195 次光盘读取、12,121,408 字节、404 次 IOS 回调和 690 条绘制命令。设备按主机时间推进，帧内时序和计数可能变化。
-- 窗口模式下核对 DXGI 呈现和 Esc 正常退出。AX 只处理邮箱与 DMA 时序，尚无声音输出。
+- 窗口模式下核对 DXGI 呈现和 Esc 正常退出。腕带提示阶段可能全程静音，播放验证应继续到标题。
+
+## 音频输出
+
+从仓库根目录运行 `.\build\rk5\key_recomp.exe --test-profile`，按下方步骤进入标题、切换选项和进入关卡。听背景音乐是否连续，按键音是否随选择触发，切换场景时是否有杂音。用 Esc 退出后检查 `[key] AID` 行。
+
+- `blocks` 为交给主机的 32 字节块数，`nonzero` 为含非零采样的块数，`peak` 为采样绝对值峰值。进入标题后这三项都应大于零。
+- `played` 为 XAudio2 已播放的立体声采样帧数。加 `--mute` 或 `--frames` 时应为零。若正常窗口中为零，检查是否有 XAudio2 错误码。
+- `underruns` 为主机发现播放队列耗尽的次数，`dropped` 为队列已满而放弃提交的 10 毫秒缓冲数。它们不统计 AID 在长时间暂停后跳过的块。
+
+本机另用隔离存档副本和本地按键回放，在离屏测试程序中启用同一 XAudio2 后端。1,750 帧样本中有 79,981 个非静音块，播放 955,840 个采样帧。2,400 帧样本到达 Patch Castle 教学牌，有 126,069 个非静音块，播放 1,303,040 个采样帧。两次 `underruns` 和 `dropped` 均为零。这些计数验证了混音和主机消费，实际听感与实机同步仍待对照。
 
 ## 标题与跳过开场动画
 
