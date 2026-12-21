@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "../input/gamepad.h"
+#include "gx/d3d11_renderer.h"
 #include <filesystem>
 
 namespace key::runtime {
@@ -11,6 +12,7 @@ inline constexpr std::array PointerNames{"auto", "mouse", "gyro", "right_stick",
 struct Settings {
     int volume = 100;
     bool chinese{}, fullscreen{};
+    gx::RenderQuality quality;
     Controls controls;
     MotionSettings motion;
     Calibration calibration;

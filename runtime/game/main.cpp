@@ -294,11 +294,14 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     ResetWpad(true, active.motion, limit ? nullptr : poll);
     ConfigureWpad(active.motion, active.controls.keys);
     Window window;
-    key::gx::D3D11Renderer renderer(640, 480);
+    key::gx::D3D11Renderer renderer(640, 480, key::gx::Adapter::Hardware, active.quality);
     if (!limit) {
         gamepad.Open();
         window.Open(gamepad, active, options.disk, options.config, options.loadError);
         renderer.AttachWindow(window.hwnd, options.vsync);
+        const auto& q = active.quality;
+        std::cout << std::format("[key] DX11 EFB={}x{} samples={} FXAA={}\n",
+                                 renderer.Width() * q.scale, renderer.Height() * q.scale, q.samples, q.fxaa);
         if (!options.mute) audio.Open();
         audio.Volume(active.volume);
     }

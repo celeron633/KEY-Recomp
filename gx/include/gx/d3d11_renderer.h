@@ -6,10 +6,20 @@
 #include <vector>
 
 struct ID3D11DeviceContext;
-struct ID3D11ShaderResourceView;
 
 namespace key::gx {
 enum class Adapter { Hardware, Warp };
+struct RenderQuality {
+    static constexpr std::array scales{1u, 2u, 3u, 4u, 5u, 6u, 8u};
+    unsigned scale = 1, samples = 1;
+    bool fxaa = false;
+    bool operator==(const RenderQuality&) const = default;
+    constexpr bool Valid() const {
+        for (auto s : scales)
+            if (s == scale) return samples == 1 || samples == 4;
+        return false;
+    }
+};
 inline constexpr unsigned MaxTevStages = 8;
 inline constexpr unsigned MaxIndirectStages = 4;
 struct ScreenVertex {
@@ -63,8 +73,9 @@ struct GxDrawState {
 // target. AttachWindow adds an optional DXGI presentation surface.
 class D3D11Renderer {
 public:
-    D3D11Renderer(uint32_t width, uint32_t height, Adapter adapter = Adapter::Hardware);
+    D3D11Renderer(uint32_t width, uint32_t height, Adapter adapter = Adapter::Hardware, RenderQuality quality = {});
     ~D3D11Renderer();
+    // GX coordinates and CPU readback always use native dimensions.
     uint32_t Width() const;
     uint32_t Height() const;
     RendererStats Stats() const;
@@ -73,9 +84,9 @@ public:
     std::shared_ptr<GpuTexture> Upload(uint32_t width, uint32_t height, std::span<const uint8_t> rgba);
     void DrawTriangles(std::span<const ScreenVertex> vertices, const GxDrawState& state);
     void AttachWindow(void* hwnd, bool vsync = true);
-    // Composite the EFB into the bound client-sized back buffer. The callback
+    // Draw over the finished image in the client-sized back buffer. The callback
     // must restore pipeline state and must not retain back-buffer references.
-    using Overlay = std::function<void(ID3D11DeviceContext*, ID3D11ShaderResourceView*, unsigned, unsigned)>;
+    using Overlay = std::function<void(ID3D11DeviceContext*, unsigned, unsigned)>;
     void SetOverlay(Overlay overlay);
     void Present();
     std::vector<uint8_t> ReadRgba8();

@@ -33,7 +33,8 @@ MotionSettings Merge(MotionSettings saved, const MotionSettings& active, const M
 }
 
 Overlay::Overlay(GamepadInput& input, Settings& current, const Settings& disk, std::filesystem::path path, bool error)
-    : gamepad(input), active(current), saved(disk), file(std::move(path)), loadError(error) {
+    : gamepad(input), active(current), runningQuality(current.quality), saved(disk), file(std::move(path)),
+      loadError(error) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
@@ -183,7 +184,18 @@ void Overlay::Change(int direction) {
         else
             status = Status::NoFont;
     } else if (tab == Graphics) {
-        draft.fullscreen = !draft.fullscreen;
+        auto& q = draft.quality;
+        if (row == Fullscreen) {
+            draft.fullscreen = !draft.fullscreen;
+        } else if (row == Resolution) {
+            const auto& scales = gx::RenderQuality::scales;
+            const auto i = int(std::ranges::find(scales, q.scale) - scales.begin());
+            q.scale = scales[std::clamp(i + step, 0, int(scales.size()) - 1)];
+        } else {
+            const int mode = ((q.samples == 4 ? 2 : 0) + int(q.fxaa) + step + 4) % 4;
+            q.samples = mode >= 2 ? 4 : 1;
+            q.fxaa = (mode & 1) != 0;
+        }
     } else if (tab == Bindings) {
         if (row >= int(Actions.size())) {
             auto& level = row == Actions.size() ? draft.controls.stick : draft.controls.trigger;
@@ -409,7 +421,7 @@ void Overlay::Tick() {
     if (open && tab == Motion) Preview(pad, dt);
 }
 
-void Overlay::Draw(ID3D11DeviceContext* context, ID3D11ShaderResourceView* source, unsigned w, unsigned h) {
+void Overlay::Draw(ID3D11DeviceContext* context, unsigned w, unsigned h) {
     if (!initialized) {
         ID3D11Device* device = nullptr;
         context->GetDevice(&device);
@@ -421,17 +433,6 @@ void Overlay::Draw(ID3D11DeviceContext* context, ID3D11ShaderResourceView* sourc
     io.DisplaySize = {float(w), float(h)};
     ImGui_ImplDX11_NewFrame();
     ImGui::NewFrame();
-    // GX alpha is game data. Like CopyResource, present RGB unchanged even
-    // when alpha is zero, then restore alpha blending for the menu.
-    auto* background = ImGui::GetBackgroundDrawList();
-    background->AddCallback(
-        [](const ImDrawList*, const ImDrawCmd* cmd) {
-            auto* ctx = static_cast<ID3D11DeviceContext*>(cmd->UserCallbackData);
-            ctx->OMSetBlendState(nullptr, nullptr, 0xffffffff);
-        },
-        context);
-    background->AddImage(reinterpret_cast<ImTextureID>(source), {0, 0}, io.DisplaySize);
-    background->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
     if (open) Layout();
     ImGui::Render();
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());

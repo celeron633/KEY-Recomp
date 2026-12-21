@@ -1,6 +1,6 @@
 # 测试
 
-先运行[一键构建](../build/README.md)。自动测试使用合成数据，31 项均应通过。游戏性能另见 [Deep-Dive Deep 记录与复测](deep-dive-deep.md)及[帧耗时对照](performance.md)。
+先运行[一键构建](../build/README.md)。自动测试使用合成数据，32 项均应通过。游戏性能另见 [Deep-Dive Deep 记录与复测](deep-dive-deep.md)及[帧耗时对照](performance.md)。
 
 | CTest | 检查内容 |
 | --- | --- |
@@ -15,6 +15,7 @@
 | runtime.motion | 倾斜和指针来源、右摇杆冲突、重力轴、死区、限幅、回中、陀螺仪校准和设备切换 |
 | runtime.disc、runtime.es_metadata、runtime.ios_service、runtime.ios_nand、runtime.nand | 合成光盘范围、标题元数据、IOS 请求、独立临时存储及重解析点拒绝 |
 | gx.display | WARP 上的直接与索引绘制、跨页及越界索引、直接三角形共享边、纹理淘汰和同址重采样、CMPR 与 I4 分块边界、TEV、PE、面剔除、透明度比较、XF 光照、投影纹理坐标、GPU 快照、同址重采样、半尺寸取整、XFB 回写、顶点合并、回绕和扩容 |
+| gx.quality | [内部分辨率与抗锯齿](#内部分辨率与抗锯齿)的 WARP 边缘像素、快照及窗口缩放 |
 | runtime.fifo | 六个写入接口、大端序、环形队列、PE 中断、位置矩阵分包及寄存器等价性 |
 | runtime.capture | 嵌套列表、同址多次读取、展开失败、错误差异与样本截断 |
 | tools.gx_audit | [GX 覆盖分析](gx-audit.md)的 DOL 直调、跳转边界、压缩归档、界面与模型材质、掩码写入、FIFO 回放与损坏输入 |
@@ -24,6 +25,14 @@
 | gx.xfb | 复制尺寸、分块布局、YUYV 转换、RGBA8 和 RGB565 回写、裁剪与半尺寸过滤、分块边缘和行间填充、越界时不写入 |
 | runtime.dx11_warp | 软件渲染、像素回读、清空内存后回放与 BP 失败定位 |
 | runtime.translated | 通过生成的两张注册表调用绘制样本，检查寄存器与访存，逐字节比较 FIFO 样本和像素 |
+
+## 内部分辨率与抗锯齿
+
+[合成测试](../../gx/tests/quality_test.cpp)使用隐藏窗口，在 OSD 绘制前读取真实后缓冲。默认使用 WARP，也可在仓库根目录运行 `.\build\llvm\gx_quality_test.exe --hardware`。本机两种设备均通过。
+
+- 在 32 × 32 的原生画布上绘制透明度为零的白色三角形。1 倍关闭抗锯齿时斜边没有中间色。单独开启 4x MSAA 或 FXAA 时应出现中间色。只有 FXAA 时，游戏侧 RGBA8 与关闭抗锯齿时逐字节相同。
+- 2 倍渲染并以 64 × 64 输出时，原生读回应含平均后的边缘色，直接采样全尺寸纹理快照应保留高分辨率斜边。另测 8 倍与两种抗锯齿组合。窗口改为 37 × 29 并清屏后检查亮度和旧 XFB 快照。
+- [显示复制测试](../../gx/tests/display_test.cpp)同时在默认设置和 3 倍、4x MSAA 下检查 16 × 16 原生尺寸、延迟写回、半尺寸取整与 XFB 转换。
 
 ## 本地游戏启动
 
@@ -54,7 +63,9 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 
 ## 游戏内设置
 
-上方命令中的 [runtime.osd](../../runtime/tests/input/osd_test.cpp) 使用临时 JSON、隐藏窗口、WARP 和虚拟手柄。检查配置往返、非法值和外部修改保护、音量预览、语言切换、键盘冲突交换、失焦取消、鼠标放弃、手柄组合键和摇杆方向录入。菜单开关前后 EFB 读回应逐字节一致。
+上方命令中的 [runtime.osd](../../runtime/tests/input/osd_test.cpp) 使用临时 JSON、隐藏窗口、WARP 和虚拟手柄。检查旧配置默认值、画质档位、保存与放弃更改、配置往返、非法值和外部修改保护、音量预览、语言切换、键盘冲突交换、失焦取消、鼠标放弃、手柄组合键和摇杆方向录入。菜单开关前后 EFB 读回应逐字节一致。
+
+另用隔离配置和静音窗口启动 RK5E01。切到中文，选择 3 倍和 4x MSAA + FXAA，保存后退出。重新启动时日志由 `DX11 EFB=640x480 samples=1 FXAA=false` 变为 `DX11 EFB=1920x1440 samples=4 FXAA=true`，客户区仍为 960 × 540，按 F10 可再次打开设置，按 Esc 正常关闭。此项验证启动和菜单交互，高倍率下的关卡画面与持续性能待验证。
 
 本机用隔离配置和静音窗口验证了实际 RK5E01 启动。用 Insert 打开，将音量调到 99%，切到中文并保存全屏，客户区从 960 × 540 变为 2560 × 1440。重启后仍为全屏，F10 打开并关闭全屏后恢复 960 × 540，配置中保留中文和音量。其他显示器应以所在屏幕尺寸为准。实际音量听感、实体手柄校准和长时间游玩期间切换仍需人工核对。
 

@@ -51,6 +51,9 @@ Json Encode(const Settings& settings) {
               {"volume", settings.volume},
               {"language", settings.chinese ? "zh-CN" : "en"},
               {"fullscreen", settings.fullscreen},
+              {"resolution_scale", settings.quality.scale},
+              {"msaa_samples", settings.quality.samples},
+              {"fxaa", settings.quality.fxaa},
               {"stick_activation", c.stick},
               {"trigger_activation", c.trigger},
               {"motion",
@@ -81,6 +84,10 @@ Settings Decode(const Json& data) {
     Require(language == "en" || language == "zh-CN", "language");
     s.chinese = language == "zh-CN";
     s.fullscreen = data.value("fullscreen", false);
+    Number(data, "resolution_scale", s.quality.scale, 1, 8);
+    Number(data, "msaa_samples", s.quality.samples, 1, 4);
+    Require(s.quality.Valid(), "resolution_scale or msaa_samples");
+    s.quality.fxaa = data.value("fxaa", false);
 
     auto& c = s.controls;
     Number(data, "stick_activation", c.stick, 5, 95);

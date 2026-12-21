@@ -14,7 +14,9 @@ void Check(bool valid, const char* message) {
 
 void Config(const fs::path& file) {
     Check(LoadSettings(file) == Settings{} && !fs::exists(file), "Missing file defaults");
-    Settings s{.volume = 34, .chinese = true, .fullscreen = true};
+    std::ofstream(file) << R"({"version":1,"fullscreen":true})";
+    Check(LoadSettings(file) == Settings{.fullscreen = true}, "Legacy graphics defaults");
+    Settings s{.volume = 34, .chinese = true, .fullscreen = true, .quality = {8, 4, true}};
     s.controls.keys[4] = 'J';
     s.controls.pad[5] = RightTrigger;
     s.motion = {.tilt = TiltSource::Triggers,
@@ -37,6 +39,8 @@ void Config(const fs::path& file) {
     }
     Check(rejected && LoadSettings(file) == s, "Duplicate key overwrote configuration");
     for (const auto* invalid : {R"({"volume":101})", R"({"volume":true})", R"({"language":"es"})",
+                                R"({"resolution_scale":7})", R"({"resolution_scale":2.5})", R"({"msaa_samples":2})",
+                                R"({"msaa_samples":8})", R"({"fxaa":1})",
                                 R"({"gamepad":{"up":"none"},"keyboard":{"up":0}})", R"({"motion":{"sensitivity":9}})",
                                 R"({"keyboard":{"up":121}})", R"({"gamepad":{"a":"nonexistent"}})", "{"}) {
         std::ofstream(file) << invalid;
@@ -56,14 +60,14 @@ void Menu(const fs::path& file, HWND window) {
     active.motion.invertX = true; // Session override.
     GamepadInput input;
     Overlay menu(input, active, {}, file, false);
-    key::gx::D3D11Renderer renderer(64, 48, key::gx::Adapter::Warp);
+    key::gx::D3D11Renderer renderer(64, 48, key::gx::Adapter::Warp, {2, 4, true});
     renderer.AttachWindow(window, false);
     renderer.Clear({.4f, .2f, .1f, 1});
     const auto before = renderer.ReadRgba8();
     int frames = 0;
-    renderer.SetOverlay([&](auto* context, auto* source, unsigned w, unsigned h) {
+    renderer.SetOverlay([&](auto* context, unsigned w, unsigned h) {
         Check(w == 960 && h == 540, "Unexpected overlay dimensions");
-        menu.Draw(context, source, w, h);
+        menu.Draw(context, w, h);
         ++frames;
     });
     const auto frame = [&] {
@@ -92,12 +96,19 @@ void Menu(const fs::path& file, HWND window) {
     key(VK_RIGHT);
     key('E');
     key(VK_RETURN);
+    key(VK_DOWN);
+    for (int i = 0; i < 7; ++i) key(VK_RIGHT);
+    key(VK_DOWN);
+    key(VK_LEFT);
+    Check(active.quality == key::gx::RenderQuality{}, "Unsaved graphics applied");
     key('E');
     key(VK_RIGHT);
     key(VK_RETURN);
     key(VK_DOWN); // Conflict with Move down.
     key(VK_RETURN);
     key('S');
+    Check(active.quality == key::gx::RenderQuality{8, 4, true} && LoadSettings(file).quality == active.quality,
+          "Resolution limit, AA wrap or save");
     Check(active.fullscreen && active.volume == 99 && active.controls.keys[0] == VK_DOWN &&
               active.controls.keys[1] == VK_UP && !LoadSettings(file).motion.invertX && active.motion.invertX,
           "Save, conflict swap or command-line isolation");
@@ -114,9 +125,13 @@ void Menu(const fs::path& file, HWND window) {
           "Capture cancellation, motion edit or close");
     key(VK_F10);
     key(VK_LEFT);
+    key('E');
+    key(VK_DOWN);
+    key(VK_LEFT);
     click(210, 502);
     frame(); // Wait for all menu inputs to be released.
     Check(!menu.Visible() && menu.Volume() == 99 && LoadSettings(file).volume == 99, "Discard");
+    Check(LoadSettings(file).quality.scale == 8 && active.quality.scale == 8, "Discard graphics");
     key(VK_INSERT);
     key(VK_LEFT);
     SaveSettings(file, Settings{.volume = 13});
@@ -157,6 +172,10 @@ void PadMenu(const fs::path& file) {
     button(SDL_GAMEPAD_BUTTON_START, false);
     button(SDL_GAMEPAD_BUTTON_BACK, false);
     tap(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+    tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    tap(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    tap(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
     tap(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
     tap(SDL_GAMEPAD_BUTTON_SOUTH);
     Check(SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY, -32768), "Virtual stick");
@@ -165,6 +184,7 @@ void PadMenu(const fs::path& file) {
     menu.Tick();
     tap(SDL_GAMEPAD_BUTTON_EAST);
     Check(!menu.Visible() && LoadSettings(file).controls.pad[0] == RightYMinus, "Capture signed stick");
+    Check(LoadSettings(file).quality == key::gx::RenderQuality{2, 1, true}, "Gamepad graphics controls");
     Check(SDL_DetachVirtualJoystick(id), "Detach");
 }
 }

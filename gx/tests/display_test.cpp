@@ -66,8 +66,8 @@ void TestTextureEviction(D3D11Renderer& renderer, std::span<const uint8_t> setup
     renderer.Clear({0,0,0,1});
 }
 
-void TestDeferredCopies(std::span<const uint8_t> setup, std::span<const uint8_t> quad) {
-    D3D11Renderer renderer(16, 16, Adapter::Warp);
+void TestDeferredCopies(std::span<const uint8_t> setup, std::span<const uint8_t> quad, RenderQuality quality = {}) {
+    D3D11Renderer renderer(16, 16, Adapter::Warp, quality);
     std::vector<uint8_t> ram(1024);
     Display::Writeback pending;
     bool presented = false;
@@ -381,6 +381,7 @@ void TestDisplay() {
     const std::vector<uint8_t> quad(stream.begin()+drawStart,stream.end());
     TestTextureEviction(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
     TestDeferredCopies(std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
+    TestDeferredCopies(std::span(stream).subspan(setupStart,drawStart-setupStart), quad, {3, 4, true});
     TestTevSwaps(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
     TestTevArithmetic(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
     TestVertexMatrices(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart));

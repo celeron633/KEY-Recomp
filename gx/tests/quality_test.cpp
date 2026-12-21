@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "gx/d3d11_renderer.h"
+#include <d3d11.h>
+#include <wrl/client.h>
+#include <iostream>
+#include <stdexcept>
+#include <string_view>
+
+namespace {
+using namespace key::gx;
+using Microsoft::WRL::ComPtr;
+using Pixels = std::vector<uint8_t>;
+
+void Check(bool valid, const char* reason) {
+    if (!valid) throw std::runtime_error(reason);
+}
+
+// Inspect the real swap-chain pixels at the point where the OSD would start.
+Pixels ReadRed(ID3D11DeviceContext* ctx, UINT w, UINT h) {
+    ComPtr<ID3D11RenderTargetView> view;
+    ctx->OMGetRenderTargets(1, &view, nullptr);
+    ComPtr<ID3D11Resource> back;
+    view->GetResource(&back);
+    ComPtr<ID3D11Device> device;
+    ctx->GetDevice(&device);
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = w;
+    desc.Height = h;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    Check(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &staging)), "Staging texture");
+    ctx->CopyResource(staging.Get(), back.Get());
+    D3D11_MAPPED_SUBRESOURCE map{};
+    Check(SUCCEEDED(ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map)), "Back buffer readback");
+    Pixels red(w*h);
+    for (UINT y = 0; y < h; ++y)
+        for (UINT x = 0; x < w; ++x)
+            red[y*w+x] = static_cast<uint8_t*>(map.pData)[y*map.RowPitch+x*4];
+    ctx->Unmap(staging.Get(), 0);
+    return red;
+}
+
+unsigned Partial(const Pixels& red) {
+    unsigned count = 0;
+    for (auto value : red) count += value != 0 && value != 255;
+    return count;
+}
+
+Pixels Triangle(HWND window, Adapter adapter, RenderQuality quality) {
+    constexpr unsigned size = 32;
+    D3D11Renderer renderer(size, size, adapter, quality);
+    const auto side = size * quality.scale;
+    SetWindowPos(window, nullptr, 0, 0, side, side, SWP_NOZORDER | SWP_NOACTIVATE);
+    renderer.AttachWindow(window, false);
+    Pixels red;
+    renderer.SetOverlay([&](auto* ctx, unsigned w, unsigned h) { red = ReadRed(ctx, w, h); });
+    renderer.Clear({0,0,0,0});
+    const std::array<uint8_t,4> white{255,255,255,0};
+    const ScreenVertex triangle[]{{-1,1,white}, {1,1,white}, {-1,-1,white}};
+    GxDrawState state{};
+    state.blend = 0x18;
+    state.tev.stages[0] = {0x8FFFA,0x8FFD0,0,1};
+    renderer.DrawTriangles(triangle, state);
+    const auto native = renderer.ReadRgba8();
+    Check(native.size() == size*size*4 && renderer.Width() == size && renderer.Height() == size, "GX extent");
+    const auto xfb = renderer.Snapshot(false, false);
+    renderer.Present();
+    Check(red.size() == side*side && red.front() == 255 && red.back() == 0, "Output extent or RGB with zero alpha");
+    Check((quality.samples == 4 || quality.fxaa) ? Partial(red) >= size/2 : !Partial(red), "Edge coverage");
+    Check(renderer.ReadRgba8() == native, "Presentation modified EFB");
+
+    if (quality.scale > 1 && quality.samples == 1) {
+        Check(native[4*(size-1)] > 0 && native[4*(size-1)] < 255, "Missing native box average");
+        const auto full = red;
+        state.images[0] = renderer.Snapshot(false, true);
+        state.tev.stages[0] = {0x8FFF8,0x8FFC0,0,1};
+        renderer.Clear({0,0,0,0});
+        ScreenVertex quad[]{{-1,1}, {1,1}, {-1,-1}, {-1,-1}, {1,1}, {1,-1}};
+        for (auto& v : quad) v.stq[0] = {(v.x+1)/2, (1-v.y)/2, 1};
+        renderer.DrawTriangles(quad, state);
+        renderer.Present();
+        Check(red == full, "Direct texture copy lost scaled detail");
+    }
+    SetWindowPos(window, nullptr, 0, 0, 37, 29, SWP_NOZORDER | SWP_NOACTIVATE);
+    renderer.Clear({.4f,0,0,0});
+    renderer.Present();
+    Check(red == Pixels(37*29,102), "Resize, constant brightness or stale resolve");
+    Check(D3D11Renderer::ReadSnapshot(*xfb) == native, "XFB changed after clear");
+    return native;
+}
+}
+
+int main(int argc, char** argv) {
+    if (argc > 2 || (argc == 2 && std::string_view(argv[1]) != "--hardware")) return 2;
+    const auto adapter = argc == 2 ? Adapter::Hardware : Adapter::Warp;
+    const auto window = CreateWindowW(L"STATIC", L"Quality", WS_POPUP, 0, 0, 32, 32, nullptr, nullptr, nullptr, nullptr);
+    if (!window) return 1;
+    int result = 0;
+    try {
+        const auto base = Triangle(window, adapter, {});
+        Check(base == Triangle(window, adapter, {1,1,true}), "FXAA changed guest pixels");
+        Check(base != Triangle(window, adapter, {1,4,false}), "MSAA did not affect coverage");
+        Triangle(window, adapter, {2,1,false});
+        Triangle(window, adapter, {8,4,true});
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        result = 1;
+    }
+    DestroyWindow(window);
+    return result;
+}

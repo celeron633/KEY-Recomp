@@ -17,6 +17,8 @@ struct Label {
     const char* zh;
 };
 constexpr Label Tabs[]{{"Basic", "基本"}, {"Graphics", "图形"}, {"Controls", "按键"}, {"Motion", "体感"}};
+constexpr Label GraphicsText[]{{"Fullscreen", "全屏"}, {"Internal resolution", "内部分辨率"},
+                               {"Anti-aliasing", "抗锯齿"}};
 constexpr Label ActionsText[]{{"Move up", "向上"},
                               {"Move down", "向下"},
                               {"Move left", "向左"},
@@ -168,6 +170,14 @@ void Overlay::Layout() {
                      "配置文件无效，请修复后重启再保存。");
         if (calibration)
             return T("Hold still for two seconds. Esc cancels calibration.", "请静置手柄两秒，按 Esc 取消校准。");
+        if (status == Status::None || status == Status::Saved) {
+            if (draft.quality != active.quality)
+                return T("Save and restart the game to apply graphics quality changes.",
+                         "保存并重启游戏后，新的画质设置生效。");
+            if (draft == active && active.quality != runningQuality)
+                return T("Settings saved. Restart the game to apply graphics quality changes.",
+                         "设置已保存。重启游戏后，新的画质设置生效。");
+        }
         switch (status) {
         case Status::Saved: return T("Settings saved.", "设置已保存。");
         case Status::Error:
@@ -207,8 +217,16 @@ void Overlay::Layout() {
 
 void Overlay::Rows() {
     static_assert(std::size(MotionText) == MotionRows);
+    static_assert(std::size(GraphicsText) == GraphicsRows);
     const auto label = [&](Label l) { return T(l.en, l.zh); };
     const auto on = [&](bool b) { return b ? T("On", "开启") : T("Off", "关闭"); };
+    const auto graphicsValue = [&](int i) -> std::string {
+        const auto& q = draft.quality;
+        if (i == Fullscreen) return on(draft.fullscreen);
+        if (i == Resolution) return std::format("{}x  ({} x {})", q.scale, 640 * q.scale, 480 * q.scale);
+        if (q.samples == 4) return q.fxaa ? "4x MSAA + FXAA" : "4x MSAA";
+        return q.fxaa ? "FXAA" : on(false);
+    };
     const auto& m = draft.motion;
     const auto motionValue = [&](int i) -> std::string {
         switch (i) {
@@ -239,7 +257,7 @@ void Overlay::Rows() {
         const bool slider = volume || (tab == Bindings && !binding);
         const bool action = tab == Motion && i >= Calibrate;
         const auto title = tab == Basic          ? (i ? T("OSD Language", "菜单语言") : T("Master volume", "主音量"))
-                           : tab == Graphics     ? T("Fullscreen", "全屏")
+                           : tab == Graphics     ? label(GraphicsText[i])
                            : tab == Motion       ? label(MotionText[i])
                            : binding             ? label(ActionsText[i])
                            : i == Actions.size() ? T("Stick activation", "摇杆触发阈值")
@@ -268,7 +286,7 @@ void Overlay::Rows() {
                 const ImVec2 at{pos.x + name + j * cell, pos.y + 6 * u};
                 std::string value = binding ? (j ? KeyName(draft.controls.keys[i]) : PadName(draft.controls.pad[i]))
                                     : tab == Basic    ? (draft.chinese && cjk ? "简体中文" : "English")
-                                    : tab == Graphics ? on(draft.fullscreen)
+                                    : tab == Graphics ? graphicsValue(i)
                                                       : motionValue(i);
                 if (!binding && !action) value = "<   " + value + "   >";
                 if (Button(j ? "key" : "value", value.c_str(), at, {cell - 7 * u, h - 12 * u},
@@ -364,11 +382,17 @@ void Overlay::Help() {
         return;
     }
     heading(T("SETTINGS", "设置说明"));
-    if (tab == Graphics)
-        text(T(
-            "Use borderless fullscreen on the current monitor. Save to switch now and remember it for the next launch.",
-            "在当前显示器上使用无边框全屏。保存后立即切换，下次启动时沿用。"));
-    else if (!row)
+    if (tab == Graphics) {
+        if (row == Fullscreen)
+            text(T("Use borderless fullscreen on this monitor. Save to switch immediately.",
+                   "在当前显示器上使用无边框全屏。保存后立即切换。"));
+        else if (row == Resolution)
+            text(T("Render at 1x to 6x or 8x. Higher values sharpen detail and use more GPU memory. Window size stays the same.",
+                   "可选 1 至 6 倍或 8 倍。倍率越高，细节越清晰，显存占用越大。窗口大小保持不变。"));
+        else
+            text(T("FXAA smooths the final image and may soften fine detail. 4x MSAA smooths polygon edges and uses more GPU memory. You can combine both.",
+                   "FXAA 平滑最终画面，细节可能变柔和。4x MSAA 平滑多边形边缘，显存占用更高。两者可同时开启。"));
+    } else if (!row)
         text(T("Adjust master volume from 0 to 100%. Use left and right for 1% steps. Set to 0% to mute.",
                "左右键每次调整 1% 音量，也可拖动滑块。设为 0% 时静音。"));
     else
@@ -379,8 +403,11 @@ void Overlay::Help() {
     ImGui::Spacing();
     text(T("Insert / F10 or Back + Start opens this menu. Use Q / E or LB / RB to switch tabs.",
            "Insert / F10 或手柄 Back + Start 打开菜单。Q / E 或 LB / RB 切换页面。"));
-    text(T("Save applies changes. Esc saves and closes. Discard cancels unsaved edits.",
-           "保存后立即生效。Esc 保存并关闭，放弃更改可撤销未保存的修改。"));
+    if (tab == Graphics)
+        text(T("Resolution and anti-aliasing take effect on the next launch.",
+               "内部分辨率和抗锯齿在下次启动游戏时生效。"));
+    text(T("Esc saves and closes. Discard cancels unsaved edits.",
+           "Esc 保存并关闭，放弃更改可撤销未保存的修改。"));
 }
 
 void Overlay::Dialog() {

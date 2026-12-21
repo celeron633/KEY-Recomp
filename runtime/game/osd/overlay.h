@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "settings.h"
-#include "gx/d3d11_renderer.h"
 #define NOMINMAX
 #include <windows.h>
 #include <bitset>
@@ -18,11 +17,12 @@ public:
     void Tick();
     bool Visible() const { return open; }
     int Volume() const { return open ? draft.volume : active.volume; }
-    void Draw(ID3D11DeviceContext*, ID3D11ShaderResourceView*, unsigned width, unsigned height);
+    void Draw(ID3D11DeviceContext*, unsigned width, unsigned height);
     static bool Chord(const PadSample& pad);
 
 private:
     enum Tab { Basic, Graphics, Bindings, Motion, TabCount };
+    enum GraphicsRow { Fullscreen, Resolution, AntiAliasing, GraphicsRows };
     enum MotionRow {
         Controller,
         Tilt,
@@ -45,6 +45,7 @@ private:
     using Clock = std::chrono::steady_clock;
     GamepadInput& gamepad;
     Settings& active;
+    const gx::RenderQuality runningQuality;
     Settings saved, draft;
     std::filesystem::path file;
     bool loadError{}, open{}, focused = true, releasing{}, mouseDown{}, initialized{}, cjk{};
@@ -67,7 +68,7 @@ private:
 
     const char* T(const char* en, const char* zh) const { return draft.chinese && cjk ? zh : en; }
     int RowCount() const {
-        constexpr int counts[]{2, 1, int(Actions.size()) + 2, MotionRows};
+        constexpr int counts[]{2, GraphicsRows, int(Actions.size()) + 2, MotionRows};
         return counts[tab];
     }
     void Open();
