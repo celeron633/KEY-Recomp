@@ -11,7 +11,7 @@
 | 渲染 | `gx`、Direct3D 11、功能级别 11_0 | GX 的顶点布局、混合、深度和纹理可映射到 D3D11 状态。当前支持启动所需的有限状态，使用即时上下文顺序提交 |
 | 着色器 | HLSL Shader Model 5.0、D3DCompile | 直接编译顶点和像素着色器。支持实测的多级 TEV 加法与插值，完整 TEV 待实现 |
 | 验证 | WARP 软件设备和硬件显卡 | 自动测试用 WARP，显卡另跑同一组像素回读与回放检查 |
-| 输入 | Win32 键盘 | 模拟横握 Wii Remote 的按键、采样环和回调 |
+| 输入 | Win32 键鼠、SDL3 手柄 | 合并按键和[倾斜与指针](rk5e01.md#横握手柄与指针)，共用 WPAD 采样环和回调 |
 | 系统与调度 | Win32、Windows Fiber | 在同一主机线程切换 SDK 线程栈，保存 CPU、浮点和中断状态 |
 | 画面显示 | Win32 窗口、DXGI 交换链 | 在显示复制时呈现，VI 负责计时和中断 |
 | 音频 | [AX 混音、XAudio2 2.9](rk5e01.md#ax-混音与播放) | Windows 10 已提供播放后端。LLVM-MinGW 自带导入库，游戏无需额外部署 SDL3 |
@@ -20,11 +20,10 @@
 
 | 环节 | 选择 | 归属和目的 |
 | --- | --- | --- |
-| 实体手柄 | SDL3 | 将手柄与体感输入接入 WPAD 报告 |
 | 游戏内设置 | Dear ImGui、SDL3 与 DX11 后端 | `runtime` 管理设置与输入焦点，复用现有图形设备 |
 
 ## 依赖约束
 
 KEY 构建直接使用 D3D11。Aurora 仅供行为对照，主构建不引入 WebGPU、Dawn 或 Vulkan。`wiicompiled_abi` 提供 guest 头文件及编译选项，`runtime/src/gx_bridge.cpp` 是 `GX_HLE_FIFO_Write*` 的唯一实现。
 
-SDL3 和 Dear ImGui 计划作为第三方依赖管理。
+[SDL3](../../runtime/game/input/CMakeLists.txt) 固定版本和源码摘要，静态链接到游戏和可选虚拟手柄测试。窗口、音频、图形仍由 Win32、XAudio2、DX11 负责。Dear ImGui 待接入。

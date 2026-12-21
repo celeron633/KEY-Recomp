@@ -3,7 +3,7 @@ add_library(runtime STATIC src/cpu.cpp src/ppc_helpers.cpp src/ppc_quantized.cpp
     src/boot/clock.cpp src/devices/audio_dma.cpp src/devices/ax_mailbox.cpp src/devices/ax_mixer.cpp
     src/devices/ax_voice.cpp src/devices/dsp.cpp src/devices/interrupts.cpp
     src/devices/ipl.cpp src/devices/video_si.cpp src/devices/wpad.cpp src/services/disc.cpp src/services/es_metadata.cpp
-    src/services/ios_service.cpp src/services/nand.cpp)
+    src/services/ios_service.cpp src/services/nand.cpp src/input/motion.cpp)
 target_include_directories(runtime PUBLIC include)
 target_compile_features(runtime PUBLIC cxx_std_20)
 target_link_libraries(runtime PUBLIC gx wiicompiled_abi)
@@ -30,7 +30,7 @@ if(BUILD_TESTING)
     add_test(NAME runtime.capture COMMAND runtime_capture_test)
 
     foreach(test IN ITEMS boot/clock devices/audio_dma devices/ax_mailbox devices/ax_mixer devices/ave_gpio devices/dsp_boot devices/wpad
-            devices/exi_dma devices/interrupts devices/ipl devices/video_si
+            devices/exi_dma devices/interrupts devices/ipl devices/video_si input/motion
             services/disc services/es_metadata services/ios_nand services/ios_service services/nand)
         get_filename_component(name "${test}" NAME)
         add_executable(runtime_${name}_test tests/${test}_test.cpp)

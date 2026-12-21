@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "guest_abi/guest_abi.h"
 #include "audio_output.h"
+#include "input/gamepad.h"
 #include "gx/display.h"
 #include "runtime/boot_memory.h"
 #include "runtime/boot/clock.h"
@@ -21,6 +22,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <cstring>
@@ -44,6 +46,7 @@ std::array<uint8_t, 128> dspInit;
 std::array<uint8_t, 8192> axCode;
 AxMailbox ax;
 AudioOutput audio;
+GamepadInput gamepad;
 
 std::vector<uint8_t> Read(const fs::path& path, size_t limit) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
@@ -78,7 +81,6 @@ uint8_t* PhysicalRam(uint32_t address, uint32_t size) {
 void InitDevices(const fs::path& root, const fs::path& saves, const BootLayout& boot) {
     Interrupts().Reset();
     ResetDevices();
-    ResetWpad(true);
     Clock().Reset();
     Ios().ConfigureNand(saves / "nand", boot.titleId);
     Ios().ConfigureDisc(root, key::runtime::rk5e01::DiscCapacity);
@@ -115,7 +117,21 @@ LRESULT CALLBACK WindowProc(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
         PostQuitMessage(0);
         return 0;
     }
-    if (msg == WM_KILLFOCUS) ReleaseWpadKeys();
+    if (msg == WM_KILLFOCUS || msg == WM_SETFOCUS) WpadFocus(msg == WM_SETFOCUS);
+    if (msg == WM_MOUSELEAVE || msg == WM_SIZE) WpadMouse({}, false);
+    if (msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP) {
+        TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, 0};
+        TrackMouseEvent(&track);
+        RECT rect{};
+        GetClientRect(window, &rect);
+        const POINT point{short(LOWORD(lp)), short(HIWORD(lp))};
+        // DXGI stretches the rendered image over the full client area.
+        if (PtInRect(&rect, point) && rect.right > 1 && rect.bottom > 1)
+            WpadMouse(Pointer{2.f * point.x / (rect.right - 1) - 1, 2.f * point.y / (rect.bottom - 1) - 1},
+                      (wp & MK_LBUTTON) != 0);
+        else WpadMouse({}, false);
+        return 0;
+    }
     if (msg == WM_KEYDOWN || msg == WM_KEYUP) {
         if (msg == WM_KEYUP || !(lp & (1u << 30))) WpadKey(uint32_t(wp), msg == WM_KEYDOWN);
         return 0;
@@ -174,10 +190,36 @@ void SaveFrame(const fs::path& path, unsigned width, unsigned height, std::span<
 }
 
 struct Options {
+    MotionSettings motion;
     unsigned frames = 0;
     bool mute = false;
     bool testProfile = false, frameLog = false, vsync = true, syncCopies = false, gxProfile = false;
 };
+
+bool MotionOption(MotionSettings& settings, std::string_view name, std::string_view value) {
+    const auto source = [&]<class T, size_t N>(T& out, const std::array<const char*, N>& names) {
+        static_assert(N == size_t(T::Disabled) + 1);
+        const auto it = std::ranges::find(names, value);
+        if (it == names.end()) return false;
+        out = T(it - names.begin());
+        return true;
+    };
+    const auto number = [&](float& out, float min, float max) {
+        const auto end = value.data() + value.size();
+        const auto parsed = std::from_chars(value.data(), end, out);
+        return parsed.ec == std::errc{} && parsed.ptr == end && out >= min && out <= max;
+    };
+    if (name == "--tilt")
+        return source(settings.tilt, std::array{"auto","sensor","triggers","right_stick_y","right_stick_x",
+                                               "shoulders","keyboard","disabled"});
+    if (name == "--cursor")
+        return source(settings.pointer, std::array{"auto","mouse","gyro","right_stick","disabled"});
+    if (name == "--tilt-gain") return number(settings.tiltGain, .25f, 3);
+    if (name == "--cursor-speed") return number(settings.sensitivity, .1f, 5);
+    if (name == "--stick-deadzone") return number(settings.stickDeadzone, 0, .9f);
+    if (name == "--gyro-deadzone") return number(settings.gyroDeadzone, 0, .1f);
+    return false;
+}
 
 // CPU wall time between completed XFB copies, including any blocking Present.
 // Count FIFO packets and bursts separately; neither is an SDK call count.
@@ -298,9 +340,12 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     ResetCpu();
     const auto layout = Load(root);
     InitDevices(root, options.testProfile ? "local/test-profile/RK5E01" : "saves/RK5E01", layout);
+    const GamepadReader poll = [] { return gamepad.Read(); };
+    ResetWpad(true, options.motion, limit ? nullptr : poll);
     Window window;
     key::gx::D3D11Renderer renderer(640, 480);
     if (!limit) {
+        gamepad.Open();
         window.Open();
         renderer.AttachWindow(window.hwnd, options.vsync);
         if (!options.mute) audio.Open();
@@ -407,6 +452,11 @@ int main(int argc, char** argv) {
     Options options;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
+        auto& motion = options.motion;
+        if (arg == "--invert-tilt") { motion.invertTilt = true; continue; }
+        if (arg == "--invert-x") { motion.invertX = true; continue; }
+        if (arg == "--invert-y") { motion.invertY = true; continue; }
+        if (i + 1 < argc && MotionOption(motion, arg, argv[i+1])) { ++i; continue; }
         if (arg == "--mute") { options.mute = true; continue; }
         if (arg == "--test-profile") { options.testProfile = true; continue; }
         if (arg == "--no-vsync") { options.vsync = false; continue; }
@@ -419,7 +469,10 @@ int main(int argc, char** argv) {
             const auto result = std::from_chars(begin, end, options.frames);
             if (result.ec == std::errc{} && result.ptr == end && options.frames) continue;
         }
-        std::cerr << "Usage: key_recomp [--test-profile] [--frames count] [--mute] [--no-vsync] [--frame-log] [--gx-profile] [--sync-copies]\n";
+        std::cerr << "Usage: key_recomp [--test-profile] [--frames count] [--mute] [--no-vsync] [--frame-log] [--gx-profile] [--sync-copies]\n"
+                     "  [--tilt auto|sensor|triggers|right_stick_y|right_stick_x|shoulders|keyboard|disabled]\n"
+                     "  [--cursor auto|mouse|gyro|right_stick|disabled] [--invert-tilt] [--invert-x] [--invert-y]\n"
+                     "  [--tilt-gain 0.25..3] [--cursor-speed 0.1..5] [--stick-deadzone 0..0.9] [--gyro-deadzone 0..0.1]\n";
         return 2;
     }
     auto& cpu = GetPersistentCpuContext();

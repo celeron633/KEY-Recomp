@@ -17,5 +17,5 @@ add_executable(key_recomp main.cpp audio_output.cpp ../native/main.cpp ../native
     ../native/threading/scheduler.cpp ../native/devices/dsp.cpp ../src/threading/continuations.cpp)
 target_include_directories(key_recomp PRIVATE ../native)
 target_compile_definitions(key_recomp PRIVATE _WIN32_WINNT=0x0A00)
-target_link_libraries(key_recomp PRIVATE runtime rk5_translated bcrypt xaudio2_9 ole32)
+target_link_libraries(key_recomp PRIVATE runtime gamepad rk5_translated bcrypt xaudio2_9 ole32)
 target_link_options(key_recomp PRIVATE -Wl,--stack,16777216)

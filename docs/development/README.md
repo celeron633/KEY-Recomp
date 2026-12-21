@@ -16,6 +16,7 @@
 | 游戏构建、入口和设备初始化 | [translate.cmake](../../runtime/game/translate.cmake) 和 [main.cpp](../../runtime/game/main.cpp) |
 | 中断、原生入口和线程栈 | [interrupts.cpp](../../runtime/src/devices/interrupts.cpp)、[native](../../runtime/native/) 和 [continuations.cpp](../../runtime/src/threading/continuations.cpp) |
 | Wii Remote 探测、报告和回调 | [WPAD 原生入口](../../runtime/native/devices/wpad.cpp) → [设备实现](../../runtime/src/devices/wpad.cpp) → [合成测试](../../runtime/tests/devices/wpad_test.cpp) |
+| 手柄、倾斜与指针 | [SDL3 采样](../../runtime/game/input/gamepad.cpp) → [来源选择与体感换算](../../runtime/src/input/motion.cpp) → [合成和虚拟设备测试](../testing/README.md#倾斜与指针) |
 | 光盘、IOS 和存档 | [disc.cpp](../../runtime/src/services/disc.cpp)、[ios_service.cpp](../../runtime/src/services/ios_service.cpp) 和 [nand.cpp](../../runtime/src/services/nand.cpp) |
 | 启动寄存器、时基、FPSCR 和量化访存 | [startup_test.cpp](../../runtime/tests/startup_test.cpp)、[ppc_helpers.cpp](../../runtime/src/ppc_helpers.cpp) 和 [ppc_quantized.cpp](../../runtime/src/ppc_quantized.cpp) |
 | 内存别名、越界和 MMIO 分流 | [runtime/src/memory.cpp](../../runtime/src/memory.cpp) |

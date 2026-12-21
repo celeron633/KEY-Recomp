@@ -20,6 +20,7 @@
       "inherits": "windows",
       "binaryDir": "${sourceDir}/build/rk5",
       "cacheVariables": {
+        "CMAKE_C_COMPILER": "x86_64-w64-mingw32-clang",
         "BUILD_TESTING": "OFF",
         "KEY_BUILD_GAME": "ON"
       }

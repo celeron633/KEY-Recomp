@@ -3,6 +3,7 @@
 #include "runtime/cpu.h"
 #include "runtime/devices/wpad.h"
 #include "runtime/rk5e01.h"
+#include <cstring>
 #include <iostream>
 
 int main() {
@@ -84,6 +85,71 @@ int main() {
         PollWpad(cpu);
         if (connections != 2 || samples != 9 || call(WPADProbe) != UINT32_MAX)
             throw std::runtime_error("Disconnect callback");
+
+        static GamepadState pad;
+        ResetWpad(true, {}, [] { return pad; });
+        call(WPADInit);
+        call(WPADSetAutoSamplingBuf, 8, 1);
+        const auto read = [&] {
+            ns += 5000000;
+            PollWpad(cpu);
+            call(WPADRead, 128);
+            if (std::memcmp(Memory::GetPointer(8,42), Memory::GetPointer(128,42), 42))
+                throw std::runtime_error("WPADRead differs from automatic sample");
+        };
+        WpadMouse(Pointer{}, true);
+        WpadKey('E',true);
+        read();
+        if (Memory::Read16(128) || Memory::Read32(132) || Memory::Read16(142) != 0xFF00)
+            throw std::runtime_error("Core report leaked motion or click");
+        call(WPADSetDataFormat, 1);
+        call(WPADGetAccGravityUnit, 0, 192);
+        read();
+        if (Memory::Read16(192) != 100 || int16_t(Memory::Read16(132)) != -61 ||
+            Memory::Read16(134) != 80 || Memory::Read16(140))
+            throw std::runtime_error("Tilt or gravity unit mismatch");
+        WpadKey('E',false);
+        call(WPADSetDataFormat, 2);
+        read();
+        if (Memory::Read16(128) || Memory::Read16(140) || Memory::Read16(134) != 100)
+            throw std::runtime_error("DPD disabled or tilt release");
+        call(WPADControlDpd, 1);
+        read();
+        if (Memory::Read16(128) != WiiA || Memory::Read16(136) != 448 || Memory::Read16(138) != 486 ||
+            Memory::Read16(140) != 8 || Memory::Read16(142) || Memory::Read16(144) != 576 ||
+            Memory::Read16(150) != 0x100 || Memory::Read16(158) != 0xFF00 || Memory::Read16(166) != 0xFF00)
+            throw std::runtime_error("IR center, trace IDs or click");
+        WpadMouse(Pointer{1,-1}, false);
+        read();
+        if (Memory::Read16(128) || Memory::Read16(136) != 222 || Memory::Read16(138) != 711)
+            throw std::runtime_error("IR corner projection");
+        WpadMouse({}, false);
+        read();
+        if (Memory::Read16(140) || Memory::Read16(142) != 0xFF00)
+            throw std::runtime_error("Mouse left window");
+        WpadMouse(Pointer{}, true);
+        WpadKey(0x20,true);
+        pad = {.id = 1, .buttons = One, .triggers = 1, .stickX = 1, .stickY = 0};
+        read();
+        if (Memory::Read16(128) != (One|Two) || Memory::Read16(136) >= 448 || !Memory::Read16(132))
+            throw std::runtime_error("Mixed buttons, trigger tilt or mouse leaked into stick aim");
+        WpadKey('R',true);
+        read();
+        if (Memory::Read16(136) != 448) throw std::runtime_error("R recenter");
+        pad = {};
+        read();
+        if (Memory::Read16(128) != (Two|WiiA) || Memory::Read16(132) || Memory::Read16(136) != 448)
+            throw std::runtime_error("Pad disconnect did not restore keyboard and mouse");
+        WpadFocus(false);
+        pad = {.id = 2, .buttons = One, .triggers = 1, .stickX = 1, .stickY = 1};
+        WpadKey('Q',true);
+        WpadMouse(Pointer{}, true);
+        read();
+        if (Memory::Read16(128) || Memory::Read16(132) || Memory::Read16(140))
+            throw std::runtime_error("Background input");
+        WpadFocus(true);
+        read();
+        if (Memory::Read16(128) != One || !Memory::Read16(140)) throw std::runtime_error("Focus regain");
         Memory::Reset();
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

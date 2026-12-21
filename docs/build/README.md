@@ -18,11 +18,11 @@
 cmake --workflow --preset verify
 ```
 
-根目录的 `CMakePresets.json` 依次配置 Windows x64、编译 Release 并运行 [28 项测试](../testing/README.md)。产物在 `build/llvm/`，包括 `libgx.a`、`libruntime.a` 和测试程序。
+根目录的 `CMakePresets.json` 依次配置 Windows x64、编译 Release 并运行 [29 项测试](../testing/README.md)。产物在 `build/llvm/`，包括 `libgx.a`、`libruntime.a` 和测试程序。
 
 ## 本地游戏构建
 
-`game` 预设面向 Windows 10 及以上的 x64 主机，使用硬件 D3D11 设备。除上述工具链外，还需准备两组本地输入。它们和构建产物均由 Git 忽略。
+`game` 预设面向 Windows 10 及以上的 x64 主机，使用硬件 D3D11 设备。首次配置会从 GitHub 下载 [SDL 3.4.10](../../runtime/game/input/CMakeLists.txt)，核对 SHA-256 后用 LLVM-MinGW 静态编译手柄后端，无需另放 SDL3.dll。`verify` 预设无需下载 SDL。另需准备两组本地输入。它们和构建产物均由 Git 忽略。
 
 | 路径 | 输入 |
 | --- | --- |
@@ -40,7 +40,7 @@ cmake --workflow --preset game
 
 ## 键盘与存档
 
-窗口模式下，键盘控制第一个横握的 Wii Remote。切换到其他窗口会释放所有按键。
+窗口模式下，键鼠和第一只可用的 SDL 手柄共同控制通道 0 的横握 Wii Remote。支持热插拔，拔掉手柄后可继续用键鼠。切换到其他窗口会清空按键、倾斜和指针。手柄面键按位置识别，下、右、上、左分别对应 Wii 2、1、A、B。十字键和左摇杆控制方向，Start、Back、Guide 分别对应 ＋、－、HOME。
 
 | 键盘 | Wii Remote | 常用操作 |
 | --- | --- | --- |
@@ -62,6 +62,26 @@ cmake --workflow --preset game
 窗口默认启用垂直同步。`--no-vsync` 将 DXGI 呈现间隔设为 0，保留游戏自身的 VI 时序。`--frame-log` 记录[帧耗时](../testing/performance.md)，每次启用会覆盖 `captures/frame-times.csv`。排查长帧时可改用 `--gx-profile`，额外记录 FIFO 消费耗时和最长间隔。逐块计时会增加开销，日常游玩可不带记录选项。
 
 默认启用 GPU 快照。遇到画面异常时，加 `--sync-copies` 让 XFB 和纹理复制立即写回 RAM，用同一存档和路线对照。该选项独立于垂直同步。`--frames` 的最后一帧始终同步读回以保存 BMP。
+
+## 倾斜与指针
+
+默认自动选择。按住 **Q / E** 可暂时向左或向右倾斜，松开恢复手柄输入。**R** 或按下右摇杆让陀螺仪或摇杆指针回中。使用鼠标时，在游戏画面内移动瞄准，游戏启用红外指针且有目标时，左键对应 Wii A。
+
+| 启动参数 | 选择 |
+| --- | --- |
+| `--tilt` | `auto` 依次尝试加速度计 `sensor`、左右扳机 `triggers`、右摇杆 `right_stick_y`、`right_stick_x` 和肩键 `shoulders`。也可指定其中一项、仅键盘 `keyboard` 或关闭 `disabled` |
+| `--cursor` | `auto` 优先陀螺仪 `gyro`，用扳机倾斜时可用空闲右摇杆 `right_stick`，最后回退到鼠标 `mouse`。也可指定其中一项或关闭 `disabled` |
+| `--tilt-gain`、`--cursor-speed` | 手柄倾斜倍率 0.25～3，默认 1。陀螺仪和摇杆指针速度 0.1～5，默认 1.5 |
+| `--stick-deadzone`、`--gyro-deadzone` | 右摇杆死区 0～0.9，默认 0.2。陀螺仪死区 0～0.1 rad/s，默认 0.008 |
+| `--invert-tilt`、`--invert-x`、`--invert-y` | 分别反转倾斜、手柄指针横轴和纵轴 |
+
+自动倾斜会避开明确指定给指针的右摇杆。若两项都手动指定右摇杆，倾斜优先，指针回退到鼠标。手动指定的倾斜来源缺失时手柄保持水平。两个扳机等量按下时抵消，单侧按到底默认倾斜 50°。陀螺仪指针漂移时，可按 **C** 并静置手柄至少两秒，移动会重新计时。校准需要加速度计和陀螺仪，失焦或更换手柄后清除。
+
+例如从仓库根目录启动，使用扳机倾斜和右摇杆瞄准。
+
+```powershell
+.\build\rk5\key_recomp.exe --test-profile --tilt triggers --cursor right_stick
+```
 
 ## 合成指令如何参与构建
 

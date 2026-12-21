@@ -1,0 +1,20 @@
+include(FetchContent)
+set(SDL_STATIC ON)
+set(SDL_SHARED OFF)
+set(SDL_TEST_LIBRARY OFF)
+set(SDL_VIDEO OFF)
+set(SDL_AUDIO OFF)
+set(SDL_DIALOG OFF)
+set(SDL_TRAY OFF)
+FetchContent_Declare(SDL3
+    URL https://github.com/libsdl-org/SDL/archive/refs/tags/release-3.4.10.tar.gz
+    URL_HASH SHA256=0dc11d980ba17250200718fa4e28011da293f27ed92f92203afffe396811f307)
+FetchContent_MakeAvailable(SDL3)
+
+add_library(gamepad STATIC gamepad.cpp)
+target_link_libraries(gamepad PUBLIC runtime PRIVATE SDL3::SDL3-static)
+if(KEY_TEST_GAMEPAD)
+    add_executable(runtime_gamepad_test ../../tests/input/gamepad_test.cpp)
+    target_link_libraries(runtime_gamepad_test PRIVATE gamepad SDL3::SDL3-static)
+    add_test(NAME runtime.gamepad COMMAND runtime_gamepad_test)
+endif()

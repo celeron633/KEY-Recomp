@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <utility>
 
@@ -18,45 +19,108 @@ struct Channel {
     bool connected{}, announced{}, dpd{};
 };
 std::array<Channel, 4> channels;
-bool initialized = false, polling = false, keyboard = false;
+bool initialized = false, polling = false, enabled = false, focused = true;
 constexpr uint32_t NoController = 0xFFFFFFFF, DeviceNone = 253;
 constexpr unsigned ReportSize = 0x2A;
-constexpr uint64_t SamplePeriod = 60750000 / 200;
+constexpr uint64_t TimeBase = 60750000, SamplePeriod = TimeBase / 200;
+constexpr int GravityUnit = 100;
 uint64_t nextSample;
-uint16_t held, sample;
+GamepadReader readGamepad;
+MotionSettings settings;
+
 // KPAD may consume only the latest report once per video frame. Stretch
 // a short Win32 tap across six 5 ms samples so it survives that read.
-std::array<uint16_t,6> taps;
+struct Buttons {
+    uint16_t held{};
+    std::array<uint16_t,6> taps{};
+    void Set(uint16_t buttons) {
+        for (auto& tap : taps) tap |= buttons & ~held;
+        held = buttons;
+    }
+    uint16_t Read() {
+        const auto value = held | taps.front();
+        std::shift_left(taps.begin(), taps.end(), 1);
+        taps.back() = 0;
+        return value;
+    }
+};
+struct RemoteSample {
+    uint16_t buttons{};
+    MotionSample sensors;
+    bool confirm{};
+};
+struct HostInput {
+    Buttons keys, padButtons;
+    uint32_t padId{};
+    MotionState motion;
+    std::optional<Pointer> mouse;
+    bool left{}, right{}, recenter{}, mouseDown{}, mousePressed{};
+
+    RemoteSample Sample(const GamepadState& pad, float dt, bool dpd) {
+        if (padId != pad.id) {
+            padId = pad.id;
+            padButtons = {};
+        }
+        padButtons.Set(pad.buttons);
+        RemoteSample out;
+        out.buttons = keys.Read() | padButtons.Read();
+        out.sensors = motion.Update(settings, pad, dt, int(right) - int(left), std::exchange(recenter, false), mouse);
+        out.confirm = dpd && out.sensors.mouse && (mouseDown || mousePressed);
+        mousePressed = false;
+        return out;
+    }
+};
+HostInput input;
+RemoteSample sample;
 
 uint16_t Button(uint32_t key) {
     switch (key) {
-    case VK_LEFT: return 8;
-    case VK_RIGHT: return 4;
-    case VK_UP: return 2;
-    case VK_DOWN: return 1;
-    case VK_SPACE: return 0x100; // 2
-    case VK_CONTROL: return 0x200; // 1
-    case 'X': return 0x800; // A
-    case 'Z': return 0x400; // B
-    case VK_RETURN: return 0x10; // +
-    case VK_TAB: return 0x1000; // -
-    case VK_F1: return 0x8000;
+    case VK_LEFT: return MoveLeft;
+    case VK_RIGHT: return MoveRight;
+    case VK_UP: return MoveUp;
+    case VK_DOWN: return MoveDown;
+    case VK_SPACE: return Two;
+    case VK_CONTROL: return One;
+    case 'X': return WiiA;
+    case 'Z': return WiiB;
+    case VK_RETURN: return Plus;
+    case VK_TAB: return Minus;
+    case VK_F1: return Home;
     default: return 0;
     }
 }
 
-void Report(uint32_t address, bool connected) {
+void Report(uint32_t address, const Channel& channel) {
     if (!address) throw std::runtime_error("Missing WPAD report");
     auto* p = Memory::GetPointer(address, ReportSize);
     std::memset(p, 0, ReportSize);
-    if (!connected) {
+    if (!channel.connected) {
         p[0x28] = DeviceNone;
         p[0x29] = 0xFF;
         return;
     }
-    Memory::Write16(address, sample);
-    Memory::Write16(address + 6, 100); // Stationary, buttons facing up.
+    const auto& sensors = sample.sensors;
+    const bool ir = channel.format == 2 && channel.dpd && sensors.pointer;
+    Memory::Write16(address, sample.buttons | (ir && sample.confirm ? WiiA : 0));
+    if (channel.format >= 1) {
+        for (unsigned i = 0; i < 3; ++i) {
+            const float raw = sensors.gravity[i] * GravityUnit;
+            const auto value = std::isfinite(raw) ? std::lround(std::clamp(raw, -32768.f, 32767.f)) : 0;
+            Memory::Write16(address + 2 + 2*i, uint16_t(value));
+        }
+    }
     for (unsigned i = 0; i < 4; ++i) p[14 + i*8] = 0xFF; // No IR targets.
+    if (!ir) return;
+    // RK5E01 KPAD projects a 128-pixel sensor bar about (0, .20) in camera units.
+    const auto x = std::lround(511.5f - 512.f * .44f * sensors.pointer->x);
+    const auto y = std::lround(383.5f + 512.f * (.20f - .44f * sensors.pointer->y));
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto at = address + 8 + i*8;
+        Memory::Write16(at, x + (i ? 64 : -64));
+        Memory::Write16(at + 2, y);
+        Memory::Write16(at + 4, 8);
+        p[14 + i*8] = i;
+    }
 }
 
 void Callback(CpuContext& cpu, uint32_t address, uint32_t chan, uint32_t result, bool interrupt) {
@@ -71,30 +135,49 @@ void Callback(CpuContext& cpu, uint32_t address, uint32_t chan, uint32_t result,
 }
 
 void ReleaseWpadKeys() {
-    held = sample = 0;
-    taps.fill(0);
+    input = {};
+    sample = {};
 }
 
-void ResetWpad(bool keyboardConnected) {
+void WpadFocus(bool active) {
+    focused = active;
+    if (!active) ReleaseWpadKeys();
+}
+
+void ResetWpad(bool connected, MotionSettings config, GamepadReader read) {
     channels = {};
-    keyboard = keyboardConnected;
+    enabled = connected;
+    settings = config;
+    readGamepad = read;
+    focused = true;
     initialized = polling = false;
     nextSample = 0;
     ReleaseWpadKeys();
 }
 
 void WpadKey(uint32_t key, bool down) {
+    if (!focused) return;
+    if (key == 'Q') input.left = down;
+    if (key == 'E') input.right = down;
+    if (key == 'R' && down) input.recenter = true;
+    if (key == 'C' && down) input.motion.Calibrate();
     const auto mask = Button(key);
-    if (down) {
-        for (auto& tap : taps) tap |= mask & ~held;
-        held |= mask;
-    } else held &= ~mask;
+    if (mask) input.keys.Set(down ? input.keys.held | mask : input.keys.held & ~mask);
+}
+
+void WpadMouse(std::optional<Pointer> position, bool down) {
+    if (!focused) return;
+    input.mouse = position;
+    if (!position) input.mousePressed = false;
+    else if (down && !input.mouseDown) input.mousePressed = true;
+    input.mouseDown = down;
 }
 
 void PollWpad(CpuContext& cpu) {
     if (!initialized || polling || !(cpu.msr & 0x8000)) return;
     const auto now = PPC_ReadTimeBase();
     if (now < nextSample) return;
+    const auto elapsed = nextSample ? now - nextSample + SamplePeriod : SamplePeriod;
     nextSample = now + SamplePeriod;
     struct Guard { Guard() { polling = true; } ~Guard() { polling = false; } } guard;
     auto& state = channels[0];
@@ -103,11 +186,10 @@ void PollWpad(CpuContext& cpu) {
         Callback(cpu, state.connect, 0, state.connected ? 0 : NoController, true);
     }
     if (!state.connected) return;
-    sample = held | taps.front();
-    std::shift_left(taps.begin(), taps.end(), 1);
-    taps.back() = 0;
+    if (focused) sample = input.Sample(readGamepad ? readGamepad() : GamepadState{}, float(elapsed) / TimeBase,
+                                       state.format == 2 && state.dpd);
     if (state.count) {
-        Report(state.buffer + state.index * ReportSize, true);
+        Report(state.buffer + state.index * ReportSize, state);
         state.index = (state.index + 1) % state.count;
     }
     Callback(cpu, state.sampling, 0, 0, true);
@@ -118,7 +200,7 @@ void WpadCall(CpuContext* context, uint32_t entry) {
     auto& cpu = *context;
     auto& result = cpu.gpr[3];
     if (entry == WPADInit) {
-        if (!initialized) channels[0].connected = keyboard;
+        if (!initialized) channels[0].connected = enabled;
         initialized = true;
         return;
     }
@@ -131,7 +213,7 @@ void WpadCall(CpuContext* context, uint32_t entry) {
         if (arg) Memory::Write32(arg, channel.connected ? 0 : DeviceNone);
         result = channel.connected ? 0 : NoController;
         return;
-    case WPADRead: return Report(arg, channel.connected);
+    case WPADRead: return Report(arg, channel);
     case WPADSetSamplingCallback: result = std::exchange(channel.sampling, arg); return;
     case WPADSetConnectCallback:
         result = std::exchange(channel.connect, arg);
@@ -163,7 +245,7 @@ void WpadCall(CpuContext* context, uint32_t entry) {
     case WPADGetDataFormat: result = channel.format; return;
     case WPADGetAccGravityUnit:
         Memory::GetPointer(cpu.gpr[5], 6);
-        for (unsigned i = 0; i < 3; ++i) Memory::Write16(cpu.gpr[5] + 2*i, channel.connected ? 100 : 0);
+        for (unsigned i = 0; i < 3; ++i) Memory::Write16(cpu.gpr[5] + 2*i, channel.connected ? GravityUnit : 0);
         return;
     case WPADIsDpdEnabled: result = channel.dpd; return;
     case WPADIsSpeakerEnabled: case WPADiGetMplsStatus: result = 0; return;

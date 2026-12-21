@@ -1,6 +1,6 @@
 # 测试
 
-先运行[一键构建](../build/README.md)。自动测试使用合成数据，28 项均应通过。游戏性能另见 [Deep-Dive Deep 记录与复测](deep-dive-deep.md)及[帧耗时对照](performance.md)。
+先运行[一键构建](../build/README.md)。自动测试使用合成数据，29 项均应通过。游戏性能另见 [Deep-Dive Deep 记录与复测](deep-dive-deep.md)及[帧耗时对照](performance.md)。
 
 | CTest | 检查内容 |
 | --- | --- |
@@ -11,7 +11,8 @@
 | runtime.clock、runtime.audio_dma、runtime.ax_mailbox、runtime.dsp_boot | Hollywood 时钟写掩码、音频 DMA、AX 消息和截断列表、DSP 初始化与任务上传 |
 | runtime.ax_mixer | PCM8、PCM16、ADPCM、循环、重采样历史、声部叠加、滤波、AUX 回送、压缩、DPL2 写回、AID 声道顺序和非法地址 |
 | runtime.ave_gpio、runtime.video_si、runtime.interrupts、runtime.exi_dma、runtime.ipl | AV 编码器应答、VI 扫描、SI 端口、PI 掩码、EXI 传输与 SRAM |
-| runtime.wpad | 连接与断开、未连接通道、横握方向、短按和释放、回调与自动采样环、越界保护 |
+| runtime.wpad | 连接和断开、混合按键、失焦、DPD 开关、红外光点与点击、回调、采样环与主动读取一致、越界保护 |
+| runtime.motion | 倾斜和指针来源、右摇杆冲突、重力轴、死区、限幅、回中、陀螺仪校准和设备切换 |
 | runtime.disc、runtime.es_metadata、runtime.ios_service、runtime.ios_nand、runtime.nand | 合成光盘范围、标题元数据、IOS 请求、独立临时存储及重解析点拒绝 |
 | gx.display | WARP 上的直接与索引绘制、跨页及越界索引、直接三角形共享边、纹理淘汰和同址重采样、CMPR 与 I4 分块边界、TEV、PE、面剔除、透明度比较、XF 光照、投影纹理坐标、GPU 快照、同址重采样、半尺寸取整、XFB 回写、顶点合并、回绕和扩容 |
 | runtime.fifo | 六个写入接口、大端序、环形队列、PE 中断、位置矩阵分包及寄存器等价性 |
@@ -34,6 +35,20 @@
 - `--frames` 按 XFB 显示复制次数结束。第 120 次读回为 640 × 480 的 DX11 彩色图像，应能看清英文腕带提示、手柄和安全距离插图。截图来自写入 YUYV 前的渲染目标。程序应返回 0。
 - Release 样本记录了 195 次光盘读取、12,121,408 字节、404 次 IOS 回调和 690 条绘制命令。设备按主机时间推进，帧内时序和计数可能变化。
 - 窗口模式下核对 DXGI 呈现和 Esc 正常退出。腕带提示阶段可能全程静音，播放验证应继续到标题。
+
+## 倾斜与指针
+
+默认验证使用合成手柄状态。另可从仓库根目录运行 SDL3 虚拟手柄测试，首次配置需下载 SDL 源码，无需游戏或实体手柄。
+
+```powershell
+cmake --preset windows -B build/input -DKEY_TEST_GAMEPAD=ON -DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang
+cmake --build build/input --target runtime_gamepad_test -j6
+ctest --test-dir build/input -R '^runtime.gamepad$' --output-on-failure
+```
+
+`runtime.gamepad` 注入左摇杆、右摇杆、扳机、肩键、面键、加速度计和陀螺仪样本，检查方向、量程及传感器数据，移除设备后应读到空状态。本机通过上述测试。使用隔离存档、静音、扳机倾斜和右摇杆指针启动窗口版，完成 224 次显示复制后正常退出。该检查只覆盖启动和退出。
+
+实体设备待验证。按[倾斜与指针](../build/README.md#倾斜与指针)启动，进入需要倾斜的场景。分别按 LT、RT 应向相反方向转动，等量按下应回正。按 Q 或 E 应暂时覆盖手柄，松开恢复。进入启用红外的菜单，核对鼠标位置、左键确认、陀螺仪方向和右摇杆回中。拔掉手柄应能继续用键鼠，失焦期间不应产生操作。
 
 ## 音频输出
 
