@@ -9,7 +9,7 @@ python tools/build/build.py "D:\Games\Kirby.wbfs"
 .\build\rk5\key_recomp.exe
 ```
 
-已有 `disc/DATA/` 时，直接运行 `python tools/build/build.py`。加 `--run` 会在成功后启动游戏。只想先准备光盘和工具链时加 `--prepare-only`，后续构建省略镜像路径。游戏仍需从仓库根目录读取解包数据。
+已有 `disc/DATA/` 时，省略镜像路径，见[增量编译](#增量编译)。首次导入只想准备光盘和工具链时，加 `--prepare-only`。
 
 1. 脚本先校验仓库随附的[函数映射](../../prebuilt/README.md)。缺失或校验失败时，从当前版本的仓库恢复 `prebuilt/RK5E01-functions.txt`。构建不再下载符号表，也不读取 `local/` 中的旧映射。
 2. 首次导入调用 DolphinTool 的 `extract -g`，在 `disc/` 的临时目录中解包。核对版本、`main.dol`、`fst.bin` 和文件表中每个资源的大小后才写入 `disc/DATA/`。已有该目录时显式传入镜像会停止，换盘前请先移走旧目录。
@@ -45,7 +45,7 @@ cmake --workflow --preset verify
 | `disc/DATA/` | 美版 Rev 0 的解包分区，保留 `sys/`、`files/`、`tmd.bin` 和 `ticket.bin`。启动时按 FST 核对文件大小 |
 | `prebuilt/RK5E01-functions.txt` | 随仓库提供的 32,697 行函数映射，见[来源、许可和转换方式](../../prebuilt/README.md) |
 
-在仓库根目录执行。首次构建会翻译整个 DOL，日常只改 C++ 可用 `cmake --build --preset game` 增量编译。
+在仓库根目录执行。首次构建会翻译整个 DOL。
 
 ```powershell
 cmake --workflow --preset game
@@ -55,6 +55,24 @@ cmake --workflow --preset game
 [配置脚本](../../runtime/game/translate.cmake)核对 DOL SHA-256，编译仓库内的 Translator.Cli，从 `runtime/native/` 生成原生索引，使用同一份索引翻译和分片。`generated/` 保存本地配置、注册表、分片和符号表，翻译日志在 `build/rk5/runtime/game/translate.log`。装载器从已核对的 DOL 逐段复制，游戏目标不链接生成的一次性数据初始化器。
 
 排查 GX 功能缺口时可加 [`--gx-audit`](../testing/gx-audit.md#运行时统计)，退出时将绘制统计写入 `captures/gx-live.md`。
+
+## 增量编译
+
+首次游戏构建成功后，保留 `disc/DATA/`、`generated/` 和 `build/rk5/`。日常修改 C++ 后，在仓库根目录运行以下命令，**无需再传入 WBFS**。
+
+```powershell
+cmake --build --preset game
+```
+
+Ninja 只重建受改动影响的目标。看到 `Re-running CMake...` 表示正在自动更新构建配置，看到 `ninja: no work to do.` 表示构建产物已是最新。编译成功后可从仓库根目录运行 `.\build\rk5\key_recomp.exe`。
+
+如果只执行过 `--prepare-only`、清理过构建目录，或终端中找不到 `cmake`，可用下列命令重新配置并编译。脚本会复用 `disc/DATA/` 和仓库随附的 `prebuilt/RK5E01-functions.txt`。
+
+```powershell
+python tools/build/build.py
+```
+
+要在编译成功后自动启动游戏，改用 `python tools/build/build.py --run`。
 
 ## 游戏内设置
 
