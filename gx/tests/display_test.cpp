@@ -66,6 +66,65 @@ void TestTextureEviction(D3D11Renderer& renderer, std::span<const uint8_t> setup
     renderer.Clear({0,0,0,1});
 }
 
+void TestTextureEpoch(D3D11Renderer& renderer, std::span<const uint8_t> setup,
+                      std::span<const uint8_t> quad) {
+    std::array<uint8_t,64> tile{};
+    for (unsigned i=0; i<16; ++i) tile[2*i]=tile[2*i+1]=255;
+    std::array<uint8_t,32> red{0xF8,0}, green{7,0xE0};
+    uint64_t epoch=1;
+    unsigned reads=0;
+    Display display(renderer,{
+        .read = [&](uint32_t at,uint32_t n) -> std::span<const uint8_t> {
+            if (at==0x200 && n==32) return red;
+            if (at==0x220 && n==32) return green;
+            Check(at==0x100 && (n==32 || n==64),"Unexpected texture read");
+            ++reads;
+            return std::span(tile).first(n);
+        },
+        .textureDestination = [&](uint32_t at,uint32_t n) {
+            Check(at==0x100 && n==64,"Unexpected texture destination");
+            return std::span(tile);
+        },
+        .textureEpoch = [&]{ return epoch; }
+    });
+    std::vector<uint8_t> list;
+    for (unsigned i=0; i<385; ++i) list.insert(list.end(),quad.begin(),quad.end());
+    list.resize((list.size()+31)&~size_t(31));
+    CommandProcessor cp([&](uint32_t at,uint32_t n) {
+        Check(at==0x400 && n==list.size(),"Display list range");
+        return std::span(list);
+    },[&](auto packet,const auto& layout){ display.Submit(packet,layout); });
+    const auto bp=[&](uint32_t v) {
+        cp.Feed(std::array<uint8_t,5>{0x61,uint8_t(v>>24),uint8_t(v>>16),uint8_t(v>>8),uint8_t(v)});
+    };
+    cp.Feed(setup);
+    bp(0x41000018); bp(0xC008FFF8); bp(0xC108FFC0);
+    const std::array<uint8_t,9> call{0x40,0,0,4,0,0,0,uint8_t(list.size()>>8),uint8_t(list.size())};
+    cp.Feed(call);
+    Check(reads==1 && cp.Stats().draws==385 && renderer.ReadRgba8()[0]==255,"Repeated list texture reads");
+    ++epoch;
+    for (unsigned i=0; i<16; ++i) { tile[2*i+1]=0; tile[2*i+32]=255; }
+    cp.Feed(call);
+    Check(reads==2 && renderer.ReadRgba8()[1]==255,"Missed guest write between bursts");
+
+    // An EFB copy can replace a validated image before the CPU runs again.
+    renderer.Clear({0,0,1,1});
+    bp(0x4A000C03); bp(0x4B000008); bp(0x4D000002); bp(0x52010063);
+    renderer.Clear({0,0,0,1});
+    cp.Feed(quad);
+    Check(reads==3 && renderer.ReadRgba8()[2]==255,"Stale texture after same-burst EFB copy");
+
+    ++epoch;
+    tile.fill(0);
+    bp(0x88800C03); bp(0x98000400); bp(0x64000010); bp(0x65000400);
+    cp.Feed(quad);
+    Check(renderer.ReadRgba8()[0]==255,"Initial palette");
+    bp(0x64000011); bp(0x65000400);
+    cp.Feed(quad);
+    Check(renderer.ReadRgba8()[1]==255,"Missed same-slot palette replacement");
+    renderer.Clear({0,0,0,1});
+}
+
 void TestDeferredCopies(std::span<const uint8_t> setup, std::span<const uint8_t> quad, RenderQuality quality = {}) {
     D3D11Renderer renderer(16, 16, Adapter::Warp, quality);
     std::vector<uint8_t> ram(1024);
@@ -380,6 +439,7 @@ void TestDisplay() {
     }
     const std::vector<uint8_t> quad(stream.begin()+drawStart,stream.end());
     TestTextureEviction(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
+    TestTextureEpoch(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
     TestDeferredCopies(std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
     TestDeferredCopies(std::span(stream).subspan(setupStart,drawStart-setupStart), quad, {3, 4, true});
     TestTevSwaps(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart), quad);

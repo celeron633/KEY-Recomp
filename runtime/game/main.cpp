@@ -336,7 +336,10 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
             ++textureCopies;
             return {p, length};
         },
-        .arrayView = GuestRamPage
+        .arrayView = GuestRamPage,
+        // Guest execution is suspended while a burst and its display lists
+        // are expanded synchronously. Display handles writes from EFB copies.
+        .textureEpoch = [] { return GraphicsFifo().ConsumedBursts() + 1; }
     };
     if (!options.syncCopies) {
         callbacks.defer = [&](uint32_t at, uint32_t size, bool xfb, key::gx::Display::Writeback produce) {

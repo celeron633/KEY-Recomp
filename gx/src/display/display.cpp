@@ -30,8 +30,6 @@ std::shared_ptr<GpuTexture> Display::Texture(unsigned slot) {
             desc.width == copy.width && desc.height == copy.height)
             return pending->image;
     }
-    const auto source = callbacks_.read(address, desc.bytes);
-    if (source.size() != desc.bytes) throw std::runtime_error("GX texture outside RAM");
     Bytes colors;
     uint32_t tlut = 0;
     if (desc.format == 8 || desc.format == 9) {
@@ -43,24 +41,37 @@ std::shared_ptr<GpuTexture> Display::Texture(unsigned slot) {
             throw std::runtime_error("Unloaded GX palette");
         colors = Bytes(palette_).subspan(offset, size);
     }
-    // Keep hot textures across scene transitions. Recency only decides
-    // eviction, never whether mutable guest data can be reused.
-    auto [it, inserted] = images_.try_emplace(address);
-    auto& item = it->second;
-    if (inserted) {
-        recentImages_.push_front(address);
-        item.recency = recentImages_.begin();
-    } else {
+    // A single FIFO burst can expand hundreds of draws sharing one image.
+    // Palette loads may occur between them even when guest RAM is stable.
+    const auto epoch = callbacks_.textureEpoch ? callbacks_.textureEpoch() : 0;
+    auto it = images_.find(address);
+    bool compatible = false;
+    if (it != images_.end()) {
+        const auto& item = it->second;
         recentImages_.splice(recentImages_.begin(), recentImages_, item.recency);
+        compatible = item.texture && image == item.image && item.palette == tlut &&
+                     std::ranges::equal(colors,item.colors);
+        if (compatible && epoch && epoch != copyEpoch_ && item.verifiedEpoch == epoch)
+            return item.texture;
     }
-    if (item.texture && image == item.image && item.palette == tlut &&
-        std::ranges::equal(source, item.source) && std::ranges::equal(colors,item.colors))
-        return item.texture;
+    const auto source = callbacks_.read(address, desc.bytes);
+    if (source.size() != desc.bytes) throw std::runtime_error("GX texture outside RAM");
+    if (compatible && std::ranges::equal(source,it->second.source)) {
+        it->second.verifiedEpoch = epoch;
+        return it->second.texture;
+    }
     const auto pixels = desc.Rgba(source, colors, (tlut >> 10) & 3);
     auto texture = renderer_.Upload(desc.width, desc.height, pixels);
+    if (it == images_.end()) {
+        it = images_.try_emplace(address).first;
+        recentImages_.push_front(address);
+        it->second.recency = recentImages_.begin();
+    }
+    auto& item = it->second;
     cachedBytes_ -= item.bytes;
     item.image = image;
     item.palette = tlut;
+    item.verifiedEpoch = epoch;
     item.texture = texture;
     item.source.assign(source.begin(), source.end());
     item.colors.assign(colors.begin(), colors.end());
@@ -197,6 +208,9 @@ std::vector<uint8_t> Display::TakeLastFrame() {
 
 void Display::CopyEfb(uint32_t control) {
     const auto width = renderer_.Width(), height = renderer_.Height();
+    // A copy can change RAM inside a burst, including through a deferred
+    // writeback. Revalidate ordinary textures for the rest of this burst.
+    if (callbacks_.textureEpoch) copyEpoch_ = callbacks_.textureEpoch();
     // Only the most recent texture copy is eligible for direct sampling.
     // A subsequent copy can overlap any part of the old image.
     pendingTexture_.reset();

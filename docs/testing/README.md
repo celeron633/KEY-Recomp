@@ -43,6 +43,10 @@
 
 本机验收时按[打包运行](../build/README.md#打包运行)生成 ZIP，核对文件名后缀与 `git rev-parse HEAD` 输出的前五位一致。完整解压到仓库外的新目录，从该目录执行 `.\key_recomp.exe --frames 120 --test-profile`，按[本地游戏启动](#本地游戏启动)检查入口、截图和退出码。
 
+## 显示列表内的纹理校验
+
+[gx.display 的 TestTextureEpoch](../../gx/tests/display_test.cpp) 在一条显示列表中提交 385 次使用同一纹理的四边形。提供稳定的非零 `textureEpoch` 时，检查所有绘制包均已消费，源数据只读一次。换块并改写同址纹理后再次提交，颜色必须由红变绿。随后在同一块内做 EFB 复制，下一次采样应看到蓝色。另在同一调色板槽重新加载颜色，确认索引纹理随之改变。未提供回调时，`TestTextureEviction` 仍检查相邻绘制能看到同址写入。
+
 ## 内部分辨率与抗锯齿
 
 [合成测试](../../gx/tests/quality_test.cpp)使用隐藏窗口，在 OSD 绘制前读取真实后缓冲。默认使用 WARP，也可在仓库根目录运行 `.\build\llvm\gx_quality_test.exe --hardware`。本机两种设备均通过。

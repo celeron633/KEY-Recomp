@@ -23,6 +23,9 @@ public:
         // Optional contiguous view starting at an array base. Valid only
         // during this packet. Uncovered fields still go through read().
         std::function<std::span<const uint8_t>(uint32_t)> arrayView;
+        // Equal nonzero IDs guarantee unchanged texture RAM between calls.
+        // Use a fresh ID whenever guest code can write. Zero disables reuse.
+        std::function<uint64_t()> textureEpoch;
     };
     Display(D3D11Renderer& renderer, Callbacks callbacks);
     Display(const Display&) = delete;
@@ -44,6 +47,7 @@ private:
     std::shared_ptr<GpuTexture> Texture(unsigned slot);
     struct CachedImage {
         uint32_t image{}, palette{};
+        uint64_t verifiedEpoch{};
         size_t bytes{};
         std::list<uint32_t>::iterator recency;
         std::vector<uint8_t> source, colors;
@@ -63,6 +67,7 @@ private:
         std::shared_ptr<GpuTexture> image;
     };
     std::weak_ptr<PendingTexture> pendingTexture_;
+    uint64_t copyEpoch_{};
     std::vector<ScreenVertex> vertexBuffer_;
     std::unordered_map<uint32_t,CachedImage> images_;
     std::list<uint32_t> recentImages_;
