@@ -56,7 +56,7 @@ cmake --workflow --preset game
 
 游戏构建通过 [key_recomp.rc](../../runtime/game/key_recomp.rc) 将[多尺寸图标](../../runtime/game/key_recomp.ico)嵌入 `key_recomp.exe`。游戏窗口从同一资源加载图标，运行时无需另放 ICO。替换图标后执行[增量编译](#增量编译)，可在资源管理器和游戏窗口标题栏核对效果。
 
-性能测试可用 `--stage list` 查看关卡编号，或加 `--stage 22` 直接进入 Deep-Dive Deep。选关使用已有 1 号档的临时副本，进度不会写回。见[直接进入关卡](../testing/deep-dive-deep.md#直接进入关卡)。
+性能测试可用 `--stage list` 查看关卡编号，或加 `--stage 22` 直接进入 Deep-Dive Deep。选关使用已有 1 号档的临时副本，进度不会写回。见[直接进入关卡](../perf/91-deep-dive-deep.md#直接进入关卡)。
 
 排查 GX 功能缺口时可加 [`--gx-audit`](../testing/gx-audit.md#运行时统计)，退出时将绘制统计写入 `captures/gx-live.md`。
 
@@ -144,7 +144,7 @@ python tools/build/build.py
 
 窗口模式默认使用 Windows 的 XAudio2 2.9 向默认音频设备播放立体声，无需安装额外组件。`--mute` 与 `--frames` 均保留 AX 混音、DMA 和中断，跳过主机播放。无声时可查看退出日志中的[音频统计](../testing/README.md#音频输出)。
 
-窗口默认启用垂直同步。`--no-vsync` 将 DXGI 呈现间隔设为 0，保留游戏自身的 VI 时序。`--frame-log` 记录[帧耗时](../testing/performance.md)，每次启用会覆盖 `captures/frame-times.csv`。排查长帧时可改用 `--gx-profile`，额外记录 FIFO 消费耗时和最长间隔。逐块计时会增加开销，日常游玩可不带记录选项。
+窗口默认启用垂直同步。`--no-vsync` 将 DXGI 呈现间隔设为 0，保留游戏自身的 VI 时序。`--frame-log` 记录[帧耗时](../perf/90-frame-log.md)，每次启用会覆盖 `captures/frame-times.csv`。排查长帧时可改用 `--gx-profile`，额外记录 FIFO 消费耗时和最长间隔。逐块计时会增加开销，日常游玩可不带记录选项。
 
 默认启用 GPU 快照。遇到画面异常时，加 `--sync-copies` 让 XFB 和纹理复制立即写回 RAM，用同一存档和路线对照。该选项独立于垂直同步。`--frames` 的最后一帧始终同步读回以保存 BMP。
 

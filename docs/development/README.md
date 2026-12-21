@@ -47,7 +47,7 @@ fix(gx): reject truncated display lists
 Stop decoding before the list reads into the parent FIFO.
 ```
 
-关键问题随代码更新对应文档。设计取舍写入[架构](../architecture/README.md)，复现输入和通过条件写入[测试](../testing/README.md)，待解决的问题写入[路线图](../roadmap/README.md)。
+关键问题随代码更新对应文档。设计取舍写入[架构](../architecture/README.md)，复现输入和通过条件写入[测试](../testing/README.md)，待解决的问题写入[路线图](../roadmap/README.md)。性能优化另按[性能索引](../perf/README.md#追加记录)追加编号文档，保留基线、复测结果和验证范围。
 
 新检出后，在仓库根目录运行以下命令启用[提交检查](../../.githooks/commit-msg)。该设置只影响当前仓库。钩子检查标题、正文分隔和篇幅，标题与正文合计最多三行非空文本。
 

@@ -1,6 +1,8 @@
 # Deep-Dive Deep 性能调试
 
-看[优化前后数据](performance.md#deep-dive-deep)可直接比较帧间隔。要复测卡顿，先用窗口版确认位置，再查最长的几帧。一次 XFB 指游戏完成一次显示复制，序号从本次启动开始累计。
+[性能索引](README.md) · [历次测量对照](02-reduce-texture-stalls.md#deep-dive-deep) · [直接进入关卡](#直接进入关卡)
+
+要复测卡顿，先用窗口版确认位置，再查最长的几帧。一次 XFB 指游戏完成一次显示复制，序号从本次启动开始累计。
 
 ## 窗口记录
 
@@ -25,10 +27,10 @@ Import-Csv captures/frame-times.csv | Sort-Object { [long]$_.interval_us } -Desc
     Select-Object -First 5 | Format-List
 ```
 
-以下范围只适用于当时的离屏回放。分析自己的记录时，替换起止 XFB 序号，排除标题、加载和写截图的帧。P95 使用从 0 开始的下标，FPS 按区间总耗时计算。
+下面的 PowerShell 示例在仓库根目录读取已归档的逐块计时日志，无需启动游戏。所选范围只适用于当时从菜单进门的离屏回放。`--stage 22` 会跳过这段流程，不能套用旧帧号。分析自己的记录时，把输入文件改为 `captures/frame-times.csv`，替换起止 XFB 序号，排除标题、加载和写截图的帧。P95 使用从 0 开始的下标，FPS 按区间总耗时计算。
 
 ```powershell
-$frames = Import-Csv -LiteralPath 'captures/frame-times.csv'
+$frames = Import-Csv -LiteralPath 'docs/perf/data/deep-dive-deep/repeat.csv'
 $sample = @($frames | Where-Object { [int]$_.xfb -ge 3050 -and [int]$_.xfb -le 4419 })
 if (!$sample.Count) { throw '所选范围没有数据，请检查 XFB 序号' }
 $sorted = @($sample | Sort-Object { [long]$_.interval_us })
@@ -50,7 +52,7 @@ $sorted | Select-Object -Last 5 | Format-Table xfb, interval_us, uploads, upload
 | `display_copy_us` 或 `writeback_us` 升高 | 分别检查呈现等待和访问 RAM 引发的延迟读回 |
 | `max_gap_us` 升高，FIFO 耗时平稳 | 对照 `max_wait_us`、`idle_us` 和 `disc_reads`，区分设备等待和读盘。正常等待下一场也会计入空闲时间 |
 
-详细列仅在 `--gx-profile` 下提供。时间可能重叠，见[字段定义](performance.md#记录方法)。
+详细列仅在 `--gx-profile` 下提供。时间可能重叠，见[字段定义](90-frame-log.md#记录方法)。
 
 ## 直接进入关卡
 
@@ -76,9 +78,9 @@ $sorted | Select-Object -Last 5 | Format-Table xfb, interval_us, uploads, upload
 
 ## 当时怎样重复同一段操作
 
-以下步骤使用本地诊断版，工具和数据留在 Git 忽略的 `local/dive/`。当时的窗口实录共 4,776 次显示复制，`frames.csv` 记录帧间隔，`detail.csv` 记录 GX 内部分段耗时。当时使用完整的菜单和地图路线，未用 `--stage`。
+[记录与回放说明](https://github.com/celeron633/KEY-Recomp/commit/608661586fba0dab0c9e9984b2e5be288116de6a)早于[直接选关](https://github.com/celeron633/KEY-Recomp/commit/21c8243fff16414e6d958694108c0a99a42a762c)。以下步骤使用本地诊断版，[CSV 数据](93-data.md)随文档归档，诊断程序、存档和抓帧保留在本地。当时的窗口实录共 4,776 次显示复制，[frames.csv](data/deep-dive-deep/frames.csv) 记录帧间隔，[detail.csv](data/deep-dive-deep/detail.csv) 记录 GX 内部分段耗时。当时使用完整的菜单和地图路线，未用 `--stage`。
 
-1. **记录输入。** 使用独立的 `profile/` 存档副本。在游戏窗口处理按键消息时，只记录映射到 Wii Remote 的按下和松开事件，过滤键盘自动重复。`input.csv` 每行依次为已完成的 XFB 序号、Windows 虚拟键码和按下标记（1 按下，0 松开）。失焦时写入键码 0、标记 0，表示全部释放。
-2. **重放路线。** 从同一启动状态读取 `replay-input.csv`，每次显示复制后按文件顺序把已到期的事件交给 `WpadKey` 或 `ReleaseWpadKeys`。最初的短按 ↑ 在慢速版本上错过了入口，因此在回放副本中改为第 2,160 帧按下、第 2,190 帧松开，再用同一份修订记录测各版本。保留原始输入。
-3. **核对区间。** 在第 3,000 帧和最后一帧存图核对场景，统计第 3,050 至 4,419 帧，共 1,370 个间隔。用 `updated.csv` 查看普通计时，用 `repeat.csv` 查看逐块计时。若角色仍在地图或两次负载明显不同，应重新校准进门时机。
+1. **记录输入。** 使用独立的 `profile/` 存档副本。在游戏窗口处理按键消息时，只记录映射到 Wii Remote 的按下和松开事件，过滤键盘自动重复。[input.csv](data/deep-dive-deep/input.csv) 每行依次为已完成的 XFB 序号、Windows 虚拟键码和按下标记（1 按下，0 松开）。失焦时写入键码 0、标记 0，表示全部释放。
+2. **重放路线。** 从同一启动状态读取 [replay-input.csv](data/deep-dive-deep/replay-input.csv)，每次显示复制后按文件顺序把已到期的事件交给 `WpadKey` 或 `ReleaseWpadKeys`。最初的短按 ↑ 在慢速版本上错过了入口，因此在回放副本中改为第 2,160 帧按下、第 2,190 帧松开，再用同一份修订记录测各版本。保留原始输入。
+3. **核对区间。** 在第 3,000 帧和最后一帧存图核对场景，统计第 3,050 至 4,419 帧，共 1,370 个间隔。用 [updated.csv](data/deep-dive-deep/updated.csv) 查看普通计时，用 [repeat.csv](data/deep-dive-deep/repeat.csv) 查看逐块计时。若角色仍在地图或两次负载明显不同，应重新校准进门时机。
 4. **核对像素。** 本地诊断版按 F8 从下一条命令开始抓取，可能只包含半帧。用帧边界标记抓到的第 2 和第 5 组才用于整帧对比，分别对应窗口实录的 XFB 3,601 和 4,651。自上一次 XFB 后的第一条命令起，保存 BP、CP、XF、TEV 和调色板初始状态，以及展开的命令、顶点布局和读取时发生变化的 RAM 数据。例如第 5 组用 `state5.bin` 恢复状态，按 `packets5.bin` 的顺序重放内存更新和命令，交换 `frame5.bmp` 的红蓝通道后与 DX11 输出逐字节比较 640 × 480 RGBA。单帧回放只检查渲染结果与提交耗时，整段回放才包含游戏逻辑和 VI 等待。

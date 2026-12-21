@@ -1,13 +1,13 @@
 # 测试
 
-先运行[一键构建](../build/README.md)。自动测试使用合成数据，33 项均应通过。游戏性能另见 [Deep-Dive Deep 记录与复测](deep-dive-deep.md)及[帧耗时对照](performance.md)。
+先运行[一键构建](../build/README.md)。自动测试使用合成数据，33 项均应通过。游戏性能另见 [Deep-Dive Deep 记录与复测](../perf/91-deep-dive-deep.md)及[性能优化历史](../perf/README.md)。
 
 | CTest | 检查内容 |
 | --- | --- |
 | runtime.cpu | 嵌套分发、原生入口回退、寄存器和浮点环境恢复、RAM 别名、跨页边界、延迟写回与重叠覆盖、栈写入和缓存行清零、MMIO 宽度和写管道 |
 | runtime.crash_report | 符号与地址偏移、损坏栈回链、FIFO 最近八块、异常现场保留、日志文件互不覆盖 |
 | runtime.boot_memory | DOL 逐段装载、低内存与 IOS56 布局、非法输入拒绝、重置后再装载 |
-| runtime.stage | [直接进入关卡](deep-dive-deep.md#直接进入关卡)的编号校验、存档隔离、场景请求来源、单次跳转、寄存器保护、任务与空档拒绝、加载结果与超时 |
+| runtime.stage | [直接进入关卡](../perf/91-deep-dive-deep.md#直接进入关卡)的编号校验、存档隔离、场景请求来源、单次跳转、寄存器保护、任务与空档拒绝、加载结果与超时 |
 | runtime.startup | 三段翻译入口及直接 ABI 调用覆盖启动阶段的 13 个主机符号、SPR、时基回绕和量化访存 |
 | runtime.clock、runtime.audio_dma、runtime.ax_mailbox、runtime.dsp_boot | Hollywood 时钟写掩码、音频 DMA、AX 消息和截断列表、DSP 初始化与任务上传 |
 | runtime.ax_mixer | PCM8、PCM16、ADPCM、循环、重采样历史、声部叠加、滤波、AUX 回送、压缩、DPL2 写回、AID 声道顺序和非法地址 |
@@ -114,7 +114,7 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 2. 在 Quilty Square 读入位于 Patch Castle 门口的存档，等上方向提示出现。按 ↑，再用空格确认进入。看到关卡名片或红幕时继续等待，检查 READY?、宝石计数、场地和可操控角色。
 3. 本机用独立存档副本和离屏按键序列复现了 `pc=806B02E0 lr=8077679C` 的退出点，修复后同一路径完成 2,150 次显示复制并正常退出。另一轮完成 2,250 次显示复制，能看到角色向右跳跃、背景滚动和前方的宝石。使用新档另行复测了对话画面。存档数据、按键序列与截图只保存在本机。
 4. 自动测试 [gx.display](../../gx/tests/display_test.cpp) 通过 WARP 检查透明度 127、128、129 的边界，覆盖八种比较、四种逻辑组合、颜色与透明度独立缩放和四种面剔除模式。全部剔除时，检查 FIFO 绘制计数前进且渲染目标逐字节不变。
-5. 向右移动到第一块教学牌，确认能辨认角色轮廓与圆圈中的 2。合成测试用法线矩阵、背向灯光、距离衰减和环境光叠加核对像素，另在一次读回前连续提交小批和大批顶点，验证追加、回绕与扩容后的图形位置。实测方法见[帧耗时](performance.md)。
+5. 向右移动到第一块教学牌，确认能辨认角色轮廓与圆圈中的 2。合成测试用法线矩阵、背向灯光、距离衰减和环境光叠加核对像素，另在一次读回前连续提交小批和大批顶点，验证追加、回绕与扩容后的图形位置。实测方法见[教学牌交叉复测](../perf/00-patch-castle-frame-pacing.md#交叉复测)。
 
 ## 关卡暂停菜单
 

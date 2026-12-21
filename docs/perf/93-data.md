@@ -1,0 +1,45 @@
+# 性能测量数据目录
+
+[性能索引](README.md) · [帧日志字段](90-frame-log.md) · [PowerShell 复算示例](91-deep-dive-deep.md#从-csv-找出长帧)
+
+归档保留 19 份 CSV 的原始数值、表头和行序。带表头的帧日志从 XFB 2 开始，因为首帧没有前一个显示间隔。早期版本只记录前八列，缺失的计数不能按零处理。以下采样区间均含首尾，按 `xfb` 列筛选。
+
+## Patch Castle
+
+[00 · 教学牌交叉复测](00-patch-castle-frame-pacing.md#交叉复测)使用 XFB 1,910～2,509。每轮 600 个间隔，另用 100～2,509 检查包含转场的长帧。四份日志来自 `local/level/`。
+
+| 顺序 | 版本 | 帧日志 | 超过 25 ms |
+| --- | --- | --- | ---: |
+| 1 | 基线 | [old1.csv](data/patch-castle/old1.csv) | 106 |
+| 2 | 优化后 | [new.csv](data/patch-castle/new.csv) | 0 |
+| 3 | 优化后 | [new2.csv](data/patch-castle/new2.csv) | 0 |
+| 4 | 基线 | [old2.csv](data/patch-castle/old2.csv) | 127 |
+
+## Deep-Dive Deep
+
+以下数据来自 `local/dive/`。[01 · 延迟 EFB 读回](01-defer-efb-readback.md)与 [02 · 长帧定位](02-reduce-texture-stalls.md)的离屏路线取 XFB 3,050～4,419，共 1,370 个间隔。此范围不适用于窗口实录或 `--stage 22`。
+
+| 帧日志 | 用途 | 对应数据 |
+| --- | --- | --- |
+| [before.csv](data/deep-dive-deep/before.csv) | 同步读回基线 | `4fcff79` |
+| [fast.csv](data/deep-dive-deep/fast.csv) | GPU 快照、RAM 快速访问、相邻合批 | `4ac038d` |
+| [inspect.csv](data/deep-dive-deep/inspect.csv) | 定位顶点 Map 等待，含额外调用计时 | [peaks.csv](data/deep-dive-deep/peaks.csv)、[misses.csv](data/deep-dive-deep/misses.csv) |
+| [flush.csv](data/deep-dive-deep/flush.csv) | 离屏每帧提交，仍使用旧缓存和解码器 | [peaks2.csv](data/deep-dive-deep/peaks2.csv)、[misses2.csv](data/deep-dive-deep/misses2.csv) |
+| [updated.csv](data/deep-dive-deep/updated.csv) | 最终常规帧日志 | `6f25ce3` |
+| [repeat.csv](data/deep-dive-deep/repeat.csv) | 同版逐块计时复测 | `6f25ce3`、`--gx-profile` |
+
+### 窗口与按键
+
+- [frames.csv](data/deep-dive-deep/frames.csv) 记录最初由玩家操作的 4,776 次显示复制，含 4,775 个间隔。窗口时序与离屏回放不同。
+- [input.csv](data/deep-dive-deep/input.csv) 是游戏窗口的 206 条操作记录。[replay-input.csv](data/deep-dive-deep/replay-input.csv) 是校准关卡入口后的 208 条记录。两者均无表头，列为已完成的 XFB 序号、虚拟键码、按下标志。键码 0 表示释放全部按键。同一序号的事件按行序投递，详见[输入回放](91-deep-dive-deep.md#当时怎样重复同一段操作)。
+- [detail.csv](data/deep-dive-deep/detail.csv) 是早期窗口诊断版的无表头计时。第 N 行在第 N 次 XFB 复制开始前写出，因此复制一列包含上次 XFB 和本次之前的纹理复制。第 1～4 列为纹理处理耗时、未命中数、未命中源字节数和未命中处理耗时。第 5～11 列为复制、绘制、DX11 三角形提交、绑定、映射到解除映射、Draw 调用和更新常量至绑定结束的耗时，单位均为纳秒，存在嵌套。第 12 列未用，最后两列为缓存项数和缓存字节数。
+
+### 逐帧诊断
+
+这几类文件没有表头。每份明细只与对应轮次的帧日志对齐。测量时的位置和帧号在不同运行之间会变化。
+
+- [matrix.csv](data/deep-dive-deep/matrix.csv) 来自替换 SDK 入口之前的独立计数。三列依次为 XFB、内联执行次数、原函数调用次数。
+- `peaks.csv` 和 `peaks2.csv` 第一列为 XFB，后八列为该帧内各调用的最大耗时，单位为纳秒。依次为顶点 Map、Unmap、Draw、UpdateSubresource、Bind、PSSetShaderResources、Dispatch、IASetVertexBuffers。第二轮将回绕时的 DISCARD Map 计入末列，复核阈值时同时检查第 2 和第 9 列。
+- `misses.csv` 和 `misses2.csv` 每次纹理未命中写一行，依次为 XFB、地址、图像描述字、宽、高、格式、更新前缓存字节数、解码纳秒、上传纳秒。清空时写四列，依次为 XFB、`reset`、原缓存项数和字节数。按帧汇总前先分出这些行。
+
+例如在 `misses2.csv` 搜索 `3579,reset`，可见清空了 424 项。该帧另有 98 条上传记录，解码合计 24.28 ms、上传合计 3.71 ms。对应的 `flush.csv` 记录整帧 41.89 ms。后续 `updated.csv` 在同一位置只上传 8 张，帧间隔为 16.95 ms。
