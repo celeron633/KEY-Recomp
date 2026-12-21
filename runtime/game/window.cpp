@@ -45,6 +45,7 @@ void Window::Open(GamepadInput& pad, Settings& active, const Settings& disk, con
     WNDCLASSW wc{};
     wc.lpfnWndProc = WindowProc;
     wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1));
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     wc.lpszClassName = L"KEY-Recomp";
     if (!RegisterClassW(&wc)) throw std::runtime_error("Cannot register game window");

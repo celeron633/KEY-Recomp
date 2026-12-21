@@ -12,7 +12,10 @@ target_link_libraries(rk5_translated PRIVATE runtime)
 target_precompile_headers(rk5_translated PRIVATE <guest_abi/guest_abi_pch.h>)
 target_compile_options(rk5_translated PRIVATE -g0 -Wno-parentheses-equality)
 
-add_executable(key_recomp main.cpp window.cpp audio_output.cpp ../native/main.cpp ../native/pos_matrix.cpp ../native/services/ios.cpp
+enable_language(RC)
+set_source_files_properties(key_recomp.rc PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/key_recomp.ico")
+add_executable(key_recomp main.cpp window.cpp audio_output.cpp key_recomp.rc
+    ../native/main.cpp ../native/pos_matrix.cpp ../native/services/ios.cpp
     ../native/devices/wpad.cpp
     ../native/threading/scheduler.cpp ../native/devices/dsp.cpp ../src/threading/continuations.cpp)
 target_include_directories(key_recomp PRIVATE ../native)
