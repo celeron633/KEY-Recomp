@@ -80,6 +80,14 @@ void CheckSubmitFailure() {
           "A different error at the same command was treated as a match");
     std::istringstream accepted(capture.str());
     Failure([&] { key::runtime::ReplayGxCapture(accepted, discard); });
+    std::istringstream inspect(capture.str());
+    unsigned seen=0;
+    Check(key::runtime::InspectGxCapture(inspect,[&](auto, const auto&){ ++seen; })=="first failure" &&
+          seen==1, "Observer ran past a mid-burst stop");
+    auto corrupt = capture.str();
+    corrupt.at(corrupt.find("command #1")+9)='2';
+    std::istringstream wrong(corrupt);
+    Failure([&] { key::runtime::InspectGxCapture(wrong,discard); });
 }
 
 void CheckIntegrity() {

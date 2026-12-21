@@ -6,6 +6,7 @@
 #include <ostream>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 namespace key::runtime {
 namespace {
@@ -108,7 +109,9 @@ void GxRecorder::Finish() {
     End(output_, 'E');
 }
 
-gx::Counters ReplayGxCapture(std::istream& input, Sink sink) {
+namespace {
+struct RecordedStop {};
+gx::Counters Replay(std::istream& input, Sink sink, std::string* stop) {
     if (!sink) throw std::invalid_argument("Missing GX replay sink");
     std::array<uint8_t, sizeof(Header)> header;
     Read(input, header);
@@ -135,6 +138,20 @@ gx::Counters ReplayGxCapture(std::istream& input, Sink sink) {
         if (!std::ranges::equal(recorded, packet))
             throw std::runtime_error(std::format("GX capture command #{} payload mismatch", commands));
         Submit(sink, packet, layout, commands);
+        if (stop && input.peek()=='F') {
+            // A sink failure can interrupt a burst with more packets in it.
+            // Only stop after checking the final C record and its exact location.
+            const auto prefix = std::format("GX burst #{}: command #{} opcode 0x{:02X}: ",
+                                            bursts,commands,packet[0]);
+            if (!MatchesFailure(input,prefix)) throw std::runtime_error("Invalid GX sink stop location");
+            char c;
+            while (input.get(c)) {
+                if (stop->size()>=4096) throw std::runtime_error("Oversized GX sink stop");
+                stop->push_back(c);
+            }
+            if (input.bad() || stop->empty()) throw std::runtime_error("Invalid GX sink stop");
+            throw RecordedStop{};
+        }
     });
 
     for (;;) {
@@ -157,5 +174,18 @@ gx::Counters ReplayGxCapture(std::istream& input, Sink sink) {
             throw;
         }
     }
+}
+
+}
+
+gx::Counters ReplayGxCapture(std::istream& input, Sink sink) {
+    return Replay(input,std::move(sink),nullptr);
+}
+
+std::string InspectGxCapture(std::istream& input, Sink observer) {
+    std::string reason;
+    try { Replay(input,std::move(observer),&reason); }
+    catch (const RecordedStop&) {}
+    return reason;
 }
 }

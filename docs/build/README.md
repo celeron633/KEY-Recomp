@@ -18,7 +18,7 @@
 cmake --workflow --preset verify
 ```
 
-根目录的 `CMakePresets.json` 依次配置 Windows x64、编译 Release 并运行 [29 项测试](../testing/README.md)。产物在 `build/llvm/`，包括 `libgx.a`、`libruntime.a` 和测试程序。
+根目录的 `CMakePresets.json` 依次配置 Windows x64、编译 Release 并运行 [30 项测试](../testing/README.md)。产物在 `build/llvm/`，包括 `libgx.a`、`libruntime.a`、[gx_audit.exe](../testing/gx-audit.md) 和测试程序。
 
 ## 本地游戏构建
 
@@ -37,6 +37,8 @@ cmake --workflow --preset game
 ```
 
 [配置脚本](../../runtime/game/translate.cmake)核对 DOL SHA-256，编译仓库内的 Translator.Cli，从 `runtime/native/` 生成原生索引，使用同一份索引翻译和分片。`generated/` 保存本地配置、注册表、分片和符号表，翻译日志在 `build/rk5/runtime/game/translate.log`。装载器从已核对的 DOL 逐段复制，游戏目标不链接生成的一次性数据初始化器。
+
+排查 GX 功能缺口时可加 [`--gx-audit`](../testing/gx-audit.md#运行时统计)，退出时将绘制统计写入 `captures/gx-live.md`。
 
 ## 游戏内设置
 

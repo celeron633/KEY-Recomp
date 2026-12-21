@@ -3,6 +3,7 @@
 #include "audio_output.h"
 #include "window.h"
 #include "gx/display.h"
+#include "gx_audit/audit.h"
 #include "runtime/boot_memory.h"
 #include "runtime/boot/clock.h"
 #include "runtime/cpu.h"
@@ -139,6 +140,7 @@ struct Options {
     bool loadError{};
     unsigned frames = 0;
     bool mute = false;
+    bool gxAudit = false;
     bool testProfile = false, frameLog = false, vsync = true, syncCopies = false, gxProfile = false;
 };
 
@@ -248,6 +250,7 @@ struct FrameLog {
 };
 
 struct Diagnostics {
+    key::gx::audit::Report audit;
     CrashReport report{GuestSymbols{{kGuestMapSymbolAddresses,kGuestMapSymbolCount},
                                     {kGuestMapSymbolNames,kGuestMapSymbolCount}}};
     std::string gx;
@@ -337,8 +340,10 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
         };
     }
     key::gx::Display display(renderer, std::move(callbacks));
+    key::gx::audit::Fifo audit(diagnostics.audit);
     key::gx::CommandProcessor cp(read, [&](auto packet, const auto& vat) {
         try {
+            if (options.gxAudit) audit.Submit(packet,vat);
             if (!options.frameLog || packet[0] != 0x61 || packet[1] != 0x52)
                 return display.Submit(packet, vat);
             const auto previous = frames;
@@ -423,6 +428,7 @@ int main(int argc, char** argv) {
         if (arg == "--no-vsync") { options.vsync = false; continue; }
         if (arg == "--sync-copies") { options.syncCopies = true; continue; }
         if (arg == "--gx-profile") { options.gxProfile = options.frameLog = true; continue; }
+        if (arg == "--gx-audit") { options.gxAudit = true; continue; }
         if (arg == "--frame-log") { options.frameLog = true; continue; }
         if (arg == "--frames" && !options.frames && i + 1 < argc) {
             const auto* begin = argv[++i];
@@ -430,7 +436,7 @@ int main(int argc, char** argv) {
             const auto result = std::from_chars(begin, end, options.frames);
             if (result.ec == std::errc{} && result.ptr == end && options.frames) continue;
         }
-        std::cerr << "Usage: key_recomp [--test-profile] [--frames count] [--mute] [--no-vsync] [--frame-log] [--gx-profile] [--sync-copies]\n"
+        std::cerr << "Usage: key_recomp [--test-profile] [--frames count] [--mute] [--no-vsync] [--frame-log] [--gx-profile] [--gx-audit] [--sync-copies]\n"
                      "  [--tilt auto|sensor|triggers|right_stick_y|right_stick_x|shoulders|keyboard|disabled]\n"
                      "  [--cursor auto|mouse|gyro|right_stick|disabled] [--invert-tilt] [--invert-x] [--invert-y]\n"
                      "  [--tilt-gain 0.25..3] [--cursor-speed 0.1..5] [--stick-deadzone 0..0.9] [--gyro-deadzone 0..0.1]\n";
@@ -447,6 +453,15 @@ int main(int argc, char** argv) {
                                  cpu.pc, cpu.lr, cpu.gpr[1], cpu.gpr[2], cpu.gpr[13]);
         diagnostics.Save(cpu,options,error.what());
         result = 1;
+    }
+    if (options.gxAudit) {
+        try {
+            diagnostics.audit.Write("captures/gx-live.md");
+            std::cout << "[key] GX audit: captures/gx-live.md\n";
+        } catch (const std::exception& e) {
+            std::cerr << "[key] Cannot write GX audit: " << e.what() << '\n';
+            result = 1;
+        }
     }
     std::cout << std::format("[key] DSP init={} IOS callbacks={} IRQ={} switches={} FIFO bursts={}\n",
         Interrupts().Dsp().InitCount(), CompletedIosCallbacks(), DeliveredInterrupts(),
