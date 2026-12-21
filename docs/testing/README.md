@@ -97,6 +97,14 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 
 本机另用隔离存档副本和本地按键回放，在离屏测试程序中启用同一 XAudio2 后端。1,750 帧样本中有 79,981 个非静音块，播放 955,840 个采样帧。2,400 帧样本到达 Patch Castle 教学牌，有 126,069 个非静音块，播放 1,303,040 个采样帧。两次 `underruns` 和 `dropped` 均为零。这些计数验证了混音和主机消费，实际听感与实机同步仍待对照。
 
+### 高倍率声部重采样
+
+旧版将未知 SRC 类型和大于 `0x40000` 的步长都报告为 `Invalid AX voice SRC`。本机使用 1 号档临时副本和带声部记录的诊断版核对了两条路径。正式版可按[直接选关](../perf/91-deep-dive-deep.md#直接进入关卡)进入相同场景，帧号随输入时机变化。
+
+- Fountain Gardens（`--stage 1`）在绳桥附近复测。窗口记录到类型 0 的 ADPCM 声部使用 `0x43C81` 和 `0x4A2AC`，均超过旧上限。修复后玩家确认未崩溃，正常退出时完成 4,061 次显示复制。
+- Whispy's Forest（`--stage 37`）从起点向右冲刺并跳跃。旧版离屏回放在第 1,091 帧后遇到类型 0 的 PCM16 声部，步长 `0x5A827`，触发相同报错。修复后相同输入在该帧记录到 `0x5A827` 和 `0x879C7`，继续混音并完成 1,650 帧。
+- [runtime.ax_mixer](../../runtime/tests/devices/ax_mixer_test.cpp) 用合成 ADPCM 循环核对 `0x4A2AC` 和初始相位 `0x1BE0`。另用 64 个 PCM16 采样循环测试类型 0 和 1。在 `0x5A827` 下输出 96 个采样应消耗 543 个输入，余相位为 3,744。检查跨帧插值、最大步长进位及未知类型拒绝时不发送同步消息。
+
 ## 标题与跳过开场动画
 
 从仓库根目录运行 `.\build\rk5\key_recomp.exe --test-profile`。此参数将测试 NAND 与 SRAM 隔离在 `local/test-profile/RK5E01/`。再次运行会读回同一份测试存档。按键见[键盘与存档](../build/README.md#键盘与存档)。

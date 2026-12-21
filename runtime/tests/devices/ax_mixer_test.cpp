@@ -4,6 +4,7 @@
 #include "runtime/memory.h"
 #include <algorithm>
 #include <iostream>
+#include <string_view>
 
 namespace {
 using namespace key::runtime;
@@ -110,6 +111,66 @@ void Voices() {
     Check(Memory::Read16(Out+2) == 4550, "SRC history across frames");
 }
 
+void HighRateVoices() {
+    // Fountain Gardens: reproduce the observed ADPCM step and starting
+    // fraction with one looping frame (14 nibbles, two samples per level).
+    Reset();
+    Voice(0, 0x6002, 0x600F);
+    for (unsigned i = 0; i < 7; ++i) Memory::Write8(0x3001+i, (i+1)*0x11);
+    Memory::Write16(Pb+8, 0);
+    Memory::Write16(Pb+0x6E, 1);
+    Memory::Write16(Pb+0xA0, 8);
+    Memory::Write16(Pb+0xB4, 8);
+    Memory::Write32(Pb+0xA6, 0x4A2AC);
+    Memory::Write16(Pb+0xAA, 0x1BE0);
+    Frame();
+    Check(Memory::Read32(Pb+0x7A) == 0x600D && Memory::Read16(Pb+0xAA) == 0x1C60 &&
+          Memory::Read16(Out+6) == 865 && Memory::Read16(Out+95*4+2) == 1052,
+          "high-rate ADPCM loop, interpolation or phase");
+
+    // RK5E01 uses type 0 at 0x5A827 on a 64-sample PCM16 voice.
+    // A synthetic ramp makes a 4x cap or a missed loop visible in the output.
+    for (uint16_t type : {0,1}) {
+        Reset();
+        Voice(0x0A, 0x08000000, 0x0800003F);
+        for (unsigned i = 0; i < 64; ++i) Memory::Write16(0x90000000+2*i, (i+1)*100);
+        Memory::Write16(Pb+8, type);
+        Memory::Write16(Pb+0x6E, 1);
+        Memory::Write32(Pb+0xA6, 0x5A827);
+        Frame();
+        // 96 outputs consume 543 inputs, leaving 3744/65536 of a sample.
+        Check(Memory::Read32(Pb+0x7A) == 0x0800001F && Memory::Read16(Pb+0xAA) == 3744 &&
+              Memory::Read16(Pb+0xAC) == 2800 && Memory::Read16(Pb+0xB2) == 3100,
+              "high-rate SRC position or history");
+        Check(Memory::Read16(Out+2) == 265 && Memory::Read16(Out+95*4+2) == 2805,
+              "high-rate SRC interpolation");
+        Frame();
+        Check(Memory::Read16(Out+2) == 3371 && Memory::Read32(Pb+0x7A) == 0x0800003E &&
+              Memory::Read16(Pb+0xAA) == 7488, "high-rate SRC phase across frames");
+    }
+
+    Reset();
+    Voice(0x0A, 0x1800, 0x1800);
+    Memory::Write16(Pb+8, 1);
+    Memory::Write32(Pb+0xA6, 0xFFFFFFFF);
+    Memory::Write16(Pb+0xAA, 1);
+    Memory::Write16(Pb+0xAC, 123);
+    Frame();
+    Check(!Memory::Read16(Out+2) && !Memory::Read16(Pb+16), "SRC fractional carry wrapped to zero");
+
+    Reset();
+    Voice(0x0A, 0x1800, 0x1800);
+    Memory::Write16(Pb+8, 3);
+    Memory::Write32(Pb+0xA6, 0x10000);
+    bool rejected = false;
+    try { Frame(); }
+    catch (const std::runtime_error& e) {
+        rejected = std::string_view(e.what()).find("type=3 ratio=0x00010000 pb=0x00000800") != std::string_view::npos;
+    }
+    uint32_t mail;
+    Check(rejected && !ax.Read(mail), "invalid SRC type diagnostic or unexpected sync");
+}
+
 void Effects() {
     Reset();
     Voice(0x0A, 0x1800, 0x1800);
@@ -153,6 +214,7 @@ int main() {
     try {
         Stereo();
         Voices();
+        HighRateVoices();
         Effects();
         Memory::Reset();
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

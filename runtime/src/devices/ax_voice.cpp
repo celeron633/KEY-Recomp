@@ -5,6 +5,7 @@
 #include "isa/big_endian.h"
 #include <algorithm>
 #include <bit>
+#include <format>
 #include <stdexcept>
 
 namespace key::runtime {
@@ -103,12 +104,14 @@ void Resample(auto& output, History& history, uint32_t ratio, auto read) {
     unsigned head = 0;
     auto& ring = history.last;
     for (auto& sample : output) {
-        uint32_t phase = history.fraction + ratio;
-        while (phase >= 65536) {
+        // AX uses an unsigned 16.16 step. A fractional carry can make the
+        // advance 65536, and high-pitched voices legitimately exceed 4x.
+        const uint64_t next = uint64_t(ratio) + history.fraction;
+        for (uint32_t advance = uint32_t(next >> 16); advance; --advance) {
             ring[head] = read();
             head = (head+1)&3;
-            phase -= 65536;
         }
+        const auto phase = uint16_t(next);
         history.fraction = phase;
         sample = (int64_t(ring[head])*(65536-phase) + int64_t(ring[(head+1)&3])*phase) >> 16;
     }
@@ -147,6 +150,7 @@ void AxMailbox::ProcessVoices(uint32_t address) {
         Words words;
         for (unsigned i = 0; i < words.size(); ++i) words[i] = BigEndian::Read16(data+i*2);
         auto v = std::bit_cast<Voice>(words);
+        const auto pb = address;
         address = v.next.Get();
         if (v.running != 1) continue;
 
@@ -155,7 +159,9 @@ void AxMailbox::ProcessVoices(uint32_t address) {
             for (auto& sample : samples) sample = Decode(v);
             std::copy_n(samples.end()-4, 4, v.history.last.begin());
         } else {
-            if (v.srcType > 2 || v.ratio.Get() > 0x40000) throw std::runtime_error("Invalid AX voice SRC");
+            if (v.srcType > 2)
+                throw std::runtime_error(std::format("Invalid AX voice SRC type={} ratio=0x{:08X} pb=0x{:08X}",
+                                                     v.srcType,v.ratio.Get(),pb));
             Resample(samples, v.history, v.ratio.Get(), [&] { return Decode(v); });
         }
         for (auto& x : samples) {
