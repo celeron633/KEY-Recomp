@@ -28,9 +28,11 @@
 
 ## 命令行构建
 
-在仓库根目录运行 `python -B tools/build/test_build.py -v`。这组[独立测试](../../tools/build/test_build.py)使用合成光盘、符号表、压缩包和模拟的外部命令，不联网。检查首次导入和复用、错误修订与文件损坏、部分导出清理、已有文件保护、下载摘要和工具复用。保留独立入口，让 `verify` 无需 Python。
+在仓库根目录运行 `python -B tools/build/test_build.py -v`。这组[独立测试](../../tools/build/test_build.py)使用合成光盘、函数映射、压缩包和模拟的外部命令，不联网。检查首次导入和复用、错误修订与文件损坏、部分导出清理、已有文件保护、下载摘要和工具复用。随附映射缺失或损坏时应报错，即使 `local/` 中存在旧映射也不能替代。保留独立入口，让 `verify` 无需 Python。
 
-真实镜像验收在全新源码目录中进行，起初没有 `disc/`、`local/`、`generated/` 和 `build/`。按[从 WBFS 构建](../build/README.md#从-wbfs-构建)传入美版 RK5E01 Rev 0 镜像。已验证含中文、空格和单引号的路径，脚本复用 PATH 中的 CMake 和 Ninja，自动下载 DolphinTool、LLVM-MinGW 和 .NET 8 SDK。导出的 2,815 个文件与已有解包数据逐个比对 SHA-256，全部一致。由上游符号生成的 32,697 行函数映射也与本机映射逐字节一致。
+真实镜像验收在全新源码目录中进行，起初没有 `disc/`、`local/`、`generated/` 和 `build/`。按[从 WBFS 构建](../build/README.md#从-wbfs-构建)传入美版 RK5E01 Rev 0 镜像。已验证含中文、空格和单引号的路径，脚本复用 PATH 中的 CMake 和 Ninja，自动下载 DolphinTool、LLVM-MinGW 和 .NET 8 SDK。导出的 2,815 个文件与已有解包数据逐个比对 SHA-256，全部一致。
+
+按[来源与转换方式](../../prebuilt/README.md)从上游符号提取的 32,697 行映射与仓库随附文件逐字节一致。已核对游戏构建生成的 `generated/RK5E01.yml` 和 [GX 覆盖报告](gx-audit.md)，两者默认使用 `prebuilt/RK5E01-functions.txt`。
 
 首次编译完成后运行 `.\build\rk5\key_recomp.exe --frames 120 --test-profile`，按[本地游戏启动](#本地游戏启动)检查入口和截图。实测已进入 `main`，第 120 帧正常显示腕带提示，程序返回 0。再次运行 `python tools/build/build.py`，复用已有解包数据、映射和工具链，Ninja 报告 `no work to do`。
 

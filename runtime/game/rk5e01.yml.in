@@ -24,7 +24,7 @@ translation:
   entry_points:
     - 0x80004050
   function_map:
-    path: "@PROJECT_SOURCE_DIR@/local/RK5E01-functions.txt"
+    path: "@mapping@"
   allow_unsupported_instructions: false
 
 # Only audited Kirby overrides are indexed; other games' hook addresses are excluded.

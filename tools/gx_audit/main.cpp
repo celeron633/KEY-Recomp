@@ -37,13 +37,14 @@ void Resources(Report& report, const fs::path& root) {
 }
 
 int main(int argc,char** argv) try {
-    fs::path dol, resources, capture, symbols="local/RK5E01-functions.txt", output="local/gx-audit.md";
+    fs::path dol, resources, capture, symbols="prebuilt/RK5E01-functions.txt", output="local/gx-audit.md";
     for (int i=1; i<argc; ++i) {
         const std::string_view arg=argv[i];
         if (arg=="--help") {
             std::cout << "gx_audit [--dol file [--symbols file]] [--resources directory|file] "
                          "[--capture file.keyfifo] [--out report.md]\n"
-                         "Default inputs: disc/DATA/sys/main.dol and disc/DATA/files\n";
+                         "Default inputs: disc/DATA/sys/main.dol, " << symbols.generic_string()
+                      << " and disc/DATA/files\n";
             return 0;
         }
         if (++i>=argc) throw std::runtime_error("Missing option value");

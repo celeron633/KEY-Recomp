@@ -11,7 +11,7 @@ cmake --workflow --preset verify
 .\build\llvm\gx_audit.exe
 ```
 
-默认扫描 `disc/DATA/sys/main.dol`、`local/RK5E01-functions.txt` 和 `disc/DATA/files/`，覆盖写入 `local/gx-audit.md`。显式传入 `--dol`、`--resources`、`--capture` 中任意一项时只分析指定的输入。可用 `--symbols` 替换函数映射，用 `--out` 指定 Markdown 报告。
+默认扫描 `disc/DATA/sys/main.dol`、`prebuilt/RK5E01-functions.txt` 和 `disc/DATA/files/`，覆盖写入 `local/gx-audit.md`。显式传入 `--dol`、`--resources`、`--capture` 中任意一项时只分析指定的输入。可用 `--symbols` 替换函数映射，用 `--out` 指定 Markdown 报告。
 
 只查游戏内界面，或把已有启动回放与静态数据放在一张表里。
 

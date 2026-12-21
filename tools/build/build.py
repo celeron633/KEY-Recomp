@@ -148,44 +148,25 @@ def prepare_disc(root: Path, image: Path | None) -> None:
         exported.rename(data)
 
 
-def function_map(symbols: str) -> bytes:
-    # Swiftshine/key RK5E01 marks .init and .text as code. WiiCompiled expects
-    # address-sorted records without 0x prefixes.
-    pattern = r"^(\S+) = \.(?:init|text):0x([0-9a-fA-F]{8}); // type:function\b"
-    entries = re.findall(pattern, symbols, re.MULTILINE)
-    return "".join(sorted(f"{address.upper()} {name}\n" for name, address in entries)).encode()
-
-
-def prepare_map(local: Path) -> None:
-    target = local / "RK5E01-functions.txt"
-    if target.exists():
-        contents = target.read_bytes().replace(b"\r\n", b"\n")
-        if hashlib.sha256(contents).hexdigest() != MAP_HASH:
-            raise ValueError(f"已有映射与 RK5E01 Rev 0 不符，请先移走 {target}")
-        return
-    with TemporaryDirectory(dir=local) as temp:
-        symbols = Path(temp) / "symbols.txt"
-        download("symbols", symbols)
-        contents = function_map(symbols.read_text(encoding="utf-8"))
-        if hashlib.sha256(contents).hexdigest() != MAP_HASH:
-            raise ValueError("生成的函数映射与 RK5E01 Rev 0 不符")
-        staged = Path(temp) / target.name
-        staged.write_bytes(contents)
-        staged.rename(target)
+def validate_map(root: Path) -> None:
+    path = root / "prebuilt/RK5E01-functions.txt"
+    contents = path.read_bytes().replace(b"\r\n", b"\n") if path.is_file() else b""
+    if hashlib.sha256(contents).hexdigest() != MAP_HASH:
+        raise ValueError(f"函数映射缺失或校验失败，请从仓库恢复 {path}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wbfs", nargs="?", type=Path, help="首次解包的镜像路径，省略时复用 disc/DATA")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--prepare-only", action="store_true", help="只准备光盘、函数映射和工具链")
+    mode.add_argument("--prepare-only", action="store_true", help="只校验随附映射、准备光盘和工具链")
     mode.add_argument("--run", action="store_true", help="构建成功后启动游戏")
     args = parser.parse_args()
     local = ROOT / "local"
     local.mkdir(exist_ok=True)
+    validate_map(ROOT)
     prepare_disc(ROOT, args.wbfs)
-    print("RK5E01 Rev 0 光盘检查通过，准备函数映射和工具链", flush=True)
-    prepare_map(local)
+    print("RK5E01 Rev 0 光盘和函数映射检查通过，准备工具链", flush=True)
     cmake, env = build_environment(local)
     if args.prepare_only:
         print("准备完成。省略 --prepare-only 和镜像路径即可构建。")

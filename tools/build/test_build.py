@@ -19,10 +19,6 @@ def digest(data):
 # files/a/b and files/c exercise entering and leaving a directory.
 FST = (struct.pack(">12I", 0x1000000, 0, 4, 0x1000000, 0, 3, 2, 0, 1, 4, 0, 2)
        + b"a\0b\0c\0")
-SYMBOLS = b"""second = .text:0x800040ac; // type:function size:0x4
-ignored = .data:0x80005000; // type:object size:0x4
-first = .init:0x80004000; // type:function size:0x4
-"""
 MAPPING = b"80004000 first\n800040AC second\n"
 
 
@@ -46,6 +42,9 @@ class BuildTests(unittest.TestCase):
         self.root = Path(temp.name)
         self.local = self.root / "local"
         self.local.mkdir()
+        self.mapping = self.root / "prebuilt/RK5E01-functions.txt"
+        self.mapping.parent.mkdir()
+        self.mapping.write_bytes(MAPPING)
         self.data = self.root / "disc/DATA"
         self.image = self.root / "测试 game.WBFS"
         self.image.write_bytes(b"synthetic")
@@ -63,15 +62,15 @@ class BuildTests(unittest.TestCase):
 
         with (patch.object(build, "ROOT", self.root),
               patch.object(build, "tool", side_effect=lambda name, local: local / name),
-              patch.object(build, "download", side_effect=lambda name, path: path.write_bytes(SYMBOLS)) as fetch,
+              patch.object(build, "download") as fetch,
               patch.object(subprocess, "run", side_effect=run) as process):
             with patch("sys.argv", ["build.py", str(self.image)]):
                 build.main()
-            self.assertEqual((self.local / "RK5E01-functions.txt").read_bytes(), MAPPING)
+            self.assertFalse((self.local / self.mapping.name).exists())
             with patch("sys.argv", ["build.py", "--prepare-only"]):
                 build.main()
             self.assertEqual(process.call_count, 2)
-            fetch.assert_called_once()
+            fetch.assert_not_called()
 
     def test_failed_export_is_not_published(self):
         def partial(command, **kwargs):
@@ -108,7 +107,6 @@ class BuildTests(unittest.TestCase):
 
     def test_failed_build_does_not_launch_game(self):
         export(self.data)
-        (self.local / "RK5E01-functions.txt").write_bytes(MAPPING)
         with (patch.object(build, "ROOT", self.root), patch("sys.argv", ["build.py", "--run"]),
               patch.object(build, "build_environment", return_value=("cmake", {})),
               patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(1, ["cmake"])) as run,
@@ -121,13 +119,18 @@ class BuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "已存在"):
             build.prepare_disc(self.root, self.image)
         build.validate_disc(self.data)
-        target = self.local / "RK5E01-functions.txt"
-        target.write_bytes(MAPPING.replace(b"\n", b"\r\n"))
-        build.prepare_map(self.local)
-        target.write_bytes(b"custom")
+
+    def test_prebuilt_map_is_required_and_read_only(self):
+        (self.local / self.mapping.name).write_bytes(MAPPING)
+        self.mapping.write_bytes(MAPPING.replace(b"\n", b"\r\n"))
+        build.validate_map(self.root)
+        self.mapping.write_bytes(b"custom")
         with self.assertRaises(ValueError):
-            build.prepare_map(self.local)
-        self.assertEqual(target.read_bytes(), b"custom")
+            build.validate_map(self.root)
+        self.assertEqual(self.mapping.read_bytes(), b"custom")
+        self.mapping.unlink()
+        with self.assertRaises(ValueError):
+            build.validate_map(self.root)
 
     def test_checked_tool_install_and_reuse(self):
         archive = BytesIO()

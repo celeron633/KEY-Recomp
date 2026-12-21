@@ -27,9 +27,5 @@
   "sevenzip": {
     "url": "https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe",
     "sha256": "e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc"
-  },
-  "symbols": {
-    "url": "https://raw.githubusercontent.com/Swiftshine/key/dd51bc4501a3ac34a2cb3ab34eeccf2c509f2072/config/RK5E01/symbols.txt",
-    "sha256": "eb9d7eb0ae076f7d11af446f2d8ac6e12c36fb3411388aa887dd9b8bf277d3f0"
   }
 }

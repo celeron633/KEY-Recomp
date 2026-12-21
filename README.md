@@ -2,7 +2,7 @@
 
 Kirby’s Epic Yarn（美版 RK5E01）的 Windows x64 原生重编译项目。通过 FIFO 和 Direct3D 11 显示画面。已用键盘验证选档、跳过开场动画和从 Quilty Square 进入第一关 Patch Castle。第一关已验证向上投掷击碎砖块并收集星星。窗口默认播放 [AX 立体声](docs/architecture/rk5e01.md#ax-混音与播放)，加 `--mute` 可静音。键鼠和 SDL3 手柄可共用一只横握 Wii Remote，支持分别选择[倾斜与指针来源](docs/build/README.md#倾斜与指针)。手柄已通过虚拟设备测试，实体设备待验证。
 
-在 Windows x64 上使用 Python 3.10+，从仓库根目录运行[命令行构建脚本](docs/build/README.md#从-wbfs-构建)。首次传入自己的美版 RK5E01 Rev 0 镜像，脚本自动准备工具链、解包数据和函数映射。
+在 Windows x64 上使用 Python 3.10+，从仓库根目录运行[命令行构建脚本](docs/build/README.md#从-wbfs-构建)。首次传入自己的美版 RK5E01 Rev 0 镜像，脚本自动解包并准备工具链。[函数映射](prebuilt/README.md)随仓库提供。
 
 ```powershell
 python tools/build/build.py "D:\Games\Kirby.wbfs"

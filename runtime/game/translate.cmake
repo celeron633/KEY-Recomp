@@ -1,8 +1,8 @@
 # Opt-in only. Generate shards and registration tables from the same native index.
 set(dol "${PROJECT_SOURCE_DIR}/disc/DATA/sys/main.dol")
-set(mapping "${PROJECT_SOURCE_DIR}/local/RK5E01-functions.txt")
+set(mapping "${PROJECT_SOURCE_DIR}/prebuilt/RK5E01-functions.txt")
 if(NOT EXISTS "${dol}" OR NOT EXISTS "${mapping}")
-    message(FATAL_ERROR "Missing local RK5E01 inputs. See docs/build/README.md")
+    message(FATAL_ERROR "Missing RK5E01 DOL or prebuilt function map. See docs/build/README.md")
 endif()
 file(SHA256 "${dol}" digest)
 if(NOT digest STREQUAL "a73cd2f5b1768268451aa28efa649bcf95461b25a481fc4b6cd053c941cf9079")
