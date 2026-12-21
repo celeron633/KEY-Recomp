@@ -30,6 +30,8 @@ struct alignas(16) TevParameters {
     // Color equation, alpha equation, texture coordinate and enabled flag.
     std::array<std::array<uint32_t,4>,MaxTevStages> stages{};
     uint32_t alphaTest = 0x3F0000;
+    // Four RGBA maps, two bits per output component. 0xE4 preserves RGBA.
+    uint32_t swapTables = 0xE4E4E4E4;
 };
 struct GxDrawState {
     TevParameters tev;

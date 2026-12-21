@@ -134,6 +134,65 @@ void TestDeferredCopies(std::span<const uint8_t> setup, std::span<const uint8_t>
           ram == EncodeLinearXfb({0x100,16,16,32,512},original), "Deferred XFB or last frame");
 }
 
+void TestTevSwaps(D3D11Renderer& renderer, std::span<const uint8_t> setup,
+                  std::span<const uint8_t> quad) {
+    std::array<uint8_t,64> tile{};
+    for (unsigned i=0; i<16; ++i) {
+        tile[2*i] = 128; tile[2*i+1] = 16;
+        tile[32+2*i] = 48; tile[33+2*i] = 96;
+    }
+    Display display(renderer, {.read = [&](uint32_t, uint32_t) { return std::span(tile); }});
+    CommandProcessor cp({}, [&](auto bytes, const auto& layout) { display.Submit(bytes,layout); });
+    cp.Feed(setup);
+    auto bp = [&](uint32_t v) {
+        cp.Feed(std::array<uint8_t,5>{0x61,uint8_t(v>>24),uint8_t(v>>16),uint8_t(v>>8),uint8_t(v)});
+    };
+    // Pause menu: isolate R/G/B in three registers, sum them and modulate
+    // by white. Choose blue/red/green constants so missed swaps are visible.
+    bp(0x00001812); bp(0x41000018);
+    bp(0x283C03C0); bp(0x293803C0); bp(0x2A380380); bp(0x2B000049);
+    bp(0x89600C03); bp(0x95000008);
+    cp.Feed(std::array<uint8_t,9>{0x10,0,0,0x10,0x0C,255,255,255,255});
+    bp(0xE18000FF); bp(0xE28000FF); bp(0xE58FF000);
+    bp(0xF60340C4); bp(0xF70000EE); // K0, K1, K2 and RGBA
+    bp(0xF8000000); bp(0xF900000C); // RRRA
+    bp(0xFA000005); bp(0xFB00000D); // GGGA
+    bp(0xFC00000A); bp(0xFD00000E); // BBBA
+    bp(0xC040FE8F); bp(0xC1005CF4);
+    bp(0xC280FE8F); bp(0xC300FF88);
+    bp(0xC4C0FE8F); bp(0xC500FF8C);
+    bp(0xC600FC2F); bp(0xC700FF80);
+    bp(0xC800FC40); bp(0xC900FF80);
+    bp(0xCA00FC60); bp(0xCB00FF80);
+    bp(0xCC08FA0F); bp(0xCD08F670);
+    cp.Feed(quad);
+    const auto menu = renderer.ReadRgba8();
+    Check(menu[0] == 48 && menu[1] == 96 && menu[2] == 16 && menu[3] == 128,
+          "Pause menu TEV swap tables or shared constant selectors");
+
+    // Change only table 0 between draws. A zero map (RRRR) is valid and
+    // must end the previous batch. Use a separate raster table for alpha.
+    bp(0x00000011); bp(0x28000040);
+    bp(0xC008FFF8); bp(0xC108FFD2);
+    cp.Feed(std::array<uint8_t,9>{0x10,0,0,0x10,0x0C,11,22,33,44});
+    bp(0xFB000009); // GGGB
+    cp.Feed(quad);
+    bp(0xFE00000F); bp(0xF6000000);
+    bp(0xFE00000F); bp(0xF7000000);
+    cp.Feed(quad);
+    const auto swapped = renderer.ReadRgba8();
+    Check(swapped[0] == 16 && swapped[1] == 16 && swapped[2] == 16 && swapped[3] == 33,
+          "TEV table update or independent raster alpha swap");
+
+    bp(0xFC000006); bp(0xFD000003); // BGAR
+    bp(0xC008FFFA); bp(0xC108FFCB); // Raster RGB from table 3, texture alpha from table 2.
+    cp.Feed(quad);
+    const auto mixed = renderer.ReadRgba8();
+    Check(mixed[0] == 33 && mixed[1] == 22 && mixed[2] == 44 && mixed[3] == 96,
+          "TEV raster color and texture alpha swap");
+    renderer.Clear({0,0,0,1});
+}
+
 void TestDisplay() {
     D3D11Renderer renderer(16, 16, Adapter::Warp);
     std::array<uint8_t,64> texture{};
@@ -203,6 +262,7 @@ void TestDisplay() {
     const std::vector<uint8_t> quad(stream.begin()+drawStart,stream.end());
     TestTextureEviction(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
     TestDeferredCopies(std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
+    TestTevSwaps(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
     bp(0x4A003C0F); bp(0x4B000010); bp(0x4D000001); bp(0x4E000100); bp(0x52004803);
     cp.Feed(stream);
     Check(copies == 1 && token && finish && cp.Stats().draws == 1, "PE events or quad count");

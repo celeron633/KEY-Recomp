@@ -40,6 +40,7 @@ cbuffer Tev : register(b0) {
     float4 konst[8];
     uint4 stages[8];
     uint alphaTest;
+    uint swapTables;
 };
 bool CompareAlpha(uint a, uint refValue, uint func) {
     switch (func) {
@@ -63,6 +64,11 @@ bool PassesAlphaTest(float alpha) {
     case 2: return first != second;
     default: return first == second;
     }
+}
+float4 SwapChannels(float4 value, uint table) {
+    uint map = (swapTables >> (8 * table)) & 255;
+    [branch] if (map == 0xE4) return value;
+    return float4(value[map & 3], value[(map >> 2) & 3], value[(map >> 4) & 3], value[map >> 6]);
 }
 float3 Color(uint sel, float4 r[4], float4 tex, float4 ras, float4 k) {
     if (sel < 8) {
@@ -94,6 +100,8 @@ float TevScale(uint op) {
 }
 float4 Combine(uint4 op, float4 k, float4 r[4], float4 tex, float4 ras) {
     uint c = op.x, a = op.y;
+    tex = SwapChannels(tex, (a >> 2) & 3);
+    ras = SwapChannels(ras, a & 3);
     float4 src = Input(c>>12, a>>13, r, tex, ras, k);
     float4 dst = Input(c>>8, a>>10, r, tex, ras, k);
     float4 weight = Input(c>>4, a>>7, r, tex, ras, k);

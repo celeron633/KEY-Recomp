@@ -79,6 +79,11 @@ std::shared_ptr<GpuTexture> Display::Texture(unsigned slot) {
 Display::Display(D3D11Renderer& renderer, Callbacks callbacks)
     : renderer_(renderer), callbacks_(std::move(callbacks)) {
     bp_[0xFE] = 0xFFFFFF;
+    // Preserve RGBA for streams that don't initialize the TEV swap tables.
+    for (unsigned i=0; i<4; ++i) {
+        bp_[0xF6+2*i] = 0x4;
+        bp_[0xF7+2*i] = 0xE;
+    }
     renderer_.Clear({0,0,0,1});
 }
 

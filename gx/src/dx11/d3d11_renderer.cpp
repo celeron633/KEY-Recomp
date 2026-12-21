@@ -33,7 +33,8 @@ ComPtr<ID3DBlob> Compile(const char* entry, const char* profile, const char* sta
 
 constexpr UINT DirectStride = 12;
 static_assert(MaxTevStages == 8 && sizeof(ScreenVertex) == 112);
-static_assert(offsetof(TevParameters, alphaTest) == 320 && sizeof(TevParameters) == 336);
+static_assert(offsetof(TevParameters, alphaTest) == 320 && offsetof(TevParameters, swapTables) == 324 &&
+              sizeof(TevParameters) == 336);
 }
 
 struct GpuTexture {
@@ -230,7 +231,7 @@ struct D3D11Renderer::Impl {
 
     bool Matches(const GxDrawState& state) const {
         // Compare float bit patterns and exclude the constant buffer's tail padding.
-        constexpr auto bytes = offsetof(TevParameters, alphaTest) + sizeof(uint32_t);
+        constexpr auto bytes = offsetof(TevParameters, swapTables) + sizeof(uint32_t);
         return state.cull == batchState.cull && state.blend == batchState.blend &&
                state.depth == batchState.depth && state.images == batchState.images &&
                state.modes == batchState.modes && !std::memcmp(&state.tev, &batchState.tev, bytes);

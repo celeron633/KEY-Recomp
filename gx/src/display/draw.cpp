@@ -147,10 +147,16 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
     if (stages > MaxTevStages || generators > 8)
         throw std::runtime_error(std::format("Unsupported GX pipeline: {} stages, {} generators", stages, generators));
     std::array<std::shared_ptr<GpuTexture>,8> bound{};
-    for (unsigned i=0; i<4; ++i) state.tev.registers[i] = Register(tev_.data()+2*i);
+    state.tev.swapTables = 0;
+    for (unsigned i=0; i<4; ++i) {
+        state.tev.registers[i] = Register(tev_.data()+2*i);
+        // KSEL pairs share their low nibbles with the RG and BA selectors.
+        const auto rg = bp_[0xF6+2*i] & 15, ba = bp_[0xF7+2*i] & 15;
+        state.tev.swapTables |= (rg | (ba << 4)) << (8*i);
+    }
     for (unsigned i=0; i<stages; ++i) {
         const auto c = bp_[0xC0 + 2*i], a = bp_[0xC1 + 2*i];
-        if (((c | a) & 0x070000) || (a & 15))
+        if ((c | a) & 0x070000)
             throw std::runtime_error(std::format("Unsupported TEV arithmetic {:06X}/{:06X}",c,a));
         const auto order = (bp_[0x28+i/2] >> (12*(i%2))) & 0xFFF;
         const auto map = order & 7, coord = (order >> 3) & 7;
