@@ -398,6 +398,7 @@ public sealed partial class CxxLinearCodeGenerator
         var allowStackQuads = !resumableBody && !needsInstructionContinuationLabels && linkedAddressRemap is null;
         var allowStackFprs = allowStackQuads && !emitStateFreeLeafVariant;
         var stackRanges = guestRangeResolves.Length != 0 ? FindStackRanges(func, allowStackQuads, allowStackFprs) : null;
+        var unsafeBorrows = guestRangeResolves.Length != 0 ? GuestMemoryRangeLowering.UnsafeBorrows(func) : null;
         // The complete function body is produced by this local function so it
         // can be emitted more than once with a different residency mode. The
         // inputs above are all deterministic and immutable from here on, so two
@@ -573,6 +574,9 @@ public sealed partial class CxxLinearCodeGenerator
                             continue;
                         }
 
+                        if (block.Instructions[i] is IrResolveGuestMemoryRange range &&
+                            unsafeBorrows!.Contains(range.Destination))
+                            continue; // The pointer local is initialized to nullptr.
                         var localFallthroughLr = TryGetLocalFallthroughLr(block.Instructions, i, nonReturningCallTargets, lrContinuationCallTargets);
                         // State-free bodies are cloned after register caching and lose their
                         // direct-call fallbacks, so this initial emission (which must stay a

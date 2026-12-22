@@ -13,7 +13,7 @@ Checked 代码基线为 `dfc4587`，使用 [1 MiB 软件页表](../architecture/
 | 已证明为 RAM 的写入 | Fastmem 的 `FlatWriteRam*` 查页权限后直写 | 复测挂起写回和范围访问 | 2、3 |
 | GPU 显示复制跳过 RAM 写回 | 两版均已验证快照覆盖和按需写回 | 继续使用软件检查，观察跨场景写回 | 3 |
 | GX FIFO 直接调用 | 已支持六个写入符号，部分调用可直达 | 两个构建共享写管道，按实际调用热点扩大覆盖 | 2、5 |
-| 栈范围一次性解析 | 生成了调用，Checked 返回空指针 | 优先处理同页栈帧，一次确认可访问范围 | 4 |
+| 栈范围一次性解析 | 已验证完整数据页和 GPR 组 | 继续核对命中率和周期 | 4 |
 | 连续访存共享地址解析 | 普通范围也回退到逐项访问 | 复用翻译器划分的范围，分别验证可读和可写权限 | 4 |
 | 多寄存器批量读写 | 已生成成对操作，依赖范围解析成功 | 先恢复 GPR 成对读写，再验证 FPR 和成对单精度操作 | 4 |
 | MOVBE 大端访存 | 当前构建未要求 MOVBE | 单独编译指令集变体，保留兼容基线 | 5 |
@@ -52,7 +52,7 @@ Checked 代码基线为 `dfc4587`，使用 [1 MiB 软件页表](../architecture/
 
 本阶段可在阶段 1 后并行推进。保留未优化基线，分别测量每项收益。
 
-1. **栈范围。** 在 [memory_access.h](../../third_party/wiicompiled/runtime/include/guest_abi/memory_access.h) 中让 `ResolveStackRangeHost` 对有效的同页栈帧返回短期指针。先核对读写权限、范围和挂起写回，无法证明时维持逐项回退。
+- [x] **栈范围。** 在 [memory_access.h](../../third_party/wiicompiled/runtime/include/guest_abi/memory_access.h) 中让 `ResolveStackRangeHost` 对有效的同页栈帧返回短期指针。先核对读写权限、范围和挂起写回，无法证明时维持逐项回退。
 2. **普通范围。** 接好 `ResolveRangeHost` 的读写需求。复用 [GuestMemoryRangeLowering](../../third_party/wiicompiled/translator/src/Translator.Core/CodeGen/GuestMemoryRangeLowering.cs) 的分组和失效边界。不得跨可能执行客机代码、触发 GPU 写入、切换线程或重置 RAM 的边界保留指针。解析失败本身不得触发 MMIO 或提前写回。
 3. **批量读写。** 检查成对 GPR 保存和恢复、浮点负零、NaN 位型与大端字节序。扩充 [CPU 测试](../../runtime/tests/cpu_test.cpp) 中的范围回退用例，同时覆盖成功和失败。
 

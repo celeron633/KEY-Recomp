@@ -186,6 +186,8 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 
 [整页保护实验](../perf/09-copy-pages.md)由 `runtime_copy_bench` 单独运行。它逐项核对边缘未命中、整页与部分页命中、保护异常、写回次数、三个别名读写结果和未覆盖字节。运行时间不作为 CTest 阈值。
 
+[翻译样本](../../runtime/tests/translation/Program.cs)还会检查每组八个 GPR 仅有一次栈解析，并拒绝跨另一基址存储的借用。`runtime.startup` 验证未对齐保存和恢复、跨页与挂起写回的逐项回退，比较三个别名下的实际字节。
+
 ## 启动内存验证
 
 在仓库根目录运行 `ctest --preset release -R '^runtime\.boot_memory$'`。[测试](../../runtime/tests/boot_memory_test.cpp)在内存中构造 DOL、盘头、BI2、FST、TMD 和 apploader。只使用[已核对的地址和长度](../architecture/rk5e01.md#mem1-的装载顺序)，不读取游戏文件或调用 DOL 入口。

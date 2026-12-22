@@ -15,6 +15,45 @@ namespace Translator.Core.CodeGen;
 /// </summary>
 public static class GuestMemoryRangeLowering
 {
+    // KEY can submit a synchronous GPU copy on a plain store to the gather
+    // pipe. The upstream call/SSA proof alone cannot exclude that side effect.
+    // Keep the original resolved fallback instructions, but leave their host
+    // pointer null if any consumer escapes this block or crosses another write.
+    internal static HashSet<string> UnsafeBorrows(IrFunction function)
+    {
+        var rejected = new HashSet<string>(StringComparer.Ordinal);
+        var live = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var block in function.Blocks)
+        {
+            live.Clear();
+            foreach (var instruction in block.Instructions)
+            {
+                if (instruction is IrResolveGuestMemoryRange resolve)
+                {
+                    live.Add(resolve.Destination);
+                    continue;
+                }
+                var range = instruction switch
+                {
+                    IrResolvedLoad r => r.Range, IrResolvedStore r => r.Range,
+                    IrResolvedLoadPair r => r.Range, IrResolvedStorePair r => r.Range,
+                    IrResolvedPsqLoad r => r.Range, IrResolvedPsqStore r => r.Range,
+                    _ => null
+                };
+                bool valid = range is not null && live.Contains(range);
+                if (range is not null && !valid) rejected.Add(range);
+                if (instruction is IrStore or IrCall or IrIndirectCall or
+                    IrResolvedStore or IrResolvedStorePair or IrResolvedPsqStore)
+                {
+                    live.Clear();
+                    // A store through the very same successful proof is RAM.
+                    if (valid) live.Add(range!);
+                }
+            }
+        }
+        return rejected;
+    }
+
     private const int MaxRangeLength = 4096;
 
     // Hardware register window (gather pipe, CP/PE/PI registers, EFB aperture below 0xCE000000).

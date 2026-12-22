@@ -181,6 +181,9 @@ struct FrameLog {
     MatrixStats matrices{};
     WritebackStats writebacks{};
     uint64_t lastCycles{}, lastCpu{};
+#ifdef WIICOMPILED_RANGE_PROFILE
+    MemoryInline::RangeCounts stackRanges{}, dataRanges{};
+#endif
     key::gx::RendererStats renderer{};
     uint64_t lastReads = 0;
     bool detailed = false;
@@ -207,6 +210,9 @@ struct FrameLog {
         file << "xfb,interval_us,display_copy_us,texture_copy_us,texture_copies,draws,vertices,bursts"
                 ",idle_us,max_wait_us,disc_reads,matrices,matrix_fallback,dx_draws,uploads,upload_bytes"
                 ",writebacks,writeback_us,full_hits,edge_hits,edge_misses,coarse_misses,thread_cycles,cpu_100ns";
+#ifdef WIICOMPILED_RANGE_PROFILE
+        file << ",stack_tries,stack_hits,range_tries,range_hits";
+#endif
         if (detailed) file << ",gx_us,max_burst_us,max_gap_us";
         file << '\n';
     }
@@ -238,6 +244,12 @@ struct FrameLog {
                  << ',' << writes.fullHits-writebacks.fullHits << ',' << writes.edgeHits-writebacks.edgeHits
                  << ',' << writes.edgeMisses-writebacks.edgeMisses << ',' << writes.coarseMisses-writebacks.coarseMisses
                  << ',' << cycles-lastCycles << ',' << cpu-lastCpu;
+#ifdef WIICOMPILED_RANGE_PROFILE
+            file << ',' << MemoryInline::g_stackRanges.tries-stackRanges.tries
+                 << ',' << MemoryInline::g_stackRanges.hits-stackRanges.hits
+                 << ',' << MemoryInline::g_dataRanges.tries-dataRanges.tries
+                 << ',' << MemoryInline::g_dataRanges.hits-dataRanges.hits;
+#endif
             if (detailed) {
                 const auto us = [](auto d) { return std::chrono::duration_cast<std::chrono::microseconds>(d).count(); };
                 file << ',' << us(gx) << ',' << us(longestBurst) << ',' << us(longestGap);
@@ -253,6 +265,10 @@ struct FrameLog {
         writebacks = writes;
         lastCycles = cycles;
         lastCpu = cpu;
+#ifdef WIICOMPILED_RANGE_PROFILE
+        stackRanges = MemoryInline::g_stackRanges;
+        dataRanges = MemoryInline::g_dataRanges;
+#endif
         renderer = gpu;
         last = now;
         lastBursts = bursts;

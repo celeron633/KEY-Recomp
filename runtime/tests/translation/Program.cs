@@ -9,7 +9,8 @@ using Translator.Core.Translation;
 // or the BP failure flag (flush). Each function occupies one 256-byte slot.
 const uint Draw = 0x80001000, Vertices = Draw + 0x100, Flush = Draw + 0x200;
 const uint Startup = Draw + 0x300, TimeBase = Draw + 0x400, Quantize = Draw + 0x500;
-var code = new byte[0x600];
+const uint Stack = Draw + 0x600, Interleaved = Draw + 0x700;
+var code = new byte[0x800];
 void Emit(uint address, params uint[] words)
 {
     if (words.Length > 64) throw new InvalidDataException("Guest slot overflow");
@@ -70,19 +71,40 @@ Emit(Quantize,
     0xE041A000, 0xF041A008,             // psq_l/st f2,0/8(r1),1,2
     0x4E800020);
 
+Emit(Stack,
+    0x93010000, 0x93210004, 0x93410008, 0x9361000C, // save r24..27
+    0x93810010, 0x93A10014, 0x93C10018, 0x93E1001C, // save r28..31
+    0x83010020, 0x83210024, 0x83410028, 0x8361002C, // restore from a separate slot
+    0x83810030, 0x83A10034, 0x83C10038, 0x83E1003C,
+    0x7F83E378, 0x4E800020);                       // mr r3,r28; blr
+
+// Even a single intervening stw through r5 may submit FIFO work.
+Emit(Interleaved,
+    0x90640000, 0x90640004, 0x90640008, 0x9064000C,
+    0x90650000,
+    0x90640010, 0x90640014, 0x90640018, 0x9064001C,
+    0x4E800020);
+
 var root = Directory.CreateDirectory(args.Single()).FullName;
 var functions = Directory.CreateDirectory(Path.Combine(root, "functions")).FullName;
 var native = Directory.CreateDirectory(Path.Combine(root, "native")).FullName;
 var range = AddressRange.FromStartAndSize(Draw, (uint)code.Length);
 var image = new ProgramImage(code, range, range, default, ChecksumUtilities.Sha256Hex(code), Draw);
 var translator = new FunctionTranslator(image);
-var entries = new HashSet<uint> { Draw, Vertices, Flush, Startup, TimeBase, Quantize };
+var entries = new HashSet<uint> { Draw, Vertices, Flush, Startup, TimeBase, Quantize, Stack, Interleaved };
 var options = new TranslationOptions(KnownFunctionEntryPoints: entries, EnableLeafInlining: false);
 var metadata = new List<BaseTranslationFunctionMetadata>();
 int unsupported = 0;
 foreach (uint entry in entries)
 {
     var result = translator.Translate(entry, options);
+    if (entry == Stack && (!result.CxxCode.Contains("WriteStackGprs<8>") ||
+                           !result.CxxCode.Contains("ReadStackGprs<8>") ||
+                           result.CxxCode.Split("ResolveStackRangeHost").Length != 3))
+        throw new InvalidDataException("Expected one stack resolution for each eight-register group");
+    if (entry == Interleaved && (result.CxxCode.Contains("ResolveRangeHost") ||
+                                 !result.CxxCode.Contains("WriteResolvedPair32")))
+        throw new InvalidDataException("RAM pointer survived a potential FIFO write");
     unsupported += result.Metrics.UnsupportedInstructionCount;
     var path = Path.Combine(functions, $"{entry:X8}.cpp");
     File.WriteAllText(path, result.CxxCode);

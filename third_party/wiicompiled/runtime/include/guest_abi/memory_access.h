@@ -284,6 +284,38 @@ MKW_MEMORY_FORCE_INLINE bool TryGetWritablePointerFast(
     return true;
 }
 
+#if defined(WIICOMPILED_RANGE_PROFILE)
+struct RangeCounts {
+    uint64_t tries{}, hits{};
+    uint8_t* Record(uint8_t* ptr) {
+        ++tries;
+        hits += ptr != nullptr;
+        return ptr;
+    }
+};
+inline RangeCounts g_stackRanges, g_dataRanges;
+#endif
+
+#if defined(WIICOMPILED_STACK_RANGES)
+// KEY borrows only fully classified pages. Never flush a snapshot or touch
+// MMIO speculatively. A miss leaves the original guest access order intact.
+MKW_MEMORY_FORCE_INLINE uint8_t* BorrowPage(uint32_t address, uint32_t length,
+                                           bool read, bool write) {
+    if (!length || length > kPageSize || (address & kPageMask) > kPageSize - length ||
+        (!read && !write)) return nullptr;
+    const auto page = address >> kPageShift;
+#if defined(WIICOMPILED_FASTMEM)
+    const uint8_t permissions = (read ? kDirectRead : 0) | (write ? kDirectWrite : 0);
+    if ((g_directAccess[page] & permissions) != permissions) return nullptr;
+    return reinterpret_cast<uint8_t*>(GuestFlat::kFixedFlatGuestBase + address);
+#else
+    const auto bias = write ? g_fullWritablePageBias[page] : g_fullReadablePageBias[page];
+    if (!bias || (read && write && !g_fullReadablePageBias[page])) return nullptr;
+    return reinterpret_cast<uint8_t*>(bias - 1 + address);
+#endif
+}
+#endif
+
 // Flat form: guest_flat_memory.h's page protections already answer mapped/non-deferred/non-executable, so resolving is pure address arithmetic.
 // Two checks stay inline: a wrapped guest address can't survive 64-bit `host + rangeOffset`, and an MMIO write's value isn't recoverable from a
 // fault record, so a write touching that window must resolve null and fall back to Memory::Write*. Checking both range endpoints is a complete
@@ -313,11 +345,20 @@ MKW_MEMORY_FORCE_INLINE uint8_t* ResolveRangeHost(uint32_t base, int32_t minOffs
 MKW_MEMORY_FORCE_INLINE uint8_t* ResolveStackRangeHost(uint32_t address, uint32_t length) {
     constexpr uint32_t window = GuestFlat::kFlatMaxDisplacement - GuestFlat::kFlatMinDisplacement + 1;
     static_assert(!GuestFlat::kFlatFoldsDisplacement || window <= GuestFlat::kFlatWrapGuardSize);
+#if defined(WIICOMPILED_STACK_RANGES)
+    auto* ptr = length <= window ? BorrowPage(address, length, true, true) : nullptr;
+#if defined(WIICOMPILED_RANGE_PROFILE)
+    return g_stackRanges.Record(ptr);
+#else
+    return ptr;
+#endif
+#else
     if (GuestFlat::RequiresCheckedAccess() || length == 0 || length > window) return nullptr;
     if constexpr (!GuestFlat::kFlatFoldsDisplacement) {
         if (address > UINT32_MAX - (length - 1)) return nullptr;
     }
     return MKW_FLAT_GUEST_BASE + address;
+#endif
 }
 
 // Guest-address byte order. Distinct from isa/big_endian.h, which is the

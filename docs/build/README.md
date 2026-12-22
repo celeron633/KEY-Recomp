@@ -47,6 +47,8 @@ cmake --workflow --preset game-fastmem
 
 Fastmem 需要 Windows 10 1803 或更高版本，启动时必须能从 16 TiB 处预留连续 4 GiB 虚拟地址空间。若系统不支持或地址已占用，使用 `build/rk5/key_recomp.exe`。两种构建都支持 `--sync-copies`。
 
+范围访存由 `KEY_MEMORY_RANGES` 控制，`OFF` 强制逐项回退，`STACK` 只启用栈范围。附加 `-DKEY_RANGE_PROFILE=ON` 会在翻译代码中加入命中计数，配合 `--frame-log` 查看。配置值保存在各自构建目录的缓存内。比较时要用相同计数设置。
+
 ## 本地游戏构建
 
 `game` 预设面向 Windows 10 及以上的 x64 主机，使用硬件 D3D11 设备。首次配置会从 GitHub 下载 [SDL 3.4.10](../../runtime/game/input/CMakeLists.txt)、[Dear ImGui 1.92.5 和 nlohmann/json 3.12.0](../../runtime/game/osd/CMakeLists.txt)，核对 SHA-256 后静态构建，无需另放 SDL3.dll。`verify` 预设无需下载这些依赖。游戏构建使用本地解包数据和仓库随附的映射。

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "guest_abi/guest_abi.h"
 #include "runtime/cpu.h"
+#include "runtime/memory.h"
 #include <bit>
 #include <iostream>
 #include <stdexcept>
@@ -125,6 +126,48 @@ void TestTimeBase() {
     Check(PPC_ReadTimeBase() >= before, "Time base went backwards");
 }
 
+void TestStackRanges() {
+    using namespace key::runtime;
+    using namespace MemoryInline;
+    Memory::Init(3*kPageSize);
+    EnableDolDataWrites(0x80000400);
+    constexpr auto base = 0x80000000 + kPageSize;
+    Check(!ResolveStackRangeHost(base, 0) && !ResolveStackRangeHost(base, 65537) &&
+          !ResolveStackRangeHost(base-1, 2) && !ResolveStackRangeHost(0x80000000, 4) &&
+          !ResolveStackRangeHost(UINT32_MAX-1, 4) && !ResolveStackRangeHost(0xCC008000, 4),
+          "Stack range exceeded its permissions or displacement window");
+    for (const auto sp : {base + 1, base + kPageSize - 17}) {
+        CpuContext cpu{};
+        cpu.gpr[1] = sp;
+        for (unsigned i = 0; i < 8; ++i) {
+            cpu.gpr[24+i] = 0x10203040 + i;
+            Memory::Write32(sp+32+4*i, 0xFFEEDD00+i);
+        }
+        auto* frame = ResolveStackRangeHost(sp, 32);
+#ifdef WIICOMPILED_STACK_RANGES
+        Check(bool(frame) == (sp == base+1), "Stack resolution hit or miss");
+#else
+        Check(!frame, "Disabled stack path hit");
+#endif
+        InvokeDirectCpu<0x80001600>(&cpu);
+        Check(cpu.gpr[3] == 0xFFEEDD04, "Restored stack value not used");
+        for (unsigned i = 0; i < 8; ++i)
+            Check(Memory::Read32((sp & 0x3FFFFFFF)+4*i) == 0x10203040+i &&
+                  cpu.gpr[24+i] == 0xFFEEDD00+i, "Stack GPR order");
+    }
+    CpuContext cpu{};
+    cpu.gpr[1] = base + 3;
+    unsigned calls = 0;
+    DeferRamWrite(kPageSize, 128, [&](std::span<uint8_t> dst) {
+        ++calls;
+        std::ranges::fill(dst, 0xAC);
+    });
+    Check(!ResolveStackRangeHost(cpu.gpr[1], 64) && !calls, "Speculative stack writeback");
+    InvokeDirectCpu<0x80001600>(&cpu);
+    Check(calls == 1 && cpu.gpr[3] == 0xACACACAC && Memory::Read32(base+3) == 0,
+          "Stack fallback did not materialize before the first store");
+}
+
 void TestStackFprs() {
     // Exercise the same SSSE3 stack shuffles used by grouped stfd/psq_st saves.
     auto* stack = Memory::GetPointer(0, 32);
@@ -204,6 +247,7 @@ int main() {
         TestStackFprs();
         TestQuantization();
         TestTrap();
+        TestStackRanges();
         Memory::Reset();
         std::cout << "Synthetic PPC startup passed\n";
     } catch (const std::exception& e) {

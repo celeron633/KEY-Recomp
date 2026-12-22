@@ -4,6 +4,10 @@
 
 归档保留 CSV 的原始数值、表头和行序。完整帧日志从 XFB 2 开始，因为首帧没有前一个显示间隔。节选保留原帧号。早期版本只记录前八列，缺失的计数不能按零处理。以下采样区间均含首尾，按 `xfb` 列筛选。
 
+## 范围访存
+
+[栈与批量访存](10-guest-ranges.md)沿用阶段 3 的延迟复制对照。各表为 S+526～S+1125 的 600 行帧日志。[Checked 仅栈组](data/fastmem/pages-checked-stack.csv) 的 S 为 522。
+
 ## 整页与边缘页
 
 [阶段 3 测量](09-copy-pages.md)的 [Checked](data/fastmem/guard-checked.csv) 和 [Fastmem](data/fastmem/guard-fast.csv) 合成表按策略、页位置和访问方向分组。每行合计 600 轮。`setup_ns` 含快照登记或同步填充，`adjacent_ns` 为副本外的连续写入，`access_ns` 含触发读写及解除保护。`protect` 统计保护与解除调用，`read_faults`、`write_faults` 统计接管的读写异常，`edge_misses` 统计无关访问。`writeback_ns` 已含在访问耗时内。
