@@ -94,13 +94,13 @@ void UpdatePages() {
             if (write.address < base || write.end - base > view.sizeBytes) continue;
             const auto first = (view.baseAddress + (write.address - base)) >> kPageShift;
             const auto last = (view.baseAddress + (write.end - 1 - base)) >> kPageShift;
+            const bool straddles = write.address - base >= kPageSize &&
+                                   (write.address & kPageMask) < kMaxFastScalarSize - 1;
+            if (straddles)
+                g_fullPageBias[first-1] = g_fullReadablePageBias[first-1] = g_fullWritablePageBias[first-1] = 0;
 #ifdef WIICOMPILED_FASTMEM
-            // Direct stores as well as loads can straddle a coarse page.
-            const auto start = first - (write.address - base >= kPageSize);
-            std::fill(g_directAccess + start, g_directAccess + last + 1, 0);
+            std::fill(g_directAccess + first - straddles, g_directAccess + last + 1, 0);
 #endif
-            if (write.address - base >= kPageSize)
-                g_fullPageBias[first-1] = g_fullReadablePageBias[first-1] = 0;
             for (auto page = first; page <= last; ++page) {
                 g_pageTable[page] = {};
                 g_fullPageBias[page] = g_fullReadablePageBias[page] = g_fullWritablePageBias[page] = 0;
@@ -113,13 +113,23 @@ void UpdatePages() {
 void FlushWrites() {
     // Preserve FIFO order even for partially overlapping full/half copies.
     const auto start = std::chrono::steady_clock::now();
-    for (const auto& write : ram.pending)
-        write.produce({write.destination, write.end - write.address});
-    ram.writebacks.copies += ram.pending.size();
-    ram.writebacks.elapsedNs += std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::steady_clock::now() - start).count();
-    ram.pending.clear();
-    UpdatePages();
+    auto next = ram.pending.begin();
+    const auto retire = [&] {
+        ram.writebacks.copies += next - ram.pending.begin();
+        ram.writebacks.elapsedNs += std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - start).count();
+        ram.pending.erase(ram.pending.begin(), next);
+        UpdatePages();
+    };
+    try {
+        for (; next != ram.pending.end(); ++next)
+            next->produce({next->destination, next->end - next->address});
+    } catch (...) {
+        // A retry must never replay a completed producer over intervening CPU writes.
+        retire();
+        throw;
+    }
+    retire();
 }
 
 uint8_t* Resolve(uint32_t address, size_t length, bool access = true) {

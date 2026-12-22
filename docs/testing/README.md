@@ -180,7 +180,9 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 
 从根目录分别运行 `cmake --workflow --preset verify` 和 `cmake --workflow --preset verify-fastmem`。两版用同一组合成指令，检查六个别名的非对齐跨页访问和尾部越界。Fastmem 另验证主机视图与固定映射双向可见，预占地址时保留冲突区，第二个别名映射失败后可重新初始化，重置释放空洞和映射。
 
-`runtime.dx11_warp` 通过直接调用配置寄存器、写显示列表并开始绘制，再通过间接调用补齐第二个数据块。回放前释放模拟内存。详细边界见[CPU 与访存](../architecture/cpu.md)。
+`runtime.dx11_warp` 通过直接调用配置寄存器、写显示列表并开始绘制，再通过间接调用补齐第二个数据块。回放前释放模拟内存。另用同一组 BP 命令先后复制红色、绿色 XFB 和绿色纹理，核对同步与延迟路径的 2,048 字节 RAM、清屏颜色、令牌与完成通知。延迟路径只写回两份有效副本。
+
+`runtime.cpu` 还在距挂起副本末端 32 字节处写入 364 次，必须保持零次提前写回。页内偏移 6 和 7 分别验证跨页访问的拦截与放行。生产者失败后重试须保留已完成区间的 CPU 修改和后续重叠写入顺序。详细边界见[CPU 与访存](../architecture/cpu.md)。
 
 ## 启动内存验证
 

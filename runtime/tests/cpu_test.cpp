@@ -267,6 +267,59 @@ void TestDeferredRam() {
     Throws<Memory::AccessViolation>([]{ Memory::Read64(63); }, "Unmapped");
 }
 
+void TestDeferredEdges() {
+    using namespace MemoryInline;
+    using namespace key::runtime;
+    constexpr auto p = kPageSize;
+    constexpr auto boundary = Memory::kMem2PhysicalBase + p;
+    constexpr auto cached = Memory::kMem2CachedBase + p;
+    constexpr auto uncached = Memory::kMem2UncachedBase + p;
+    Memory::Init(RamConfig(0, 3*p));
+    EnableDolDataWrites(0x80000400);
+    unsigned calls = 0;
+    auto snapshot = [&](std::span<uint8_t> dst) {
+        ++calls;
+        std::ranges::fill(dst, 0x55);
+    };
+    // An eight-byte scalar starting on the preceding page can touch offsets
+    // 0..6. A copy beginning at offset 7 leaves that entire page usable.
+    DeferRamWrite(boundary+7, 256, snapshot);
+    Check(g_fullReadablePageBias[(cached-1) >> kPageShift] &&
+          g_fullWritablePageBias[(uncached-1) >> kPageShift], "Overblocked preceding page");
+    Memory::Write64(cached-1, 0x0102030405060708);
+    constexpr auto controller = cached + 7 + 256 + 32;
+    for (uint32_t i = 0; i < 364; ++i)
+        FlatWriteRam32D<4>(controller - 4 + (i % 256) * 4, i);
+    Check(!ResolveRangeHost(cached, 7, 16, true, true) && !ResolveStackRangeHost(uncached+7, 16) &&
+          FlatRead32(controller) == 256 && !calls && !DeferredWriteStats().copies,
+          "Adjacent writes or speculative resolution flushed the snapshot");
+    Check(FlatRead32(uncached+6) == 0x08555555 && calls == 1, "Missing aliased readback");
+
+    DeferRamWrite(boundary+6, 256, snapshot);
+    uint8_t* pointer{};
+    Check(!TryGetWritablePointerFast(uncached-1, 8, pointer) && !GetPointerFast(cached-1, 8),
+          "Straddling pointer bypassed a pending copy");
+    FlatWriteRamFloat64(uncached-1, -0.0);
+    Check(calls == 2 && Memory::Read64(cached-1) == 0x8000000000000000ull &&
+          FlatRead8(cached+7) == 0x55, "Cross-page store lost the snapshot tail");
+
+    DeferRamWrite(boundary-32, 32, snapshot);
+    unsigned attempts = 0;
+    DeferRamWrite(boundary, 32, [&](std::span<uint8_t> dst) {
+        if (++attempts == 1) throw std::runtime_error("Synthetic snapshot failure");
+        std::ranges::fill(dst, 0x33);
+    });
+    DeferRamWrite(boundary+16, 32, snapshot);
+    Throws<std::runtime_error>([&] { FlatRead32(cached+32); }, "Synthetic snapshot failure");
+    Check(calls == 3 && DeferredWriteStats().copies == 3 && !GetPointerFast(uncached, 1),
+          "Failed producer released the wrong pages");
+    FlatWriteRam8(cached-1, 0xAA);
+    Check(attempts == 1 && FlatRead32(uncached+14) == 0x33335555 && attempts == 2 &&
+          FlatRead8(boundary-1) == 0xAA && calls == 4 && DeferredWriteStats().copies == 5,
+          "Writeback retry replayed completed work or changed FIFO order");
+    Memory::Reset();
+}
+
 void TestDevices() {
     constexpr uint32_t cp = 0xCC000000, pe = 0xCC001000, pi = 0xCC00300C, pipe = 0xCC008000;
     auto& fifo = key::runtime::GraphicsFifo();
@@ -317,6 +370,7 @@ int main() {
         TestRam();
         TestCpu();
         TestDeferredRam();
+        TestDeferredEdges();
         TestDevices();
 #ifdef WIICOMPILED_FASTMEM
         std::cout << "Wii memory backend: Fastmem\n";

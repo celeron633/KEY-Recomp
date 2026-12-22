@@ -3,6 +3,7 @@
 #include "guest_abi/guest_abi.h"
 #include "runtime/memory.h"
 #include "gx/d3d11_renderer.h"
+#include "gx/display.h"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -52,6 +53,66 @@ void Check(bool ok, const char* reason) {
 }
 
 constexpr unsigned width = 65, height = 63;
+
+std::vector<uint8_t> ReplayCopies(key::gx::D3D11Renderer& renderer, bool deferred) {
+    using namespace key::runtime;
+    using namespace key::gx;
+    Memory::Init(RamConfig(0, 2 * MemoryInline::kPageSize));
+    EnableDolDataWrites(0x80000400);
+    constexpr uint32_t xfb = Memory::kMem2PhysicalBase + 0x1000;
+    constexpr uint32_t texture = xfb + 0x400;
+    std::string events;
+    Display::Callbacks callbacks{
+        .copy = [&](const XfbCopy& copy, auto pixels) {
+            Check(copy.address == xfb && copy.bytes == 512 && pixels.empty() == deferred, "XFB path");
+            if (!deferred)
+                std::ranges::copy(EncodeLinearXfb(copy, pixels), Memory::GetPointer(xfb, 512));
+            events += 'X';
+        },
+        .token = [&](uint16_t token, bool irq) {
+            Check(token == 0x1234 && irq, "Wrong copy token");
+            events += 'T';
+        },
+        .finish = [&] { events += 'F'; },
+        .textureDestination = [](uint32_t at, uint32_t bytes) -> std::span<uint8_t> {
+            return {Memory::GetPointer(at, bytes), bytes};
+        }
+    };
+    if (deferred) {
+        callbacks.defer = [&](uint32_t at, uint32_t bytes, bool display, Display::Writeback produce) {
+            Check(display ? at == xfb && bytes == 512 : at == texture && bytes == 1024, "Copy type");
+            DeferRamWrite(at, bytes, std::move(produce));
+            return true;
+        };
+    }
+    Display display(renderer, std::move(callbacks));
+    CommandProcessor cp({}, [&](auto packet, const auto& layout) { display.Submit(packet, layout); });
+    auto bp = [&](uint8_t reg, uint32_t v) {
+        cp.Feed(std::array<uint8_t,5>{0x61, reg, uint8_t(v>>16), uint8_t(v>>8), uint8_t(v)});
+    };
+    bp(0x4A, 0x3C0F); bp(0x4B, xfb >> 5); bp(0x4D, 1); bp(0x4E, 256);
+    renderer.Clear({1,0,0,1});
+    bp(0x52, 0x4003);
+    // Replace red before any CPU read. Save green to texture and XFB, then clear blue.
+    renderer.Clear({0,1,0,1});
+    bp(0x4B, texture >> 5); bp(0x4D, 8); bp(0x52, 0x10063);
+    bp(0x48, 0x1234);
+    bp(0x4B, xfb >> 5); bp(0x4D, 1); bp(0x4F, 0xFF00); bp(0x50, 0xFF);
+    bp(0x52, 0x4803); bp(0x45, 2);
+    const auto clear = renderer.ReadRgba8();
+    const auto frame = display.TakeLastFrame();
+    Check(events == "XTXF" && clear.size() == 1024 && frame.size() == 1024 &&
+          clear[2] == 255 && clear[1] == 0 && frame[1] == 255 && frame[2] == 0,
+          "XFB, PE notifications or clear order");
+    Check(!DeferredWriteStats().copies, "Snapshot materialized before RAM access");
+    const auto expected = EncodeLinearXfb({xfb,16,16,32,512}, frame);
+    const auto* data = ResolveGuestRam(xfb | 0xC0000000, 2048);
+    Check(data && std::ranges::equal(expected, std::span(data, 512)) &&
+          DeferredWriteStats().copies == (deferred ? 2 : 0), "Stale XFB or redundant writeback");
+    std::vector<uint8_t> result(data, data+2048);
+    Memory::Reset();
+    return result;
+}
 
 void DrawTranslated(CpuContext& cpu) {
     // Supply vertex input through the uncached alias. Generated lfs/lwz
@@ -195,6 +256,11 @@ int main(int argc, char** argv) {
             }
         }
         if (compare) std::cout << "Translated PPC matched both reference captures and frames\n";
+        if (!compare && !save && !hardware) {
+            key::gx::D3D11Renderer small(16, 16, key::gx::Adapter::Warp);
+            const auto sync = ReplayCopies(small, false);
+            Check(ReplayCopies(small, true) == sync, "Snapshot and synchronous copy bytes differ");
+        }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

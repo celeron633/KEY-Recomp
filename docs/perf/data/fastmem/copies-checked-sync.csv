@@ -1,0 +1,4 @@
+xfb,interval_us,display_copy_us,texture_copy_us,texture_copies,draws,vertices,bursts,idle_us,max_wait_us,disc_reads,matrices,matrix_fallback,dx_draws,uploads,upload_bytes,writebacks,writeback_us
+1048,17074,2784,3226,2,300,9974,7927,5542,1521,0,65,0,127,2,1536000,0,0
+1049,16261,2859,3331,2,300,9974,7927,4410,1509,0,65,0,127,2,1536000,0,0
+1050,17829,3658,3343,2,300,9998,7942,5047,1508,0,65,0,127,2,1536000,0,0
