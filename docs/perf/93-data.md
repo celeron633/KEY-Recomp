@@ -4,6 +4,19 @@
 
 归档保留 CSV 的原始数值、表头和行序。完整帧日志从 XFB 2 开始，因为首帧没有前一个显示间隔。节选保留原帧号。早期版本只记录前八列，缺失的计数不能按零处理。以下采样区间均含首尾，按 `xfb` 列筛选。
 
+## 按访问范围写回
+
+[草坡交叉复测](12-selective-copies.md)使用[原有帧日志字段](90-frame-log.md)。每轮以达到草坡负载条件的帧 R 为基准，取 R+115～R+394。将同版两份普通日志拼接后按列取平均，比较前后版本。按相对帧号检查绘制量，排除最终截图。
+
+| 按运行顺序 | R | 普通帧日志 |
+| --- | ---: | --- |
+| 旧版 1 | 1916 | [2031～2310](data/selective-copies/before-slope-base-1.csv) |
+| 新版 1 | 1915 | [2030～2309](data/selective-copies/after-slope-base-1.csv) |
+| 新版 2 | 1916 | [2031～2310](data/selective-copies/after-slope-base-2.csv) |
+| 旧版 2 | 1916 | [2031～2310](data/selective-copies/before-slope-base-2.csv) |
+
+另跑新版分项组。[草坡日志](data/selective-copies/after-slope-prof-1.csv)和[写回事件](data/selective-copies/after-slope-prof-1-events.csv)取 2031～2310，R 为 1916。按 `xfb` 关联，核对每帧仅有一条 `texture,overlap`。[水下游动](data/selective-copies/after-dive-prof-1.csv)的加载阶段 5 首帧 S 为 523，取 1049～2418。
+
 ## GX 分项统计
 
 [绘制阶段与写回瓶颈](11-gx-profile.md)按下表截取连续帧。普通组用 `--frame-log`，分项组用 `--gx-profile`。S 为首次进入加载阶段 5 的帧，R 为花园路线达到绘制量与复制次数条件的首帧。
