@@ -4,6 +4,21 @@
 
 归档保留 CSV 的原始数值、表头和行序。完整帧日志从 XFB 2 开始，因为首帧没有前一个显示间隔。节选保留原帧号。早期版本只记录前八列，缺失的计数不能按零处理。以下采样区间均含首尾，按 `xfb` 列筛选。
 
+## 三角扇和三角带索引
+
+[第 14 轮](14-triangle-indices.md)的[数据目录](data/triangle-indices/)保留原始帧日志节选。下表中台阶每份保留 R+115～R+514 共 400 行，对齐时比较前 386 行的 `draws`、`vertices`、`texture_copies`，另核对 `dx_draws`。普通计时和分项计时分别统计。水下两份均取 S+526～S+1895 共 1,370 行。
+
+| 条件 | 旧版 | 新版 |
+| --- | --- | --- |
+| 台阶分项 | [R=1916](data/triangle-indices/before-steps-prof-1.csv) | [R=1915](data/triangle-indices/after-steps-prof-1.csv) |
+| 水下分项 | [S=522](data/triangle-indices/before-dive-prof-1.csv) | [S=522](data/triangle-indices/after-dive-prof-1.csv) |
+| 台阶离屏 | [第 1 轮](data/triangle-indices/before-steps-base-1.csv)、[第 2 轮](data/triangle-indices/before-steps-base-2.csv)、[补测](data/triangle-indices/before-steps-base-3.csv) | [第 1 轮](data/triangle-indices/after-steps-base-1.csv)、[第 2 轮](data/triangle-indices/after-steps-base-2.csv)、[补测](data/triangle-indices/after-steps-base-3.csv) |
+| 台阶窗口 | [第 1 轮](data/triangle-indices/winold-steps-base-1.csv)、[补测](data/triangle-indices/winold-steps-base-2.csv) | [第 1 轮](data/triangle-indices/winnew-steps-base-1.csv) |
+
+分项文件同名的 `-layout.csv` 为布局明细按 `xfb` 汇总的 `expanded` 总数。旧版无索引缓冲，`vertex_bytes` 应等于 `expanded × 112`。新版几何上传量用 `vertex_bytes + index_bytes`，区间内先求和再与全展开字节数相除。
+
+[水下 XFB 3601](data/triangle-indices/replay2.csv) 和 [XFB 4651](data/triangle-indices/replay5.csv) 分别来自第 2、第 5 份[历史抓帧](91-deep-dive-deep.md#当时怎样重复同一段操作)。`run` 为运行顺序，`version` 为旧版或新版，`iteration` 从 1 开始。每轮取第 31～330 次的 `ms` 中位数。
+
 ## 同址纹理合成
 
 [GPU 合成对照](13-gpu-prefix.md)的草坡普通帧日志按有效轮次排列为[旧版 1](data/gpu-prefix/before-1.csv)、[新版 1](data/gpu-prefix/after-1.csv)、[旧版 2](data/gpu-prefix/before-2.csv)、[新版补测](data/gpu-prefix/after-3.csv)。均取 XFB 2031～2310 共 280 行，同版两组拼接后取每列均值。新版第 2 轮采样区间不完整，未进入对照表。
