@@ -18,7 +18,7 @@ struct Label {
 };
 constexpr Label Tabs[]{{"Basic", "基本"}, {"Graphics", "图形"}, {"Controls", "按键"}, {"Motion", "体感"}};
 constexpr Label GraphicsText[]{{"Fullscreen", "全屏"}, {"Internal resolution", "内部分辨率"},
-                               {"Anti-aliasing", "抗锯齿"}};
+                               {"Anti-aliasing", "抗锯齿"}, {"AMD FSR 1", "AMD FSR 1"}};
 constexpr Label ActionsText[]{{"Move up", "向上"},
                               {"Move down", "向下"},
                               {"Move left", "向左"},
@@ -223,6 +223,7 @@ void Overlay::Rows() {
     const auto graphicsValue = [&](int i) -> std::string {
         const auto& q = draft.quality;
         if (i == Fullscreen) return on(draft.fullscreen);
+        if (i == Fsr1) return on(draft.fsr1);
         if (i == Resolution) return std::format("{}x  ({} x {})", q.scale, 640 * q.scale, 480 * q.scale);
         if (q.samples == 4) return q.fxaa ? "4x MSAA + FXAA" : "4x MSAA";
         return q.fxaa ? "FXAA" : on(false);
@@ -386,6 +387,9 @@ void Overlay::Help() {
         if (row == Fullscreen)
             text(T("Use borderless fullscreen on this monitor. Save to switch immediately.",
                    "在当前显示器上使用无边框全屏。保存后立即切换。"));
+        else if (row == Fsr1)
+            text(T("Preview AMD FSR 1 upscaling and sharpening. At equal or smaller output sizes, only sharpening is applied.",
+                   "实时预览 AMD FSR 1 放大和锐化效果。等大或缩小显示时仅使用 FSR 锐化。"));
         else if (row == Resolution)
             text(T("Render at 1x to 6x or 8x. Higher values sharpen detail and use more GPU memory. Window size stays the same.",
                    "可选 1 至 6 倍或 8 倍。倍率越高，细节越清晰，显存占用越大。窗口大小保持不变。"));

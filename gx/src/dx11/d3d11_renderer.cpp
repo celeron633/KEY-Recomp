@@ -2,6 +2,7 @@
 #include "renderer_impl.h"
 #include "compute_shader.h"
 #include "draw_shader.h"
+#include "fsr1_shader.h"
 #include <d3dcompiler.h>
 #include <algorithm>
 #include <sstream>
@@ -36,9 +37,23 @@ static_assert(offsetof(TevParameters, alphaTest) == 320 && offsetof(TevParameter
               sizeof(TevParameters) == 336);
 }
 
-void D3D11Renderer::Impl::ComputeShader(const char* entry, ComPtr<ID3D11ComputeShader>& shader) {
-    const auto code = Compile(dx11::computeShader, entry, "cs_5_0");
+void D3D11Renderer::Impl::ComputeShader(const char* entry, ComPtr<ID3D11ComputeShader>& shader, const char* hlsl) {
+    const auto code = Compile(hlsl ? hlsl : dx11::computeShader, entry, "cs_5_0");
     Check(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &shader), entry);
+}
+
+void D3D11Renderer::SetFsr1(bool enabled) {
+    auto& gpu = *impl_;
+    if (enabled == gpu.fsr1) return;
+    if (enabled && !gpu.rcas) {
+        gpu.ComputeShader("Easu", gpu.easu, dx11::fsr1Shader);
+        gpu.ComputeShader("Rcas", gpu.rcas, dx11::fsr1Shader);
+    }
+    if (!enabled) {
+        gpu.upscaled = {};
+        gpu.sharpened = {};
+    }
+    gpu.fsr1 = enabled;
 }
 
 D3D11Renderer::Impl::Impl(uint32_t w, uint32_t h, Adapter adapter, RenderQuality q) : quality(q), width(w), height(h) {

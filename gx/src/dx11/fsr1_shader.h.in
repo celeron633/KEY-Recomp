@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+namespace key::gx::dx11 {
+inline constexpr char fsr1Shader[] = R"fsr(
+#define A_GPU 1
+#define A_HLSL 1
+#define FSR_EASU_F 1
+#define FSR_RCAS_F 1
+@ffx_a@
+@ffx_fsr1@
+
+Texture2D<float4> inputImage : register(t0);
+SamplerState linearClamp : register(s0);
+RWTexture2D<unorm float4> outputImage : register(u0);
+
+float4 FsrEasuRF(float2 uv) { return inputImage.GatherRed(linearClamp, uv); }
+float4 FsrEasuGF(float2 uv) { return inputImage.GatherGreen(linearClamp, uv); }
+float4 FsrEasuBF(float2 uv) { return inputImage.GatherBlue(linearClamp, uv); }
+
+[numthreads(8,8,1)]
+void Easu(uint3 id : SV_DispatchThreadID) {
+    uint w, h, sw, sh;
+    outputImage.GetDimensions(w, h);
+    if (id.x >= w || id.y >= h) return;
+    inputImage.GetDimensions(sw, sh);
+    uint4 c0, c1, c2, c3;
+    FsrEasuCon(c0, c1, c2, c3, sw, sh, sw, sh, w, h);
+    float3 rgb;
+    FsrEasuF(rgb, id.xy, c0, c1, c2, c3);
+    outputImage[id.xy] = float4(rgb, 1);
+}
+
+float4 FsrRcasLoadF(int2 p) {
+    uint w, h;
+    inputImage.GetDimensions(w, h);
+    return inputImage[clamp(p, int2(0,0), int2(w,h) - 1)];
+}
+void FsrRcasInputF(inout float r, inout float g, inout float b) {}
+
+[numthreads(8,8,1)]
+void Rcas(uint3 id : SV_DispatchThreadID) {
+    uint w, h;
+    outputImage.GetDimensions(w, h);
+    if (id.x >= w || id.y >= h) return;
+    uint4 con;
+    FsrRcasCon(con, 1.0); // One stop below maximum sharpening.
+    float r, g, b;
+    FsrRcasF(r, g, b, id.xy, con);
+    outputImage[id.xy] = float4(r, g, b, 1);
+}
+)fsr";
+}

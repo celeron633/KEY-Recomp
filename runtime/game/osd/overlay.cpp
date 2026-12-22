@@ -187,6 +187,8 @@ void Overlay::Change(int direction) {
         auto& q = draft.quality;
         if (row == Fullscreen) {
             draft.fullscreen = !draft.fullscreen;
+        } else if (row == Fsr1) {
+            draft.fsr1 = !draft.fsr1;
         } else if (row == Resolution) {
             const auto& scales = gx::RenderQuality::scales;
             const auto i = int(std::ranges::find(scales, q.scale) - scales.begin());

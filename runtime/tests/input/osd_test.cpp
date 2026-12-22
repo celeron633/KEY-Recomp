@@ -40,7 +40,7 @@ void Config(const fs::path& file) {
     Check(rejected && LoadSettings(file) == s, "Duplicate key overwrote configuration");
     for (const auto* invalid : {R"({"volume":101})", R"({"volume":true})", R"({"language":"es"})",
                                 R"({"resolution_scale":7})", R"({"resolution_scale":2.5})", R"({"msaa_samples":2})",
-                                R"({"msaa_samples":8})", R"({"fxaa":1})",
+                                R"({"msaa_samples":8})", R"({"fxaa":1})", R"({"fsr1":1})",
                                 R"({"gamepad":{"up":"none"},"keyboard":{"up":0}})", R"({"motion":{"sensitivity":9}})",
                                 R"({"keyboard":{"up":121}})", R"({"gamepad":{"a":"nonexistent"}})", "{"}) {
         std::ofstream(file) << invalid;
@@ -100,6 +100,9 @@ void Menu(const fs::path& file, HWND window) {
     for (int i = 0; i < 7; ++i) key(VK_RIGHT);
     key(VK_DOWN);
     key(VK_LEFT);
+    key(VK_DOWN);
+    key(VK_RETURN);
+    Check(menu.Fsr1Enabled() && !active.fsr1, "FSR 1 preview");
     Check(active.quality == key::gx::RenderQuality{}, "Unsaved graphics applied");
     key('E');
     key(VK_RIGHT);
@@ -107,6 +110,7 @@ void Menu(const fs::path& file, HWND window) {
     key(VK_DOWN); // Conflict with Move down.
     key(VK_RETURN);
     key('S');
+    Check(active.fsr1 && LoadSettings(file).fsr1, "FSR 1 save");
     Check(active.quality == key::gx::RenderQuality{8, 4, true} && LoadSettings(file).quality == active.quality,
           "Resolution limit, AA wrap or save");
     Check(active.fullscreen && active.volume == 99 && active.controls.keys[0] == VK_DOWN &&
@@ -128,10 +132,15 @@ void Menu(const fs::path& file, HWND window) {
     key('E');
     key(VK_DOWN);
     key(VK_LEFT);
+    key(VK_DOWN);
+    key(VK_DOWN);
+    key(VK_RIGHT);
+    Check(!menu.Fsr1Enabled(), "FSR 1 off preview");
     click(210, 502);
     frame(); // Wait for all menu inputs to be released.
     Check(!menu.Visible() && menu.Volume() == 99 && LoadSettings(file).volume == 99, "Discard");
     Check(LoadSettings(file).quality.scale == 8 && active.quality.scale == 8, "Discard graphics");
+    Check(menu.Fsr1Enabled() && LoadSettings(file).fsr1, "Discard FSR 1");
     key(VK_INSERT);
     key(VK_LEFT);
     SaveSettings(file, Settings{.volume = 13});

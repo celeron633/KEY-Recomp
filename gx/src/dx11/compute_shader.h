@@ -81,7 +81,7 @@ void Resample(uint3 id : SV_DispatchThreadID) {
 
 float Luma(float3 rgb) { return dot(rgb, float3(0.299, 0.587, 0.114)); }
 
-// Directional FXAA operates in output pixels, before the menu is drawn.
+// Directional FXAA operates before optional FSR 1 and the menu.
 [numthreads(8,8,1)]
 void Fxaa(uint3 id : SV_DispatchThreadID) {
     uint w, h;

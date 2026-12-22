@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "renderer_impl.h"
+#include <algorithm>
 #include <utility>
 
 namespace key::gx {
@@ -49,7 +50,7 @@ void D3D11Renderer::Present() {
     auto& gpu = *impl_;
     gpu.Resolve();
     UINT w = gpu.width, h = gpu.height;
-    if (gpu.overlay || gpu.quality.scale > 1 || gpu.quality.fxaa) {
+    if (gpu.overlay || gpu.quality.scale > 1 || gpu.quality.fxaa || gpu.fsr1) {
         RECT rect{};
         if (GetClientRect(gpu.window, &rect) && rect.right > 0 && rect.bottom > 0) {
             w = rect.right;
@@ -65,18 +66,22 @@ void D3D11Renderer::Present() {
     Check(gpu.swap->GetBuffer(0, IID_PPV_ARGS(&back)), "Acquire back buffer");
     auto* pixels = gpu.resolved.Get();
     auto* input = gpu.source.Get();
-    if (w != gpu.width * gpu.quality.scale || h != gpu.height * gpu.quality.scale) {
-        if (gpu.resized.width != w || gpu.resized.height != h)
-            gpu.resized = gpu.CreateSurface(w, h);
-        gpu.Dispatch(gpu.resample.Get(), input, gpu.resized);
-        pixels = gpu.resized.texture.Get();
-        input = gpu.resized.view.Get();
-    }
-    if (gpu.quality.fxaa) {
-        if (gpu.filtered.width != w || gpu.filtered.height != h)
-            gpu.filtered = gpu.CreateSurface(w, h);
-        gpu.Dispatch(gpu.fxaa.Get(), input, gpu.filtered);
-        pixels = gpu.filtered.texture.Get();
+    const auto pass = [&](ID3D11ComputeShader* shader, dx11::Surface& dest, UINT width, UINT height) {
+        if (dest.width != width || dest.height != height) dest = gpu.CreateSurface(width, height);
+        gpu.Dispatch(shader, input, dest);
+        pixels = dest.texture.Get();
+        input = dest.view.Get();
+    };
+    const UINT sw = gpu.width * gpu.quality.scale, sh = gpu.height * gpu.quality.scale;
+    // The 4:3 EFB can shrink on one axis and grow on the other. Keep EASU
+    // within 1x..2x on each axis, and anti-alias before upscaling.
+    const UINT iw = gpu.fsr1 ? std::clamp(sw, (w + 1) / 2, w) : w;
+    const UINT ih = gpu.fsr1 ? std::clamp(sh, (h + 1) / 2, h) : h;
+    if (iw != sw || ih != sh) pass(gpu.resample.Get(), gpu.resized, iw, ih);
+    if (gpu.quality.fxaa) pass(gpu.fxaa.Get(), gpu.filtered, iw, ih);
+    if (gpu.fsr1) {
+        if (iw != w || ih != h) pass(gpu.easu.Get(), gpu.upscaled, w, h);
+        pass(gpu.rcas.Get(), gpu.sharpened, w, h);
     }
     gpu.context->CopyResource(back.Get(), pixels);
     if (gpu.overlay) {

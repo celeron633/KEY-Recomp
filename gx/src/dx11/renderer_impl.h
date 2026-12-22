@@ -35,7 +35,7 @@ struct D3D11Renderer::Impl {
     DrawProfile* profile = nullptr;
 
     Impl(uint32_t w, uint32_t h, Adapter adapter, RenderQuality q);
-    void ComputeShader(const char* entry, ComPtr<ID3D11ComputeShader>& shader);
+    void ComputeShader(const char* entry, ComPtr<ID3D11ComputeShader>& shader, const char* hlsl = nullptr);
 
     // Pipeline state and the pending triangle batch.
     struct StreamBuffer {
@@ -82,8 +82,9 @@ struct D3D11Renderer::Impl {
     ID3D11Texture2D* NativePixels();
 
     // Client-sized surfaces never feed GX copies.
-    ComPtr<ID3D11ComputeShader> resample, fxaa;
-    dx11::Surface resized, filtered;
+    bool fsr1 = false;
+    ComPtr<ID3D11ComputeShader> resample, fxaa, easu, rcas;
+    dx11::Surface resized, filtered, upscaled, sharpened;
     ComPtr<IDXGISwapChain> swap;
     HWND window{};
     Overlay overlay;

@@ -1,4 +1,9 @@
 The KEY-Recomp gx library is GPL-3.0-only. See ../LICENSE.
+FSR 1 uses AMD FidelityFX Super Resolution (MIT, Copyright 2021 Advanced
+Micro Devices, Inc.). See ../third_party/fsr1/license.txt. The two headers
+are unmodified from https://github.com/GPUOpen-Effects/FidelityFX-FSR
+revision a21ffb8f6c13233ba336352bdff293894c706575, ffx-fsr/.
+Local HLSL entry points and texture callbacks are in src/dx11/fsr1_shader.h.in.
 The stream, XFB layout, conversion and corresponding tests derive from
 kirby-epic-yarn-recomp at 2e9a279a62063a2c47fc64b29f602999e2537681.
 Display and texture copies, BP write masks, indexed arrays, palette loads

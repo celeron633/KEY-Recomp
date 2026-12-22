@@ -34,7 +34,7 @@
 | DX11 设备与着色器编译 | [d3d11_renderer.cpp](../../gx/src/dx11/d3d11_renderer.cpp) 和[私有资源定义](../../gx/src/dx11/renderer_impl.h) |
 | DX11 纹理上传、状态绑定和顶点合批 | [pipeline.cpp](../../gx/src/dx11/pipeline.cpp) |
 | 内部分辨率、MSAA、快照和原生读回 | [efb.cpp](../../gx/src/dx11/efb.cpp) 和[计算着色器](../../gx/src/dx11/compute_shader.h) |
-| 窗口缩放、FXAA、OSD 合成和呈现 | [present.cpp](../../gx/src/dx11/present.cpp) 和[计算着色器](../../gx/src/dx11/compute_shader.h) |
+| 窗口缩放、FXAA、FSR 1、OSD 合成和呈现 | [present.cpp](../../gx/src/dx11/present.cpp)、[常规计算着色器](../../gx/src/dx11/compute_shader.h)和 [FSR 1 着色器](../../gx/src/dx11/fsr1_shader.h.in) |
 | 帧缓冲复制参数和颜色转换 | [gx/src/display/xfb.cpp](../../gx/src/display/xfb.cpp) |
 
 ## 提交约定

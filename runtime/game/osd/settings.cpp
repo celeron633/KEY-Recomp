@@ -54,6 +54,7 @@ Json Encode(const Settings& settings) {
               {"resolution_scale", settings.quality.scale},
               {"msaa_samples", settings.quality.samples},
               {"fxaa", settings.quality.fxaa},
+              {"fsr1", settings.fsr1},
               {"stick_activation", c.stick},
               {"trigger_activation", c.trigger},
               {"motion",
@@ -88,6 +89,7 @@ Settings Decode(const Json& data) {
     Number(data, "msaa_samples", s.quality.samples, 1, 4);
     Require(s.quality.Valid(), "resolution_scale or msaa_samples");
     s.quality.fxaa = data.value("fxaa", false);
+    s.fsr1 = data.value("fsr1", false);
 
     auto& c = s.controls;
     Number(data, "stick_activation", c.stick, 5, 95);

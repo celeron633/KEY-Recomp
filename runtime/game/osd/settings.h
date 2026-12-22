@@ -11,7 +11,7 @@ inline constexpr std::array PointerNames{"auto", "mouse", "gyro", "right_stick",
 
 struct Settings {
     int volume = 100;
-    bool chinese{}, fullscreen{};
+    bool chinese{}, fullscreen{}, fsr1{};
     gx::RenderQuality quality;
     Controls controls;
     MotionSettings motion;

@@ -90,6 +90,8 @@ public:
     void DrawTriangles(std::span<const ScreenVertex> vertices, const GxDrawState& state,
                        TriangleTopology topology = TriangleTopology::List);
     void AttachWindow(void* hwnd, bool vsync = true);
+    // Window output only. Can be changed between frames without rebuilding the EFB.
+    void SetFsr1(bool enabled);
     // Draw over the finished image in the client-sized back buffer. The callback
     // must restore pipeline state and must not retain back-buffer references.
     using Overlay = std::function<void(ID3D11DeviceContext*, unsigned, unsigned)>;

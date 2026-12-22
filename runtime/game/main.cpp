@@ -368,9 +368,10 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
         gamepad.Open();
         window.Open(gamepad, active, options.disk, options.config, options.loadError);
         renderer.AttachWindow(window.hwnd, options.vsync);
+        renderer.SetFsr1(active.fsr1);
         const auto& q = active.quality;
-        std::cout << std::format("[key] DX11 EFB={}x{} samples={} FXAA={}\n",
-                                 renderer.Width() * q.scale, renderer.Height() * q.scale, q.samples, q.fxaa);
+        std::cout << std::format("[key] DX11 EFB={}x{} samples={} FXAA={} FSR1={}\n",
+                                 renderer.Width() * q.scale, renderer.Height() * q.scale, q.samples, q.fxaa, active.fsr1);
         if (!options.mute) audio.Open();
         audio.Volume(active.volume);
     }

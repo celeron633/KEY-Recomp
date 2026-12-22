@@ -93,6 +93,7 @@ bool Window::Pump() {
 
 void Window::Frame(gx::D3D11Renderer& renderer, AudioOutput& audio, const Settings& active) {
     menu->Tick();
+    renderer.SetFsr1(menu->Fsr1Enabled());
     if (visible != menu->Visible()) {
         visible = menu->Visible();
         if (visible)

@@ -17,12 +17,13 @@ public:
     void Tick();
     bool Visible() const { return open; }
     int Volume() const { return open ? draft.volume : active.volume; }
+    bool Fsr1Enabled() const { return open ? draft.fsr1 : active.fsr1; }
     void Draw(ID3D11DeviceContext*, unsigned width, unsigned height);
     static bool Chord(const PadSample& pad);
 
 private:
     enum Tab { Basic, Graphics, Bindings, Motion, TabCount };
-    enum GraphicsRow { Fullscreen, Resolution, AntiAliasing, GraphicsRows };
+    enum GraphicsRow { Fullscreen, Resolution, AntiAliasing, Fsr1, GraphicsRows };
     enum MotionRow {
         Controller,
         Tilt,

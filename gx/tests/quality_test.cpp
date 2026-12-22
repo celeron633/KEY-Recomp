@@ -2,6 +2,7 @@
 #include "gx/d3d11_renderer.h"
 #include <d3d11.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
@@ -76,6 +77,33 @@ Pixels Triangle(HWND window, Adapter adapter, RenderQuality quality) {
     Check(red.size() == side*side && red.front() == 255 && red.back() == 0, "Output extent or RGB with zero alpha");
     Check((quality.samples == 4 || quality.fxaa) ? Partial(red) >= size/2 : !Partial(red), "Edge coverage");
     Check(renderer.ReadRgba8() == native, "Presentation modified EFB");
+
+    if (quality.scale == 1) {
+        SetWindowPos(window, nullptr, 0, 0, 63, 49, SWP_NOZORDER | SWP_NOACTIVATE);
+        renderer.Present();
+        const auto bilinear = red;
+        renderer.SetFsr1(true);
+        renderer.Present();
+        Check(red.size() == 63*49 && red.front() == 255 && red.back() == 0 &&
+              red != bilinear && Partial(red), "FSR 1 upscale");
+        const auto fsr = red;
+        Check(renderer.ReadRgba8() == native && D3D11Renderer::ReadSnapshot(*xfb) == native, "FSR 1 changed GX pixels");
+        renderer.SetFsr1(false);
+        renderer.Present();
+        Check(red == bilinear, "FSR 1 disable");
+        renderer.SetFsr1(true);
+        renderer.Present();
+        Check(red == fsr, "FSR 1 re-enable");
+        // A non-aligned window, >2x upscale, mixed axes, 1:1 and reduction.
+        renderer.Clear({.4f,0,0,0});
+        for (auto [w,h] : {std::pair{97,81}, {48,27}, {32,32}, {19,13}}) {
+            SetWindowPos(window, nullptr, 0, 0, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            renderer.Present();
+            Check(red.size() == w*h && std::ranges::all_of(red, [](int r) { return r >= 101 && r <= 103; }),
+                  "FSR 1 resize, border or brightness");
+        }
+        renderer.SetFsr1(false);
+    }
 
     if (quality.scale > 1 && quality.samples == 1) {
         Check(native[4*(size-1)] > 0 && native[4*(size-1)] < 255, "Missing native box average");

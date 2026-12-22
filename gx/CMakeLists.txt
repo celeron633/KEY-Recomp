@@ -23,6 +23,15 @@ target_compile_definitions(gx PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_features(gx PUBLIC cxx_std_20)
 target_include_directories(gx PUBLIC include)
 
+# Embed the upstream HLSL so standalone builds and the game need no shader files at runtime.
+set(fsr1_dir "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/fsr1")
+foreach(header IN ITEMS ffx_a ffx_fsr1)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${fsr1_dir}/${header}.h")
+    file(READ "${fsr1_dir}/${header}.h" ${header})
+endforeach()
+configure_file(src/dx11/fsr1_shader.h.in fsr1_shader.h @ONLY)
+target_include_directories(gx PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+
 if(BUILD_TESTING)
     foreach(name IN ITEMS stream xfb command_processor display effects quality)
         add_executable(gx_${name}_test tests/${name}_test.cpp)
