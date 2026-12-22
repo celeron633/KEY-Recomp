@@ -212,6 +212,32 @@ void TestScalarWindows() {
     Throws<Memory::AccessViolation>([] { FlatRead32(0x90100000); }, "Unmapped");
 }
 
+void TestRanges() {
+    using namespace MemoryInline;
+    constexpr uint32_t page = kPageSize, a = 0x80000000 + page + 1;
+    Memory::Init(3*page);
+    key::runtime::EnableDolDataWrites(0x80000400);
+    Check(!ResolveRangeHost(a, 0, 0, true, true) && !ResolveRangeHost(a, 0, page+1, true, false) &&
+          !ResolveRangeHost(a, 0, 16, false, false) && !ResolveRangeHost(page-1, 0, 2, true, false) &&
+          !ResolveRangeHost(UINT32_MAX, 0, 2, true, false) && !ResolveRangeHost(0, 0, 4, false, true) &&
+          !ResolveRangeHost(0, 0, 4, true, true) && !ResolveRangeHost(0xCC008000, 0, 16, false, true),
+          "Invalid, mixed text or MMIO range accepted");
+    auto* data = ResolveRangeHost(a+8, -8, 16, true, true);
+#ifdef WIICOMPILED_DATA_RANGES
+    Check(data && ResolveRangeHost(UINT32_MAX, 1, 16, true, false) &&
+          ResolveRangeHost(a, 0, 16, false, true), "Valid negative offset, wrap or permission");
+    Check(WriteResolvedPair32(data, 0, 0x0123456789ABCDEFull) &&
+          WriteResolvedPair16(data, 8, 0xFEDCBA98), "Pair write");
+    const auto words = ReadResolvedPair32(data, 0);
+    const auto halves = ReadResolvedPair16(data, 8);
+    Check(words.valid && words.first == 0x01234567 && words.second == 0x89ABCDEF &&
+          halves.valid && halves.first == 0xFEDC && halves.second == 0xBA98 &&
+          Memory::Read8(page+1) == 1 && Memory::Read8(page+12) == 0x98, "Big endian pair order");
+#else
+    Check(!data, "Disabled regular range resolved");
+#endif
+}
+
 void TestDeferredRam() {
     using namespace key::runtime;
     using namespace MemoryInline;
@@ -355,8 +381,12 @@ void TestDevices() {
     PPC_WriteSpr(921, 0x0C008001);
     Check(PPC_ReadSpr(921) == 0x0C008000, "Wrong WPAR");
     fifo.Configure(key::runtime::ResolveGuestRam);
-    Memory::Write32(pipe + 4, 0xAABBCCDD);
-    for (int i = 0; i < 27; ++i) Memory::Write8(pipe, 0);
+    auto* range = MemoryInline::ResolveRangeHost(pipe, 4, 8, false, true);
+    Check(!range && !MemoryInline::WriteResolvedPair32(range, 0, 0xAABBCCDD00000000ull) &&
+          !fifo.Bursts(), "Speculative FIFO write");
+    MemoryInline::WriteResolved32(range, 0, pipe + 4, 0xAABBCCDD);
+    MemoryInline::WriteResolved32(range, 4, pipe + 8, 0);
+    for (int i = 0; i < 23; ++i) Memory::Write8(pipe, 0);
     Check(!fifo.Bursts(), "Short gather committed");
     GX_HLE_FIFO_Write8(0x55);
     Check(fifo.Bursts() == 1 && Memory::Read32(0) == 0xAABBCCDD &&
@@ -377,6 +407,7 @@ int main() {
         TestScalarWindows();
         TestRam();
         TestCpu();
+        TestRanges();
         TestDeferredRam();
         TestDeferredEdges();
         TestDevices();

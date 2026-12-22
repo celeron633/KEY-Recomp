@@ -168,6 +168,58 @@ void TestStackRanges() {
           "Stack fallback did not materialize before the first store");
 }
 
+void TestWordRanges() {
+    using namespace key::runtime;
+    using namespace MemoryInline;
+    constexpr auto p = kPageSize;
+    constexpr uint32_t src = 0x80000000 + p + 1;
+    Memory::Init(4*p);
+    EnableDolDataWrites(0x80000400);
+    for (unsigned i = 0; i < 4; ++i) Memory::Write32(src+4*i, 0xABCDEF00+i);
+    auto copy = [](uint32_t from, uint32_t to) {
+        CpuContext cpu{};
+        cpu.gpr[3] = from;
+        cpu.gpr[4] = to;
+        InvokeDirectCpu<0x80001800>(&cpu);
+    };
+    constexpr uint32_t dst = 0xC0000000 + 2*p + 3;
+#if defined(WIICOMPILED_DATA_RANGES) && defined(WIICOMPILED_RANGE_PROFILE)
+    const auto before = g_dataRanges;
+#endif
+    copy(src, dst);
+#if defined(WIICOMPILED_DATA_RANGES) && defined(WIICOMPILED_RANGE_PROFILE)
+    Check(g_dataRanges.tries-before.tries == 2 && g_dataRanges.hits-before.hits == 2,
+          "Expected exactly one resolved read and one resolved write");
+#endif
+    for (unsigned i = 0; i < 4; ++i)
+        Check(Memory::Read32(2*p+3+4*i) == 0xABCDEF00+i, "Four-word copy or pair order");
+    copy(src, 2*p-7);
+    copy(2*p-7, dst+32);
+    Check(Memory::Read32(dst+44) == 0xABCDEF03, "Cross-page range fallback");
+    try {
+        copy(src, 4*p-8);
+        throw std::runtime_error("Expected third word to fail");
+    } catch (const Memory::AccessViolation& e) {
+        Check(e.address() == 4*p && e.length() == 4 && Memory::Read64(4*p-8) == 0xABCDEF00ABCDEF01ull,
+              "Failed store lost the prefix or raised at the wrong address");
+    }
+    unsigned calls = 0;
+    DeferRamWrite(p+1, 32, [&](std::span<uint8_t> data) {
+        ++calls;
+        std::ranges::fill(data, 0x77);
+    });
+    Check(!ResolveRangeHost(src, 0, 16, true, false) && !calls, "Speculative range readback");
+    copy(src, dst);
+    Check(calls == 1 && Memory::Read32(dst+12) == 0x77777777, "Pending source bypassed");
+    DeferRamWrite(2*p+3, 32, [&](std::span<uint8_t> data) {
+        ++calls;
+        std::ranges::fill(data, 0x55);
+    });
+    copy(src, dst);
+    Check(calls == 2 && Memory::Read64(dst+12) == 0x7777777755555555ull, "Partial range overwrite");
+    Throws<Memory::AccessViolation>([&] { copy(0xCC000000, dst); }, "0xCC000000");
+}
+
 void TestStackFprs() {
     // Exercise the same SSSE3 stack shuffles used by grouped stfd/psq_st saves.
     auto* stack = Memory::GetPointer(0, 32);
@@ -248,6 +300,7 @@ int main() {
         TestQuantization();
         TestTrap();
         TestStackRanges();
+        TestWordRanges();
         Memory::Reset();
         std::cout << "Synthetic PPC startup passed\n";
     } catch (const std::exception& e) {

@@ -10,7 +10,8 @@ using Translator.Core.Translation;
 const uint Draw = 0x80001000, Vertices = Draw + 0x100, Flush = Draw + 0x200;
 const uint Startup = Draw + 0x300, TimeBase = Draw + 0x400, Quantize = Draw + 0x500;
 const uint Stack = Draw + 0x600, Interleaved = Draw + 0x700;
-var code = new byte[0x800];
+const uint Words = Draw + 0x800;
+var code = new byte[0x900];
 void Emit(uint address, params uint[] words)
 {
     if (words.Length > 64) throw new InvalidDataException("Guest slot overflow");
@@ -85,19 +86,31 @@ Emit(Interleaved,
     0x90640010, 0x90640014, 0x90640018, 0x9064001C,
     0x4E800020);
 
+Emit(Words,
+    0x80C30000, 0x80E30004, 0x81030008, 0x8123000C, // lwz r6..9 from r3
+    0x90C40000, 0x90E40004, 0x91040008, 0x9124000C, // stw r6..9 to r4
+    0x4E800020);
+
 var root = Directory.CreateDirectory(args.Single()).FullName;
 var functions = Directory.CreateDirectory(Path.Combine(root, "functions")).FullName;
 var native = Directory.CreateDirectory(Path.Combine(root, "native")).FullName;
 var range = AddressRange.FromStartAndSize(Draw, (uint)code.Length);
 var image = new ProgramImage(code, range, range, default, ChecksumUtilities.Sha256Hex(code), Draw);
 var translator = new FunctionTranslator(image);
-var entries = new HashSet<uint> { Draw, Vertices, Flush, Startup, TimeBase, Quantize, Stack, Interleaved };
+var entries = new HashSet<uint> { Draw, Vertices, Flush, Startup, TimeBase, Quantize, Stack, Interleaved, Words };
 var options = new TranslationOptions(KnownFunctionEntryPoints: entries, EnableLeafInlining: false);
 var metadata = new List<BaseTranslationFunctionMetadata>();
 int unsupported = 0;
 foreach (uint entry in entries)
 {
-    var result = translator.Translate(entry, options);
+    // A call-free leaf with a known GQR entry uses the upstream short-range threshold.
+    var result = translator.Translate(entry, entry == Words
+        ? options with { GqrEntryConstants = new Dictionary<string, uint> { ["gqr0"] = 0 } }
+        : options);
+    if (entry == Words && (result.CxxCode.Split("ResolveRangeHost").Length != 3 ||
+                           result.CxxCode.Split("ReadResolvedPair32").Length != 3 ||
+                           result.CxxCode.Split("WriteResolvedPair32").Length != 3))
+        throw new InvalidDataException("Expected one resolution and two pairs per four words");
     if (entry == Stack && (!result.CxxCode.Contains("WriteStackGprs<8>") ||
                            !result.CxxCode.Contains("ReadStackGprs<8>") ||
                            result.CxxCode.Split("ResolveStackRangeHost").Length != 3))

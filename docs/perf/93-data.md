@@ -6,7 +6,7 @@
 
 ## 范围访存
 
-[栈与批量访存](10-guest-ranges.md)沿用阶段 3 的延迟复制对照。各表为 S+526～S+1125 的 600 行帧日志。[Checked 仅栈组](data/fastmem/pages-checked-stack.csv) 的 S 为 522。
+[栈与批量访存](10-guest-ranges.md)沿用阶段 3 的延迟复制对照。各表为 S+526～S+1125 的 600 行帧日志。[Checked 仅栈组](data/fastmem/pages-checked-stack.csv) 的 S 为 522。[Checked 增加普通范围](data/fastmem/pages-checked-data.csv) 的 S 为 520。两版均未在翻译代码加入计数。
 
 ## 整页与边缘页
 

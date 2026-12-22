@@ -13,6 +13,7 @@
         "CMAKE_CXX_COMPILER": "x86_64-w64-mingw32-clang++",
         "CMAKE_BUILD_TYPE": "Release",
         "KEY_FASTMEM": "OFF",
+        "KEY_MEMORY_RANGES": "ALL",
         "BUILD_TESTING": "ON"
       }
     },
@@ -23,7 +24,8 @@
       "cacheVariables": {
         "CMAKE_C_COMPILER": "x86_64-w64-mingw32-clang",
         "BUILD_TESTING": "OFF",
-        "KEY_BUILD_GAME": "ON"
+        "KEY_BUILD_GAME": "ON",
+        "KEY_MEMORY_RANGES": "OFF"
       }
     },
     {

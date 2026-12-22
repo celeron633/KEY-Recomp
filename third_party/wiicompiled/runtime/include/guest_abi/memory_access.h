@@ -322,8 +322,16 @@ MKW_MEMORY_FORCE_INLINE uint8_t* BorrowPage(uint32_t address, uint32_t length,
 // proof since length <= kPageSize (1 MiB) can't straddle the 32 MiB MMIO window.
 MKW_MEMORY_FORCE_INLINE uint8_t* ResolveRangeHost(uint32_t base, int32_t minOffset, uint32_t length,
                                                  bool needsRead, bool needsWrite) {
-    (void)needsRead;
     const uint32_t guestStart = base + static_cast<uint32_t>(minOffset);
+#if defined(WIICOMPILED_DATA_RANGES)
+    auto* ptr = BorrowPage(guestStart, length, needsRead, needsWrite);
+#if defined(WIICOMPILED_RANGE_PROFILE)
+    return g_dataRanges.Record(ptr);
+#else
+    return ptr;
+#endif
+#else
+    (void)needsRead;
     if (length == 0 || length > kPageSize) return nullptr;
     if (GuestFlat::RequiresCheckedAccess()) {
         // A host page can cover multiple independently-special Wii pages.
@@ -339,6 +347,7 @@ MKW_MEMORY_FORCE_INLINE uint8_t* ResolveRangeHost(uint32_t base, int32_t minOffs
         return nullptr;
     }
     return MKW_FLAT_GUEST_BASE + guestStart;
+#endif
 }
 
 // Only hosts with wrap aliases can address a split stack range as one span.

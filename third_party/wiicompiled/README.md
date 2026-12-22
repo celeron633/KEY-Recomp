@@ -22,7 +22,7 @@
 | [memory_access.h](runtime/include/guest_abi/memory_access.h) | 八种常规 D 型写入直接调用对应标量入口。定义 `WIICOMPILED_FASTMEM` 时，标量和栈通过软件权限检查后使用固定基址，含 `FlatWriteRam*` |
 | [memory.h](runtime/include/guest_abi/memory.h) | 允许 `TryWrite32` 传播同步设备异常，地址错误仍返回 false |
 
-[范围分组](translator/src/Translator.Core/CodeGen/GuestMemoryRangeLowering.cs)与[生成入口](translator/src/Translator.Core/CodeGen/CxxLinearCodeGenerator.cs)在上游分组后加一道借用检查。跨基本块、调用或可能触发同步 GPU 复制的其他存储时，不发出指针解析，保留空指针回退。[访存辅助头](runtime/include/guest_abi/memory_access.h)通过 `WIICOMPILED_STACK_RANGES` 接入同页栈范围，`WIICOMPILED_RANGE_PROFILE` 单独启用命中计数。
+[范围分组](translator/src/Translator.Core/CodeGen/GuestMemoryRangeLowering.cs)与[生成入口](translator/src/Translator.Core/CodeGen/CxxLinearCodeGenerator.cs)在上游分组后加一道借用检查。跨基本块、调用或可能触发同步 GPU 复制的其他存储时，不发出指针解析，保留空指针回退。[访存辅助头](runtime/include/guest_abi/memory_access.h)通过 `WIICOMPILED_STACK_RANGES` 接入同页栈范围，`WIICOMPILED_DATA_RANGES` 开启普通范围的读写权限证明，`WIICOMPILED_RANGE_PROFILE` 单独启用命中计数。
 
 [Windows 映射](../../runtime/src/fastmem.cpp)对照上游 [d779ae2 的 guest_flat_memory.cpp](https://github.com/patchzyy/Wiicompiled/blob/d779ae237d002a8bd2bad5aba738e50bde2f9354/runtime/src/guest_flat_memory.cpp)，仅使用占位区切分和共享视图方案。KEY 自行管理重载、部分失败清理和挂起写回。未引入上游的未映射区按需提交或异常接管。
 
