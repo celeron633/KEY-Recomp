@@ -29,11 +29,16 @@ std::atomic<uint8_t> g_executableWriteGuardPages[kExecutableWriteGuardPageCount]
 }
 
 namespace {
+constexpr size_t MaxPendingWrites = 8;
 struct PendingWrite {
     uint32_t address, end;
     uint8_t* destination;
     std::function<void(std::span<uint8_t>)> produce;
     bool xfb;
+
+    bool Overlaps(uint32_t first, uint64_t limit) const {
+        return first < end && address < limit;
+    }
 };
 struct Ram {
     key::runtime::WritebackStats writebacks;
@@ -115,33 +120,43 @@ void UpdatePages() {
 }
 
 void FlushWrites(uint32_t access = 0, uint32_t length = 0) {
-    // Preserve FIFO order even for partially overlapping full/half copies.
+    const auto start = std::chrono::steady_clock::now();
+    const uint64_t limit = uint64_t(access) + length;
+    // A producer writes its entire destination. Include every older copy that
+    // could otherwise overwrite those bytes later, transitively. Newer copies
+    // outside the access can stay pending. A capacity flush drains everything.
+    std::array<bool, MaxPendingWrites> needed{};
+    for (size_t i = ram.pending.size(); i-- > 0;) {
+        const auto& w = ram.pending[i];
+        needed[i] = !length || w.Overlaps(access, limit);
+        for (size_t j = i + 1; !needed[i] && j < ram.pending.size(); ++j)
+            needed[i] = needed[j] && w.Overlaps(ram.pending[j].address, ram.pending[j].end);
+    }
     if (ram.profileWrites) {
         // Allocate before any producer runs. A failed producer can be retried,
         // but a successful one must never be replayed for a diagnostic failure.
         ram.events.reserve(ram.events.size() + ram.pending.size());
         ++ram.batch;
     }
-    const auto start = std::chrono::steady_clock::now();
-    auto next = ram.pending.begin();
     const auto retire = [&] {
-        ram.writebacks.copies += next - ram.pending.begin();
+        ram.writebacks.copies += std::erase_if(ram.pending, [](const auto& w) { return !w.produce; });
         ram.writebacks.elapsedNs += std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now() - start).count();
-        ram.pending.erase(ram.pending.begin(), next);
         UpdatePages();
     };
     try {
-        for (; next != ram.pending.end(); ++next) {
+        for (size_t i = 0; i < ram.pending.size(); ++i) {
+            if (!needed[i]) continue;
+            auto& w = ram.pending[i];
             using Clock = std::chrono::steady_clock;
             const auto before = ram.profileWrites ? Clock::now() : Clock::time_point{};
-            next->produce({next->destination, next->end - next->address});
+            w.produce({w.destination, w.end - w.address});
             if (ram.profileWrites) {
                 const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-before);
-                ram.events.push_back({ram.batch, uint64_t(ns.count()), access, length, next->address,
-                                      next->end - next->address, next->xfb,
-                                      length && access < next->end && uint64_t(access)+length > next->address});
+                ram.events.push_back({ram.batch, uint64_t(ns.count()), access, length, w.address,
+                                      w.end - w.address, w.xfb, length && w.Overlaps(access, limit)});
             }
+            w.produce = nullptr; // Completed entries need not form a prefix.
         }
     } catch (...) {
         // A retry must never replay a completed producer over intervening CPU writes.
@@ -220,7 +235,7 @@ void DeferRamWrite(uint32_t physical, uint32_t length,
     const auto end = physical + length;
     // A complete replacement makes the previous snapshot unnecessary.
     std::erase_if(ram.pending, [&](const auto& w) { return physical <= w.address && w.end <= end; });
-    if (ram.pending.size() >= 8) FlushWrites();
+    if (ram.pending.size() >= MaxPendingWrites) FlushWrites();
     ram.pending.push_back({physical, end, dst, std::move(produce), xfb});
     UpdatePages();
 }

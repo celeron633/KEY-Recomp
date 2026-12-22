@@ -22,7 +22,8 @@ std::span<const uint8_t> GuestRamPage(uint32_t address);
 void EnableDolDataWrites(uint32_t textEnd);
 
 // Single-threaded guest. The producer must fill the entire destination
-// without re-entering guest memory. Aliased reads and writes force completion.
+// without re-entering guest memory. Aliased reads and writes materialize
+// overlapping destinations and their earlier dependencies in FIFO order.
 void DeferRamWrite(uint32_t physical, uint32_t length,
                    std::function<void(std::span<uint8_t>)> produce, bool xfb = false);
 // Optional per-producer diagnostics. A zero access length denotes a queue flush.

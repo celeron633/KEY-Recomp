@@ -81,7 +81,7 @@ std::vector<uint8_t> ReplayCopies(key::gx::D3D11Renderer& renderer, bool deferre
     if (deferred) {
         callbacks.defer = [&](uint32_t at, uint32_t bytes, bool display, Display::Writeback produce) {
             Check(display ? at == xfb && bytes == 512 : at == texture && bytes == 1024, "Copy type");
-            DeferRamWrite(at, bytes, std::move(produce));
+            DeferRamWrite(at, bytes, std::move(produce), display);
             return true;
         };
     }
@@ -105,6 +105,9 @@ std::vector<uint8_t> ReplayCopies(key::gx::D3D11Renderer& renderer, bool deferre
           clear[2] == 255 && clear[1] == 0 && frame[1] == 255 && frame[2] == 0,
           "XFB, PE notifications or clear order");
     Check(!DeferredWriteStats().copies, "Snapshot materialized before RAM access");
+    const auto* green = ResolveGuestRam(texture | 0x80000000, 1024);
+    Check(green && green[0] == 255 && green[1] == 0 && green[32] == 255 && green[33] == 0 &&
+          DeferredWriteStats().copies == (deferred ? 1 : 0), "Texture read forced unrelated XFB");
     const auto expected = EncodeLinearXfb({xfb,16,16,32,512}, frame);
     const auto* data = ResolveGuestRam(xfb | 0xC0000000, 2048);
     Check(data && std::ranges::equal(expected, std::span(data, 512)) &&

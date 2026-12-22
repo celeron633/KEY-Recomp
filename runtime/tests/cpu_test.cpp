@@ -334,7 +334,11 @@ void TestDeferredEdges() {
 
     Check(TakeWritebackEvents().empty(), "Writeback trace enabled by default");
     EnableWritebackProfiling(true);
-    DeferRamWrite(boundary-32, 32, snapshot, true);
+    // The access only hits the newest copy. The two earlier writes overlap
+    // transitively by 16 bytes and one byte. An independent XFB stays queued
+    // even when a later producer completes and the next one throws.
+    DeferRamWrite(boundary+128, 32, snapshot, true);
+    DeferRamWrite(boundary-31, 32, snapshot, true);
     unsigned attempts = 0;
     DeferRamWrite(boundary, 32, [&](std::span<uint8_t> dst) {
         if (++attempts == 1) throw std::runtime_error("Synthetic snapshot failure");
@@ -351,11 +355,13 @@ void TestDeferredEdges() {
     const auto events = TakeWritebackEvents();
     Check(events.size() == 3 && events[0].xfb && !events[0].overlaps &&
           events[0].access == boundary+32 && events[0].length == 4 &&
-          events[0].destination == boundary-32 && events[0].bytes == 32 &&
+          events[0].destination == boundary-31 && events[0].bytes == 32 &&
           events[0].batch != events[1].batch && events[1].batch == events[2].batch &&
           !events[1].xfb && events[1].access == boundary+14 && events[1].overlaps &&
           events[2].overlaps && events[2].destination == boundary+16 && TakeWritebackEvents().empty(),
           "Writeback diagnostics lost alias, retry or overlapping copies");
+    Check(!GetPointerFast(cached+128, 1) && FlatRead8(uncached+128) == 0x55 && calls == 5,
+          "Independent XFB lost after retry");
     constexpr auto page = GuestFlat::kGuestPageSize;
     DeferRamWrite(boundary + page, page, snapshot);
     FlatRead8(uncached + 3*page);
@@ -367,6 +373,51 @@ void TestDeferredEdges() {
     Check(capacity.size()==8 && std::ranges::all_of(capacity, [&](const auto& event) {
         return !event.length && !event.overlaps && event.batch == capacity.front().batch;
     }), "Capacity flush reported as a RAM hit");
+    Memory::Reset();
+}
+
+void TestSelectiveWriteback() {
+    using namespace key::runtime;
+    using namespace MemoryInline;
+    constexpr auto p = kPageSize;
+    constexpr auto texture = Memory::kMem2PhysicalBase + p;
+    constexpr auto xfb = texture + 64;
+    constexpr auto cached = Memory::kMem2CachedBase + p;
+    constexpr auto uncached = Memory::kMem2UncachedBase + p;
+    Memory::Init(RamConfig(0, 3*p));
+    EnableDolDataWrites(0x80000400);
+    EnableWritebackProfiling(true);
+    auto fill = [](uint8_t value) {
+        return [value](std::span<uint8_t> dst) { std::ranges::fill(dst, value); };
+    };
+    // A small texture replaces the first quarter of the RAM image. The XFB
+    // starts at its exclusive end, on the same page and before it in FIFO order.
+    std::fill_n(Memory::GetPointer(texture, 64), 64, 0x11);
+    DeferRamWrite(xfb, 32, fill(0x22), true);
+    DeferRamWrite(texture, 16, fill(0x33));
+    auto* image = ResolveGuestRam(uncached, 64);
+    const auto first = TakeWritebackEvents();
+    Check(image && image[0] == 0x33 && image[15] == 0x33 && image[16] == 0x11 && image[63] == 0x11 &&
+          first.size() == 1 && first[0].overlaps && !first[0].xfb &&
+          !GetPointerFast(cached+64, 1) && GuestRamPage(xfb).empty() && !GetPointerFast(uncached+64, 1),
+          "Texture access materialized adjacent XFB or damaged the image tail");
+    DeferRamWrite(xfb, 32, fill(0x44), true);
+    FlatWriteRam8(cached+65, 0x55);
+    const auto second = TakeWritebackEvents();
+    Check(second.size() == 1 && second[0].xfb && second[0].overlaps &&
+          FlatRead32(uncached+64) == 0x44554444 && DeferredWriteStats().copies == 2 &&
+          GetPointerFast(xfb, 1), "XFB replacement or partial aliased store failed");
+
+    // Reading the tail of an older full image need not resolve a newer prefix.
+    DeferRamWrite(texture, 64, fill(0x66));
+    DeferRamWrite(texture, 16, fill(0x77));
+    DeferRamWrite(xfb, 32, fill(0x88), true);
+    Check(FlatRead8(cached+16) == 0x66 && DeferredWriteStats().copies == 3,
+          "Tail access forced an independent newer copy");
+    FlatWriteRam8(uncached+16, 0x99);
+    const auto* both = ResolveGuestRam(texture, 96);
+    Check(both && both[15] == 0x77 && both[16] == 0x99 && both[63] == 0x66 && both[64] == 0x88 &&
+          DeferredWriteStats().copies == 5, "Spanning access missed a copy or replayed the old tail");
     Memory::Reset();
 }
 
@@ -426,6 +477,7 @@ int main() {
         TestRanges();
         TestDeferredRam();
         TestDeferredEdges();
+        TestSelectiveWriteback();
         TestDevices();
 #ifdef WIICOMPILED_FASTMEM
         std::cout << "Wii memory backend: Fastmem\n";

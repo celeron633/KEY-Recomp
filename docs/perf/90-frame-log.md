@@ -18,7 +18,7 @@
 | `matrices`、`matrix_fallback` | 完成的原生位置矩阵上传次数及回退到原翻译函数的次数 |
 | `dx_draws`、`uploads`、`upload_bytes` | DX11 合并后实际 Draw 调用数、普通纹理上传次数和展开后的 RGBA8 字节数 |
 | `writebacks`、`writeback_us` | 真正执行的延迟写回次数和耗时。完整覆盖后直接丢弃的副本不计入 |
-| `full_hits`、`edge_hits` | 触发整批写回的 RAM 访问次数。按 FIFO 顺序首个相交副本的首个重叠字节分类，所在 4 KiB 页全部在该副本内计整页，否则计边缘。队列容量触发的写回不计 |
+| `full_hits`、`edge_hits` | 触发写回的 RAM 访问次数。按 FIFO 顺序首个相交副本的首个重叠字节分类，所在 4 KiB 页全部在该副本内计整页，否则计边缘。队列容量触发的写回不计 |
 | `edge_misses`、`coarse_misses` | 进入精确检查但与所有副本字节均不相交的访问。与副本共用 4 KiB 页计前者，仅共用 1 MiB 页计后者。每次检查最多计一次 |
 | `thread_cycles`、`cpu_100ns` | 游戏主机线程的 `QueryThreadCycleTime` 差值和 `GetThreadTimes` 内核加用户时间差值。后者单位为 100 纳秒，系统记账粒度较粗，应跨多帧汇总 |
 
@@ -48,7 +48,7 @@
 ### 布局和写回明细
 
 - `gx-layouts.csv` 按帧、图元操作码高五位（`primitive` 保留原位）、VCD 两个字、VAT 三个字和 TEV 级数分组，均为十进制。只统计实际展开的绘制包。`packets`、`vertices`、`expanded` 分别为包数、输入顶点和展开后顶点数。当前每帧 `expanded` 之和乘 112 应等于 `vertex_bytes`。查布局种数时只按 VCD/VAT 五个字去重。
-- `gx-writebacks.csv` 按 [RAM 写回顺序](../../runtime/src/memory.cpp)记录实际成功的副本。`batch` 相同表示同一次队列冲刷。`access,length` 是触发访问的物理地址和字节数，`destination,bytes` 是该副本的物理范围。`kind` 区分 `xfb` 和 `texture`。`reason` 为 `overlap` 时与访问相交，`other` 为随同写回，`capacity` 为队列已满（访问长度为零）。同批可以有多个相交副本。判断能否推迟 `other` 时还需检查副本之间的覆盖依赖。
+- `gx-writebacks.csv` 按 [RAM 写回顺序](../../runtime/src/memory.cpp)记录实际成功的副本。`batch` 相同表示同一次写回。`access,length` 是触发访问的物理地址和字节数，`destination,bytes` 是该副本的物理范围。`kind` 区分 `xfb` 和 `texture`。`reason` 为 `overlap` 时与访问相交，`other` 为随同写回，`capacity` 为队列已满（访问长度为零）。同批可以有多个相交副本。按范围选择后，`other` 只包含更早的重叠依赖。[旧版记录](11-gx-profile.md)还会包含整批写回时的无关副本。
 - `elapsed_ns` 只计该副本生产函数的主机耗时，包含可能的 GPU 等待。帧表的 `writeback_us` 还含队列维护等开销。完整覆盖后被丢弃的快照、未完成的生产函数和同步复制不产生明细。每帧事件行数应等于 `writebacks`。
 
 ## 如何比较两次记录
