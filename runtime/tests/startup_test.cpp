@@ -220,6 +220,57 @@ void TestWordRanges() {
     Throws<Memory::AccessViolation>([&] { copy(0xCC000000, dst); }, "0xCC000000");
 }
 
+void TestTranslatedFprs() {
+    using namespace key::runtime;
+    using namespace MemoryInline;
+    constexpr auto p = kPageSize;
+    Memory::Init(4*p);
+    EnableDolDataWrites(0x80000400);
+    constexpr uint64_t raw[]{0x8000000000000000ull, 0x7FF82468A0000000ull,
+                             0x36A0000000000000ull, 0xBFF8000000000000ull};
+    // Negative zero, quiet NaN with payload, smallest single (PSQ flush), -1.5.
+    constexpr uint32_t lanes[]{0x80000000, 0x7FC12345, 0, 0xBFC00000};
+    for (const auto offset : {p+3, 2*p-25}) {
+        CpuContext cpu{};
+        cpu.gpr[1] = 0x80000000 + offset;
+        for (unsigned i = 0; i < 4; ++i) cpu.fpr[28+i].raw = raw[i];
+        Memory::Write8(offset-1, 0xCC);
+        Memory::Write8(offset+64, 0xDD);
+#if defined(WIICOMPILED_STACK_RANGES) && defined(WIICOMPILED_RANGE_PROFILE)
+        const auto before = g_stackRanges;
+#endif
+        InvokeDirectCpu<0x80001900>(&cpu);
+#if defined(WIICOMPILED_STACK_RANGES) && defined(WIICOMPILED_RANGE_PROFILE)
+        Check(g_stackRanges.tries == before.tries+1 &&
+              g_stackRanges.hits == before.hits+(offset == p+3), "Interleaved FPR bounds");
+#endif
+        Check(Memory::Read8(offset-1) == 0xCC && Memory::Read8(offset+64) == 0xDD,
+              "FPR save wrote outside its slots");
+        for (unsigned i = 0; i < 4; ++i) {
+            const auto slot = offset + 16*i;
+            Check(Memory::Read64(slot) == raw[i] &&
+                  Memory::Read32(slot+8) == lanes[i] && Memory::Read32(slot+12) == lanes[i],
+                  "Translated stfd/psq_st bit pattern");
+        }
+        // Fill the second four doubles for the descending eight-register restore.
+        Memory::Write64(offset+96, raw[0]);
+        Memory::Write64(offset+112, raw[1]);
+        cpu.gpr[4] = 0xC0000100;
+        InvokeDirectCpu<0x80001A00>(&cpu);
+        Check(Memory::Read64(0x100) == raw[1] && Memory::Read64(0x108) == raw[0],
+              "Restored FPR payload, sign or order");
+    }
+    // The final pair extends eight bytes beyond the last double. It must
+    // fault before the lower registers are saved, without partial stores.
+    CpuContext cpu{};
+    cpu.gpr[1] = 4*p - 56;
+    cpu.fpr[31].raw = raw[1];
+    Memory::Write64(4*p-56, raw[3]);
+    Throws<Memory::AccessViolation>([&] { InvokeDirectCpu<0x80001900>(&cpu); }, "0x00400000");
+    Check(Memory::Read64(4*p-8) == raw[1] && Memory::Read64(4*p-56) == raw[3],
+          "Failed FPR group reordered stores");
+}
+
 void TestStackFprs() {
     // Exercise the same SSSE3 stack shuffles used by grouped stfd/psq_st saves.
     auto* stack = Memory::GetPointer(0, 32);
@@ -301,6 +352,7 @@ int main() {
         TestTrap();
         TestStackRanges();
         TestWordRanges();
+        TestTranslatedFprs();
         Memory::Reset();
         std::cout << "Synthetic PPC startup passed\n";
     } catch (const std::exception& e) {

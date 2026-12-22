@@ -1,6 +1,6 @@
 # CPU 与访存
 
-手写基线与 WiiCompiled 生成的 C++ 都包含 [guest_abi.h](../../third_party/wiicompiled/runtime/include/guest_abi/guest_abi.h)。LLVM-MinGW 保留 Win64 公开入口和 System V 函数体之间的调用约定。当前已验证启动和绘制各三段合成函数及其注册表，并通过[游戏启动配置](rk5e01.md#游戏启动配置)进入 Patch Castle。
+手写基线与 WiiCompiled 生成的 C++ 都包含 [guest_abi.h](../../third_party/wiicompiled/runtime/include/guest_abi/guest_abi.h)。LLVM-MinGW 保留 Win64 公开入口和 System V 函数体之间的调用约定。当前已验证启动、绘制和范围访存合成函数及其注册表，并通过[游戏启动配置](rk5e01.md#游戏启动配置)进入 Patch Castle。
 
 [合成样本](../../runtime/tests/translation/Program.cs)按大端序组装 PowerPC 指令，用 `FunctionTranslator` 逐个翻译函数。关闭叶函数内联以保留一次真实的跨函数调用。`TranslatedBuildShardEmitter` 生成函数和注册表。测试从注册表查找入口，绘制函数通过 `bl` 调用顶点函数，最后经间接分发补齐写管道。见[构建方式](../build/README.md)和[通过条件](../testing/README.md)。
 
@@ -53,6 +53,8 @@ Fastmem 每个 1 MiB 页用一个字节标识直接读写权限。先按 32 位�
 栈范围最多 64 KiB，必须完整落入同一个有读写权限的 1 MiB 页。检查页内剩余长度，避免先算末地址溢出。Checked 使用已发布偏移，Fastmem 使用相同权限对应的固定视图。最后一页、混合代码页、挂起副本、未映射地址和设备保守回退。解析本身不调用设备或写回回调。GPR 组直接复用上游成对及四字、八字辅助函数。
 
 普通范围对基址和最小位移做 32 位加法，之后按长度证明整个访问区间。同页只读组查读权限，能读取代码页。只写组查写权限，混合组同时检查两者。没有访问需求或长度为零时拒绝。保留上游的分组阈值，普通函数通常要求八次访问，已证明无客机调用且有入口 GQR 常量的内核可处理短组。未命中时按原顺序逐个访问，包括成对操作中第二个字出错时已生效的第一个字。
+
+浮点保存复用上游对连续 `stfd`、`psq_st` 的识别，仅覆盖已知 GQR0 为零的标量。以最低一对的地址减 8 作为起点，验证整组 2～4 个 16 字节槽，命中后按高寄存器到低寄存器依次保存。仅验证第一对会漏掉最低双精度值或最高单精度对。恢复连续 `lfd` 时使用已有的栈范围和成对大端还原。任何失败仍逐条执行，保留首个错误位置和之前的副作用。
 
 ### GPU 写回与 RAM 可见性
 

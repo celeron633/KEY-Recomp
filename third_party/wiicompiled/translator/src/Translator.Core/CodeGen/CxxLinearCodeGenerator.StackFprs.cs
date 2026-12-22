@@ -89,11 +89,9 @@ public sealed partial class CxxLinearCodeGenerator
             slots[count++] = next;
         if (count < 2) return -1;
 
-        // ResolvePsqPairHostD checks the entire D-form window. Keep both
-        // original pointers and the original instructions on any miss.
+        // KEY has no wrap mirrors. Prove all interleaved stfd/psq_st slots
+        // together, including the double just before the lowest pair.
         var low = slots[count - 1];
-        var doubles = low.Range is null ? "stack_pairs - 8" : $"{low.Range} + {low.RangeOffset}u";
-        var rangeCheck = low.Range is null ? "" : $" && {low.Range}";
         var arguments = new string[count];
         for (var i = 0; i < count; ++i)
         {
@@ -102,8 +100,8 @@ public sealed partial class CxxLinearCodeGenerator
             body.AppendLine($"    {pair.Destination} = {address};");
             arguments[count - 1 - i] = ToExpression(slots[i].Source, types);
         }
-        body.AppendLine($"    if (auto* stack_pairs = MemoryInline::ResolvePsqPairHostD<{low.Displacement}>({low.PairAddress.Destination}); stack_pairs{rangeCheck}) [[likely]] {{");
-        body.AppendLine($"        PpcSaveStackFprsInline({doubles}, stack_pairs, {{{string.Join(", ", arguments)}}});");
+        body.AppendLine($"    if (auto* slots = MemoryInline::ResolveStackRangeHost({low.PairAddress.Destination} - 8u, {16 * count}u)) [[likely]] {{");
+        body.AppendLine($"        PpcSaveStackFprsInline(slots, slots + 8, {{{string.Join(", ", arguments)}}});");
         body.AppendLine("    } else {");
         return low.End;
     }

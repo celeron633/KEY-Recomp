@@ -11,7 +11,8 @@ const uint Draw = 0x80001000, Vertices = Draw + 0x100, Flush = Draw + 0x200;
 const uint Startup = Draw + 0x300, TimeBase = Draw + 0x400, Quantize = Draw + 0x500;
 const uint Stack = Draw + 0x600, Interleaved = Draw + 0x700;
 const uint Words = Draw + 0x800;
-var code = new byte[0x900];
+const uint SaveFprs = Draw + 0x900, RestoreFprs = Draw + 0xA00;
+var code = new byte[0xB00];
 void Emit(uint address, params uint[] words)
 {
     if (words.Length > 64) throw new InvalidDataException("Guest slot overflow");
@@ -91,22 +92,41 @@ Emit(Words,
     0x90C40000, 0x90E40004, 0x91040008, 0x9124000C, // stw r6..9 to r4
     0x4E800020);
 
+// Scalar f28..31, each saved as a double and a duplicated GQR0 single pair.
+Emit(SaveFprs,
+    0xDBE10030, 0xF3E10038, 0xDBC10020, 0xF3C10028,
+    0xDBA10010, 0xF3A10018, 0xDB810000, 0xF3810008,
+    0x4E800020);
+Emit(RestoreFprs,
+    0xCBE10070, 0xCBC10060, 0xCBA10050, 0xCB810040,
+    0xCB610030, 0xCB410020, 0xCB210010, 0xCB010000,
+    0xD8040000 | (31u << 21), 0xD8040008 | (30u << 21), // stfd f31/f30 to r4
+    0x4E800020);
+
 var root = Directory.CreateDirectory(args.Single()).FullName;
 var functions = Directory.CreateDirectory(Path.Combine(root, "functions")).FullName;
 var native = Directory.CreateDirectory(Path.Combine(root, "native")).FullName;
 var range = AddressRange.FromStartAndSize(Draw, (uint)code.Length);
 var image = new ProgramImage(code, range, range, default, ChecksumUtilities.Sha256Hex(code), Draw);
 var translator = new FunctionTranslator(image);
-var entries = new HashSet<uint> { Draw, Vertices, Flush, Startup, TimeBase, Quantize, Stack, Interleaved, Words };
+var entries = new HashSet<uint> { Draw, Vertices, Flush, Startup, TimeBase, Quantize, Stack, Interleaved, Words, SaveFprs, RestoreFprs };
 var options = new TranslationOptions(KnownFunctionEntryPoints: entries, EnableLeafInlining: false);
 var metadata = new List<BaseTranslationFunctionMetadata>();
 int unsupported = 0;
 foreach (uint entry in entries)
 {
     // A call-free leaf with a known GQR entry uses the upstream short-range threshold.
-    var result = translator.Translate(entry, entry == Words
-        ? options with { GqrEntryConstants = new Dictionary<string, uint> { ["gqr0"] = 0 } }
-        : options);
+    var result = translator.Translate(entry, entry switch
+    {
+        Words => options with { GqrEntryConstants = new Dictionary<string, uint> { ["gqr0"] = 0 } },
+        SaveFprs => options with { GqrInvariants = new Dictionary<string, uint> { ["gqr0"] = 0 } },
+        _ => options
+    });
+    if (entry == SaveFprs && (!result.CxxCode.Contains("PpcSaveStackFprsInline(") ||
+                              !result.CxxCode.Contains("- 8u, 64u)")))
+        throw new InvalidDataException("Expected one complete interleaved FPR save");
+    if (entry == RestoreFprs && result.CxxCode.Split("PpcRestoreStackFprsInline(").Length != 5)
+        throw new InvalidDataException("Expected four FPR restore pairs");
     if (entry == Words && (result.CxxCode.Split("ResolveRangeHost").Length != 3 ||
                            result.CxxCode.Split("ReadResolvedPair32").Length != 3 ||
                            result.CxxCode.Split("WriteResolvedPair32").Length != 3))

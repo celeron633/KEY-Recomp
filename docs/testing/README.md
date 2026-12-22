@@ -190,6 +190,8 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 
 四字内核用已知 GQR0 的无调用函数，经同一翻译器生成读、写各一组，各含两个 32 位字对。启用 `KEY_RANGE_PROFILE` 和 `ALL` 时检查两次解析均命中。另测跨页、读写权限、挂起副本、第三个字越界时的地址、长度与已写前缀。`runtime.cpu` 还核对 16 位和 32 位字对的大端顺序、设备回退和 32 字节写管道。
 
+浮点样本通过翻译器发出 `stfd`、`psq_st` 和 `lfd`。同页、未对齐和跨页输入核对负零、带载荷 NaN、最小单精度非正规数、两条单精度通道的大端字节和恢复顺序。末尾单精度对越界时，须保留首个已写双精度值，低寄存器对应的内存仍为原值。
+
 ## 启动内存验证
 
 在仓库根目录运行 `ctest --preset release -R '^runtime\.boot_memory$'`。[测试](../../runtime/tests/boot_memory_test.cpp)在内存中构造 DOL、盘头、BI2、FST、TMD 和 apploader。只使用[已核对的地址和长度](../architecture/rk5e01.md#mem1-的装载顺序)，不读取游戏文件或调用 DOL 入口。
@@ -201,13 +203,17 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 
 ## 合成启动验证
 
-在仓库根目录运行 `ctest --preset release -R '^runtime\.startup$'`。[启动测试](../../runtime/tests/startup_test.cpp)使用 128 字节 MEM1 和三个[合成入口](../../runtime/tests/translation/Program.cs)。CTest 的 10 秒超时用于发现轮询无法退出。
+在仓库根目录运行 `ctest --preset release -R '^runtime\.startup$'`。[启动测试](../../runtime/tests/startup_test.cpp)先用 128 字节 MEM1 验证前三个[合成入口](../../runtime/tests/translation/Program.cs)，再用多个 1 MiB 页核对范围访问。CTest 的 10 秒超时用于发现轮询无法退出。
 
 | 入口 | 输入与通过条件 |
 | --- | --- |
 | `0x80001300` | 写 FPSCR、置 NI 并读回 `0xC0000006`。向 SPR 1017 写 `0x80201235`，轮询后读到 `0x80201234`，反序写入 `34 12` 并执行 `sc`。将目标改到 RAM 末字节时，应报告入口且不留下部分写入 |
 | `0x80001400` | 按高、低、高读取时基。合成时钟在第三次读取时从 tick `0xFFFFFFFF` 跨到 `0x100000001`，必须重试一次并返回后一值。另核对 SPR 22 递减和回绕、SPR 268、269、每秒 tick 数和大时间跨度 |
 | `0x80001500` | 双元素 S16 输入 -5、64，加载为 -2.5、32，存成 S8 字节 `F6 7F`。单元素栈输入 U8 201，加载为 402、1，存成 U16 201 |
+| `0x80001600` | 同页和跨页的八个 GPR 栈保存、恢复及挂起写回 |
+| `0x80001700` | 仅检查翻译结果，两个访问组之间可能有 FIFO 写入，禁止保留主机指针 |
+| `0x80001800` | 四字复制、权限和越界前缀，读写各解析一次 |
+| `0x80001900`、`0x80001A00` | 四组交错双精度与配对单精度保存和八个双精度恢复 |
 
 直接调用补测两个 `<1u, true>` 回退模板、浮点栈保存和恢复、NaN 和次正规数、GQR 假设不符、保留类型、越界和未支持的 MMIO。另检查 FPSCR 字段掩码、嵌套异常退出时的 NI 恢复、五种陷阱条件、启动寄存器独立读回和复位。对应[主机实现边界](../architecture/cpu.md)。
 
