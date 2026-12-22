@@ -18,6 +18,9 @@
 | `matrices`、`matrix_fallback` | 完成的原生位置矩阵上传次数及回退到原翻译函数的次数 |
 | `dx_draws`、`uploads`、`upload_bytes` | DX11 合并后实际 Draw 调用数、普通纹理上传次数和展开后的 RGBA8 字节数 |
 | `writebacks`、`writeback_us` | 真正执行的延迟写回次数和耗时。完整覆盖后直接丢弃的副本不计入 |
+| `full_hits`、`edge_hits` | 触发整批写回的 RAM 访问次数。按 FIFO 顺序首个相交副本的首个重叠字节分类，所在 4 KiB 页全部在该副本内计整页，否则计边缘。队列容量触发的写回不计 |
+| `edge_misses`、`coarse_misses` | 进入精确检查但与所有副本字节均不相交的访问。与副本共用 4 KiB 页计前者，仅共用 1 MiB 页计后者。每次检查最多计一次 |
+| `thread_cycles`、`cpu_100ns` | 游戏主机线程的 `QueryThreadCycleTime` 差值和 `GetThreadTimes` 内核加用户时间差值。后者单位为 100 纳秒，系统记账粒度较粗，应跨多帧汇总 |
 
 进一步定位时，将 `--frame-log` 换成 `--gx-profile`。它逐个 32 字节块读取主机时钟，会增加测量开销。额外三列 `gx_us`、`max_burst_us`、`max_gap_us` 分别为 FIFO 消费总耗时、最长一次消费和消费之间的最长间隔，单位为微秒。在显示复制处拆分跨帧的计时。消费包括解包、绘制、复制、驱动等待和窗口呈现。间隔可能包含游戏执行、输入、设备等待和主机调度。复制和写回可能已在消费时间内，不能简单相加。
 

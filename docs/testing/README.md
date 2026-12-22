@@ -184,6 +184,8 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 
 `runtime.cpu` 还在距挂起副本末端 32 字节处写入 364 次，必须保持零次提前写回。页内偏移 6 和 7 分别验证跨页访问的拦截与放行。生产者失败后重试须保留已完成区间的 CPU 修改和后续重叠写入顺序。详细边界见[CPU 与访存](../architecture/cpu.md)。
 
+[整页保护实验](../perf/09-copy-pages.md)由 `runtime_copy_bench` 单独运行。它逐项核对边缘未命中、整页与部分页命中、保护异常、写回次数、三个别名读写结果和未覆盖字节。运行时间不作为 CTest 阈值。
+
 ## 启动内存验证
 
 在仓库根目录运行 `ctest --preset release -R '^runtime\.boot_memory$'`。[测试](../../runtime/tests/boot_memory_test.cpp)在内存中构造 DOL、盘头、BI2、FST、TMD 和 apploader。只使用[已核对的地址和长度](../architecture/rk5e01.md#mem1-的装载顺序)，不读取游戏文件或调用 DOL 入口。

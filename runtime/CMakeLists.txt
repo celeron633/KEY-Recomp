@@ -14,6 +14,8 @@ endif()
 if(BUILD_TESTING)
     add_executable(runtime_mem1_bench EXCLUDE_FROM_ALL tests/mem1_bench.cpp)
     target_link_libraries(runtime_mem1_bench PRIVATE runtime)
+    add_executable(runtime_copy_bench EXCLUDE_FROM_ALL tests/copy_bench.cpp)
+    target_link_libraries(runtime_copy_bench PRIVATE runtime)
 
     add_executable(runtime_cpu_test tests/cpu_test.cpp)
     target_link_libraries(runtime_cpu_test PRIVATE runtime)

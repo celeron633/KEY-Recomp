@@ -353,11 +353,25 @@ void WriteResolvedFallbackFloat32(uint32_t a, double v) { Memory::WriteFloat32(a
 void WriteResolvedFallbackFloat64(uint32_t a, double v) { Memory::WriteFloat64(a, v); }
 
 bool ResolveDeferredReads(uint32_t address, size_t length) {
+    if (!length || ram.pending.empty()) return false;
     const auto physical = address & 0x3FFFFFFFu;
-    if (!length || !std::ranges::any_of(ram.pending, [&](const auto& w) {
-            return physical < w.end && (physical >= w.address || length > w.address - physical);
-        })) return false;
-    FlushWrites();
-    return true;
+    const auto last = physical + std::min<size_t>(length-1, UINT32_MAX-physical);
+    constexpr uint32_t mask = GuestFlat::kGuestPageSize - 1;
+    bool coarse = false, edge = false;
+    for (const auto& w : ram.pending) {
+        if (physical < w.end && last >= w.address) {
+            // Classify the first overlapping byte in FIFO order, once per flush.
+            const auto page = std::max(physical, w.address) & ~mask;
+            if (page >= w.address && page + mask < w.end) ++ram.writebacks.fullHits;
+            else ++ram.writebacks.edgeHits;
+            FlushWrites();
+            return true;
+        }
+        edge |= (physical & ~mask) < w.end && (last | mask) >= w.address;
+        coarse |= (physical & ~kPageMask) < w.end && (last | kPageMask) >= w.address;
+    }
+    if (edge) ++ram.writebacks.edgeMisses;
+    else if (coarse) ++ram.writebacks.coarseMisses;
+    return false;
 }
 }

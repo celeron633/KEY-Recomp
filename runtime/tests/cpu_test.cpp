@@ -294,6 +294,9 @@ void TestDeferredEdges() {
           FlatRead32(controller) == 256 && !calls && !DeferredWriteStats().copies,
           "Adjacent writes or speculative resolution flushed the snapshot");
     Check(FlatRead32(uncached+6) == 0x08555555 && calls == 1, "Missing aliased readback");
+    const auto first = DeferredWriteStats();
+    Check(first.edgeMisses == 365 && !first.coarseMisses && first.edgeHits == 1 && !first.fullHits,
+          "Unexpected partial-page statistics");
 
     DeferRamWrite(boundary+6, 256, snapshot);
     uint8_t* pointer{};
@@ -317,6 +320,11 @@ void TestDeferredEdges() {
     Check(attempts == 1 && FlatRead32(uncached+14) == 0x33335555 && attempts == 2 &&
           FlatRead8(boundary-1) == 0xAA && calls == 4 && DeferredWriteStats().copies == 5,
           "Writeback retry replayed completed work or changed FIFO order");
+    constexpr auto page = GuestFlat::kGuestPageSize;
+    DeferRamWrite(boundary + page, page, snapshot);
+    FlatRead8(uncached + 3*page);
+    Check(FlatRead8(cached + 2*page-1) == 0x55 && DeferredWriteStats().fullHits == 1 &&
+          DeferredWriteStats().coarseMisses == 1, "Full-page and coarse misses were not distinguished");
     Memory::Reset();
 }
 

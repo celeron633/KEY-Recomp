@@ -1,0 +1,13 @@
+mode,page,access,rounds,setup_ns,adjacent_ns,access_ns,protect,read_faults,write_faults,edge_misses,writebacks,writeback_ns
+sync,head,read,600,39500,82100,14000,0,0,0,0,0,0
+software,head,read,600,32700,1325900,76200,0,0,0,218400,600,37800
+sync,head,write,600,38000,83200,14500,0,0,0,0,0,0
+software,head,write,600,31800,1348800,86200,0,0,0,218400,600,38600
+sync,full,read,600,38800,83300,14400,0,0,0,0,0,0
+software,full,read,600,30800,1348300,74800,0,0,0,218400,600,39200
+sync,full,write,600,38600,82100,14300,0,0,0,0,0,0
+software,full,write,600,31100,1323600,81900,0,0,0,218400,600,38600
+sync,tail,read,600,38900,82900,14100,0,0,0,0,0,0
+software,tail,read,600,33100,1334600,77000,0,0,0,218400,600,38300
+sync,tail,write,600,41600,106000,15000,0,0,0,0,0,0
+software,tail,write,600,31700,1319200,80700,0,0,0,218400,600,38300

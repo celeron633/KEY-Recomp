@@ -26,6 +26,9 @@ void DeferRamWrite(uint32_t physical, uint32_t length,
                    std::function<void(std::span<uint8_t>)> produce);
 struct WritebackStats {
     uint64_t copies{}, elapsedNs{};
+    // Exact RAM checks that missed the bytes, split by 4 KiB edge vs coarse page.
+    uint64_t edgeMisses{}, coarseMisses{};
+    uint64_t fullHits{}, edgeHits{};
 };
 WritebackStats DeferredWriteStats();
 }

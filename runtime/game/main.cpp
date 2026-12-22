@@ -23,6 +23,7 @@
 #include <bcrypt.h>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <chrono>
 #include <cstring>
@@ -179,6 +180,7 @@ struct FrameLog {
 
     MatrixStats matrices{};
     WritebackStats writebacks{};
+    uint64_t lastCycles{}, lastCpu{};
     key::gx::RendererStats renderer{};
     uint64_t lastReads = 0;
     bool detailed = false;
@@ -204,7 +206,7 @@ struct FrameLog {
         file.open("captures/frame-times.csv");
         file << "xfb,interval_us,display_copy_us,texture_copy_us,texture_copies,draws,vertices,bursts"
                 ",idle_us,max_wait_us,disc_reads,matrices,matrix_fallback,dx_draws,uploads,upload_bytes"
-                ",writebacks,writeback_us";
+                ",writebacks,writeback_us,full_hits,edge_hits,edge_misses,coarse_misses,thread_cycles,cpu_100ns";
         if (detailed) file << ",gx_us,max_burst_us,max_gap_us";
         file << '\n';
     }
@@ -218,6 +220,12 @@ struct FrameLog {
         const auto reads = Ios().Disc()->ReadCount();
         const auto matrix = PositionMatrixStats();
         const auto writes = DeferredWriteStats();
+        ULONG64 cycles;
+        FILETIME created, exited, kernel, user;
+        if (!QueryThreadCycleTime(GetCurrentThread(), &cycles) ||
+            !GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user))
+            throw std::runtime_error("Cannot sample game thread time");
+        const auto cpu = std::bit_cast<uint64_t>(kernel) + std::bit_cast<uint64_t>(user);
         if (frames > 1) {
             file << frames << ',' << std::chrono::duration_cast<std::chrono::microseconds>(now-last).count()
                  << ',' << displayUs << ',' << textureUs << ',' << textures-lastTextures
@@ -226,7 +234,10 @@ struct FrameLog {
                  << ',' << reads-lastReads << ',' << matrix.fast-matrices.fast << ',' << matrix.fallback-matrices.fallback
                  << ',' << gpu.draws-renderer.draws << ',' << gpu.uploads-renderer.uploads
                  << ',' << gpu.uploadBytes-renderer.uploadBytes << ',' << writes.copies-writebacks.copies
-                 << ',' << (writes.elapsedNs-writebacks.elapsedNs)/1000;
+                 << ',' << (writes.elapsedNs-writebacks.elapsedNs)/1000
+                 << ',' << writes.fullHits-writebacks.fullHits << ',' << writes.edgeHits-writebacks.edgeHits
+                 << ',' << writes.edgeMisses-writebacks.edgeMisses << ',' << writes.coarseMisses-writebacks.coarseMisses
+                 << ',' << cycles-lastCycles << ',' << cpu-lastCpu;
             if (detailed) {
                 const auto us = [](auto d) { return std::chrono::duration_cast<std::chrono::microseconds>(d).count(); };
                 file << ',' << us(gx) << ',' << us(longestBurst) << ',' << us(longestGap);
@@ -240,6 +251,8 @@ struct FrameLog {
         lastReads = reads;
         matrices = matrix;
         writebacks = writes;
+        lastCycles = cycles;
+        lastCpu = cpu;
         renderer = gpu;
         last = now;
         lastBursts = bursts;
