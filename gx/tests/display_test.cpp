@@ -434,6 +434,7 @@ void TestTevArithmetic(D3D11Renderer& renderer, std::span<const uint8_t> setup,
         Check(std::equal(expected.begin(),expected.end(),pixels.begin()),message);
     };
     bp(0x41000018); // No blending. PREV = (120,110,140,80).
+    bp(0x28000040); // The scale and rounding cases read raster alpha 0.
     bp(0xE0050078); bp(0xE106E08C);
     cp.Feed(std::array<uint8_t,9>{0x10,0,0,0x10,0x0C,255,255,255,255});
     // PLAY01 subtracts texture RGB from PREV. PGW10008 biases alpha by -128.
@@ -811,7 +812,7 @@ void TestDisplay() {
     // Patch Castle scales the product of raster and texture alpha by 1/2.
     // The color combiner has an independent 1x scale.
     stream.clear();
-    bp(0x00000011); bp(0xC008F8AF); bp(0xC138F2F0);
+    bp(0x00000011); bp(0x28000040); bp(0xC008F8AF); bp(0xC138F2F0);
     xf(0x100C,0xFFFFFFC0);
     cp.Feed(stream);
     cp.Feed(quad);

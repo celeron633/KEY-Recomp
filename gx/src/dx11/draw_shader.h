@@ -4,11 +4,13 @@
 namespace key::gx::dx11 {
 // Drawing only. EFB copies and presentation have separate compute bindings.
 inline constexpr char drawShader[] = R"(
-struct Vertex { float4 pos : SV_POSITION; float4 color : COLOR0; float3 stq[8] : TEXCOORD0; };
-Vertex VS(float2 pos : POSITION, float4 color : COLOR0, float3 stq[8] : TEXCOORD0, float z : DEPTH) {
+struct Vertex { float4 pos : SV_POSITION; float4 color : COLOR0; float4 color1 : COLOR1; float3 stq[8] : TEXCOORD0; };
+Vertex VS(float2 pos : POSITION, float4 color : COLOR0, float4 color1 : COLOR1,
+          float3 stq[8] : TEXCOORD0, float z : DEPTH) {
     Vertex v;
     v.pos = float4(pos, z, 1);
     v.color = color;
+    v.color1 = color1;
     v.stq = stq;
     return v;
 }
@@ -157,7 +159,9 @@ float4 Modulate(Vertex v) : SV_TARGET {
     [unroll] for (uint i = 0; i < TEV_LIMIT; ++i) {
         uint4 op = stages[i];
         [branch] if (!op.w) break;
-        float4 raster = v.color;
+        uint channel = op.w - 1;
+        float4 raster = channel == 1 ? v.color1 : v.color;
+        if (channel == 7) raster = 0;
 #if INDIRECT
         uint4 stage = indStages[i];
         uint cmd = stage.x, refIndex = cmd & 3;
@@ -175,9 +179,8 @@ float4 Modulate(Vertex v) : SV_TARGET {
         if (cmd & 0x100000) ij += previous;
         previous = (ij << 8) >> 8; // Signed 24-bit TEV coordinates.
         float2 uv = float2(previous) / (128.0 * stage.zw);
-        if (stage.y == 5) raster = bump / 255.0;
-        if (stage.y == 6) raster = (bump | (bump >> 5)) / 255.0;
-        if (stage.y == 7) raster = 0;
+        if (channel == 5) raster = bump / 255.0;
+        if (channel == 6) raster = (bump | (bump >> 5)) / 255.0;
 #else
         float3 coord = v.stq[i];
         float2 uv = coord.z == 0 ? coord.xy : coord.xy / coord.z;

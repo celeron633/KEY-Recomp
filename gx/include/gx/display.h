@@ -42,7 +42,8 @@ private:
     void WriteBp(uint32_t word);
     void WriteXf(unsigned start, std::span<const uint8_t> data, unsigned count);
     void CopyEfb(uint32_t control);
-    void PrepareTev(GxDrawState& state, unsigned stages, unsigned generators);
+    // Returns whether any stage selects the second XF color channel.
+    bool PrepareTev(GxDrawState& state, unsigned stages, unsigned generators);
     void Draw(std::span<const uint8_t> packet, const VertexLayout& layout);
     std::span<const uint8_t> Array(unsigned slot, unsigned index, unsigned size) const;
     std::shared_ptr<GpuTexture> Texture(unsigned slot);

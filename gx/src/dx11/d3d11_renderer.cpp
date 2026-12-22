@@ -32,7 +32,7 @@ ComPtr<ID3DBlob> Compile(std::string_view source, const char* entry, const char*
 }
 
 static_assert(MaxTevStages+MaxIndirectStages==12 && sizeof(IndirectParameters)==320);
-static_assert(MaxTevStages == 8 && sizeof(ScreenVertex) == 112);
+static_assert(MaxTevStages == 8 && sizeof(ScreenVertex) == 116);
 static_assert(offsetof(TevParameters, alphaTest) == 320 && offsetof(TevParameters, swapTables) == 324 &&
               sizeof(TevParameters) == 336);
 }
@@ -99,13 +99,14 @@ D3D11Renderer::Impl::Impl(uint32_t w, uint32_t h, Adapter adapter, RenderQuality
     params.ByteWidth=sizeof(IndirectParameters);
     Check(device->CreateBuffer(&params, nullptr, &indirectUniforms), "Create indirect constants");
     context->PSSetConstantBuffers(1, 1, indirectUniforms.GetAddressOf());
-    D3D11_INPUT_ELEMENT_DESC fields[3 + MaxTevStages]{
+    D3D11_INPUT_ELEMENT_DESC fields[4 + MaxTevStages]{
         {"POSITION",0,DXGI_FORMAT_R32G32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
         {"COLOR",0,DXGI_FORMAT_R8G8B8A8_UNORM,0,8,D3D11_INPUT_PER_VERTEX_DATA,0},
+        {"COLOR",1,DXGI_FORMAT_R8G8B8A8_UNORM,0,offsetof(ScreenVertex,rgba1),D3D11_INPUT_PER_VERTEX_DATA,0},
         {"DEPTH",0,DXGI_FORMAT_R32_FLOAT,0,12,D3D11_INPUT_PER_VERTEX_DATA,0}
     };
     for (unsigned i=0; i<MaxTevStages; ++i)
-        fields[i+3] = {"TEXCOORD",i,DXGI_FORMAT_R32G32B32_FLOAT,0,16+i*12,D3D11_INPUT_PER_VERTEX_DATA,0};
+        fields[i+4] = {"TEXCOORD",i,DXGI_FORMAT_R32G32B32_FLOAT,0,16+i*12,D3D11_INPUT_PER_VERTEX_DATA,0};
     ComPtr<ID3D11InputLayout> input;
     Check(device->CreateInputLayout(fields, std::size(fields), vs->GetBufferPointer(), vs->GetBufferSize(), &input), "Create input layout");
     context->IASetInputLayout(input.Get());

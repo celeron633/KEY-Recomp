@@ -178,6 +178,34 @@ void Primitives(Fixture& f) {
     f.Check(9,9,Texel(0,0),"Disabled point offset");
 }
 
+void RasterChannels(Fixture& f) {
+    // Fountain Gardens pole: texture * COLOR0, then add COLOR1 without a texture.
+    f.Direct();
+    f.XF(0x100B,0x11213141); f.XF(0x100D,0xFFFFFF60);
+    f.XF(0x100F,0x202); f.XF(0x1011,0);
+    f.BP(0,0x421); f.BP(0x28,0x0BF040);
+    f.BP(0xC0,0x08F8AF); f.BP(0xC1,0x08F2F0);
+    f.BP(0xC2,0x08AFF0); f.BP(0xC3,0x08FF80);
+    f.Quad();
+    f.Check(8,8,{72,104,112,255},"Pole added the wrong raster channel");
+
+    // The bell has the same final addition in stage 3 of the long shader.
+    f.BP(0,0xC21); f.BP(0x28,0x03F040); f.BP(0x29,0x0BF03F);
+    f.BP(0xC2,0x08FFF0); f.BP(0xC4,0x08FFF0); f.BP(0xC5,0x08FF80);
+    f.BP(0xC6,0x08AFF0); f.BP(0xC7,0x08FF80);
+    f.Quad();
+    f.Check(8,8,{72,104,112,255},"Bell added the wrong raster channel");
+
+    // Changing only TREF must split the batch. COLOR1 alpha uses its own control.
+    f.BP(0,0x21); f.BP(0xC0,0x08FFFA); f.BP(0xC1,0x08FFD0);
+    f.BP(0x28,0); f.Draw(0x80,{{0,0},{8,0},{8,16},{0,16}});
+    f.BP(0x28,1<<7); f.Draw(0x80,{{8,0},{16,0},{16,16},{8,16}});
+    f.Check(4,8,white,"Raster 0 batch");
+    f.Check(12,8,{16,32,48,96},"Raster 1 material or alpha");
+    f.BP(0x28,7<<7); f.Quad();
+    f.Check(8,8,{0,0,0,0},"Zero raster channel");
+}
+
 void Indirect(Fixture& f) {
     f.Direct();
     // BULLET00 and PLAY01 use a separate map/coord 2 with an identity
@@ -237,6 +265,9 @@ void Indirect(Fixture& f) {
     f.Check(8,8,{224,224,224,224},"Bump alpha");
     f.BP(0x28,6<<7); f.Quad();
     f.Check(8,8,{231,231,231,231},"Normalized bump alpha");
+    f.XF(0x100D,0x12345678); f.XF(0x100F,0);
+    f.BP(0,0x10023); f.BP(0x28,1<<7); f.Quad();
+    f.Check(8,8,{18,52,86,120},"Indirect raster 1");
 }
 }
 
@@ -247,6 +278,7 @@ int main(int argc,char** argv) {
         IndexedTriangles(f);
         IndexLimits(f);
         Primitives(f);
+        RasterChannels(f);
         Indirect(f);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

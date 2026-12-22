@@ -62,11 +62,11 @@ float LightWeight(const uint32_t* light, uint32_t control, Vec3 position, Vec3 n
 }
 
 void Shade(std::array<uint8_t,4>& rgba, const uint32_t* xf, const uint8_t* color,
-           unsigned matrix, Vec3 position, Vec3 normal) {
+           unsigned matrix, Vec3 position, Vec3 normal, unsigned channel) {
     const auto mask = [](uint32_t control) {
         return (control & 2) ? ((control >> 2) & 15) | ((control >> 7) & 0xF0) : 0u;
     };
-    if (mask(xf[0x100E]) || mask(xf[0x1010])) {
+    if (mask(xf[0x100E + channel]) || mask(xf[0x1010 + channel])) {
         const unsigned base = 0x400 + 3*((matrix/4)&31);
         Vec3 transformed;
         for (unsigned j=0; j<3; ++j)
@@ -75,7 +75,7 @@ void Shade(std::array<uint8_t,4>& rgba, const uint32_t* xf, const uint8_t* color
         normal = Unit(transformed);
     }
     for (unsigned first : {0u,3u}) {
-        const auto control = xf[first ? 0x1010 : 0x100E];
+        const auto control = xf[(first ? 0x1010 : 0x100E) + channel];
         const unsigned end = first ? 4 : 3;
         std::array<float,4> lighting{};
         for (unsigned j=first; j<end; ++j) {
@@ -83,8 +83,8 @@ void Shade(std::array<uint8_t,4>& rgba, const uint32_t* xf, const uint8_t* color
                 if (color && (control & bit)) return color[j];
                 return uint8_t(xf[reg] >> (24-8*j));
             };
-            rgba[j] = component(0x100C,1);
-            lighting[j] = component(0x100A,64);
+            rgba[j] = component(0x100C + channel,1);
+            lighting[j] = component(0x100A + channel,64);
         }
         if (!(control & 2)) continue;
         for (unsigned bits=mask(control); bits; bits &= bits-1) {
@@ -161,7 +161,7 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
     const auto stages = 1 + ((bp_[0] >> 10) & 15);
     const auto generators = bp_[0] & 15;
     if (profile) ++profile->preparations;
-    PrepareTev(state,stages,generators);
+    const bool needsColor1 = PrepareTev(state,stages,generators);
     if (!SupportsDescriptor(layout))
         throw std::runtime_error("Unsupported GX vertex descriptor");
     const auto textureMatrices = layout.TextureMatrixMask();
@@ -244,7 +244,8 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
         const auto colorMode = (layout.low >> 13)&3;
         if (colorMode && ((layout.a>>14)&7) != 5) throw std::runtime_error("Expected RGBA8 vertex color");
         const auto* color = colorMode ? field(2,colorMode,4) : nullptr;
-        Shade(v.rgba,xf_.data(),color,matrix,position,normal);
+        Shade(v.rgba,xf_.data(),color,matrix,position,normal,0);
+        if (needsColor1) Shade(v.rgba1,xf_.data(),nullptr,matrix,position,normal,1);
         // TEX4 crosses the VAT B/C boundary. All coordinates have a
         // count bit, a three-bit component format and a five-bit shift.
         const uint32_t formats[]{layout.a>>21, layout.b, layout.b>>9, layout.b>>18,

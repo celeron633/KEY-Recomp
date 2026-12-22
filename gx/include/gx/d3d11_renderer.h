@@ -28,6 +28,7 @@ struct ScreenVertex {
     float z;
     // Per TEV stage for direct draws, per generator for indirect draws.
     std::array<std::array<float,3>,MaxTevStages> stq;
+    std::array<uint8_t,4> rgba1{};
 };
 
 struct GpuTexture;
@@ -40,7 +41,7 @@ enum class TriangleTopology { List, Strip, Fan };
 struct alignas(16) TevParameters {
     std::array<std::array<float,4>,4> registers{};
     std::array<std::array<float,4>,MaxTevStages> constants{};
-    // Color equation, alpha equation, texture coordinate and enabled flag.
+    // Color equation, alpha equation, texture coordinate, raster selector + 1 (0 disables).
     std::array<std::array<uint32_t,4>,MaxTevStages> stages{};
     uint32_t alphaTest = 0x3F0000;
     // Four RGBA maps, two bits per output component. 0xE4 preserves RGBA.
@@ -48,7 +49,7 @@ struct alignas(16) TevParameters {
 };
 // Only indirect draws need a second pixel constant buffer and source maps.
 struct alignas(16) IndirectParameters {
-    // Command, raster channel, direct image width and height.
+    // Command, reserved, direct image width and height.
     std::array<std::array<uint32_t,4>,MaxTevStages> stages{};
     // Coordinate, packed S/T shifts, source image width and height.
     std::array<std::array<uint32_t,4>,MaxIndirectStages> sources{};

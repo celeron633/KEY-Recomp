@@ -38,7 +38,7 @@ void IndirectMatrices(IndirectParameters& params, const std::array<uint32_t,256>
 }
 }
 
-void Display::PrepareTev(GxDrawState& state, unsigned stages, unsigned generators) {
+bool Display::PrepareTev(GxDrawState& state, unsigned stages, unsigned generators) {
     state.tev.alphaTest = bp_[0xF3];
     const auto indirectCount = (bp_[0] >> 16) & 7;
     if (indirectCount>MaxIndirectStages)
@@ -79,6 +79,7 @@ void Display::PrepareTev(GxDrawState& state, unsigned stages, unsigned generator
         const auto rg = bp_[0xF6+2*i] & 15, ba = bp_[0xF7+2*i] & 15;
         state.tev.swapTables |= (rg | (ba << 4)) << (8*i);
     }
+    bool needsColor1 = false;
     for (unsigned i=0; i<stages; ++i) {
         const auto c = bp_[0xC0 + 2*i], a = bp_[0xC1 + 2*i];
         // Bias 3 changes the meaning of the subtract and scale fields.
@@ -92,14 +93,18 @@ void Display::PrepareTev(GxDrawState& state, unsigned stages, unsigned generator
         }
         if (indirect) {
             const auto image=bp_[0x88+unit(map)];
-            indirect->params.stages[i]={bp_[0x10+i],(order>>7)&7,
+            indirect->params.stages[i]={bp_[0x10+i],0,
                                         (image&1023)+1,((image>>10)&1023)+1};
         }
-        state.tev.stages[i] = {c, a, indirect && coord>=generators ? 0 : coord, 1};
+        // Raster selection is independent of the texture enable bit.
+        const auto raster = (order >> 7) & 7;
+        needsColor1 |= raster == 1;
+        state.tev.stages[i] = {c, a, indirect && coord>=generators ? 0 : coord, raster + 1};
         const auto selects = bp_[0xF6+i/2] >> (4+10*(i%2));
         for (unsigned j=0; j<4; ++j)
             state.tev.constants[i][j] = Constant(tev_.data()+8, (selects >> (j==3 ? 5 : 0)) & 31,j);
     }
     state.indirect=std::move(indirect);
+    return needsColor1;
 }
 }
