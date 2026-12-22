@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <numeric>
 #include <sstream>
 #include <stdexcept>
 
@@ -85,39 +86,59 @@ void D3D11Renderer::Impl::Bind(const GxDrawState& state) {
     context->PSSetSamplers(0, TextureSlots, filters);
 }
 
-void D3D11Renderer::Impl::Draw(std::span<const ScreenVertex> vertices) {
-    detail::ProfileTimer timer(profile, &DrawProfile::submit);
-    const UINT count = vertices.size();
-    if (!count) return;
+template<class T>
+UINT D3D11Renderer::Impl::Stream(StreamBuffer& stream, std::span<const T> data, D3D11_BIND_FLAG bind) {
+    auto& [buffer, capacity, cursor] = stream;
+    const UINT count = data.size();
     if (count > capacity) {
         D3D11_BUFFER_DESC desc{};
         // Reserve room for many small GX packets. Do not rename a large
         // dynamic resource for every subsequent three-vertex draw.
-        desc.ByteWidth = UINT(sizeof(ScreenVertex)) * std::bit_ceil(std::max(count, 32768u));
+        desc.ByteWidth = UINT(sizeof(T)) * std::bit_ceil(std::max(count, 32768u));
         desc.Usage = D3D11_USAGE_DYNAMIC;
-        desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+        desc.BindFlags = bind;
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
         ComPtr<ID3D11Buffer> next;
-        Check(device->CreateBuffer(&desc, nullptr, &next), "Create vertex buffer");
+        Check(device->CreateBuffer(&desc, nullptr, &next), "Create geometry buffer");
         buffer = std::move(next);
-        capacity = desc.ByteWidth / sizeof(ScreenVertex);
+        capacity = desc.ByteWidth / sizeof(T);
         cursor = 0;
-        const UINT stride = sizeof(ScreenVertex), offset = 0;
-        context->IASetVertexBuffers(0, 1, buffer.GetAddressOf(), &stride, &offset);
+        if (bind == D3D11_BIND_INDEX_BUFFER) {
+            context->IASetIndexBuffer(buffer.Get(), DXGI_FORMAT_R16_UINT, 0);
+        } else {
+            const UINT stride = sizeof(T), offset = 0;
+            context->IASetVertexBuffers(0, 1, buffer.GetAddressOf(), &stride, &offset);
+        }
     }
     // Only append to unused storage. At wrap, DISCARD allows the driver
     // to keep the old contents alive for draws still in flight.
     if (count > capacity - cursor) cursor = 0;
     const auto mode = cursor ? D3D11_MAP_WRITE_NO_OVERWRITE : D3D11_MAP_WRITE_DISCARD;
     D3D11_MAPPED_SUBRESOURCE mapped{};
-    Check(context->Map(buffer.Get(), 0, mode, 0, &mapped), "Map vertices");
-    std::memcpy(static_cast<ScreenVertex*>(mapped.pData) + cursor, vertices.data(), vertices.size_bytes());
+    Check(context->Map(buffer.Get(), 0, mode, 0, &mapped), "Map geometry buffer");
+    std::memcpy(static_cast<T*>(mapped.pData) + cursor, data.data(), data.size_bytes());
     context->Unmap(buffer.Get(), 0);
-    context->Draw(count, cursor);
+    const UINT start = cursor;
+    cursor += count;
+    return start;
+}
+
+void D3D11Renderer::Impl::Draw(std::span<const ScreenVertex> vertices, std::span<const uint16_t> elements) {
+    detail::ProfileTimer timer(profile, &DrawProfile::submit);
+    if (vertices.empty()) return;
+    const auto base = Stream(vertexStream, vertices, D3D11_BIND_VERTEX_BUFFER);
+    if (elements.empty()) {
+        context->Draw(vertices.size(), base);
+    } else {
+        const auto start = Stream(indexStream, elements, D3D11_BIND_INDEX_BUFFER);
+        context->DrawIndexed(elements.size(), start, base);
+    }
     resolveDirty = nativeDirty = true;
     ++stats.draws;
-    if (profile) profile->vertexBytes += vertices.size_bytes();
-    cursor += count;
+    if (profile) {
+        profile->vertexBytes += vertices.size_bytes();
+        profile->indexBytes += elements.size_bytes();
+    }
 }
 
 bool D3D11Renderer::Impl::Matches(const GxDrawState& state) const {
@@ -132,16 +153,54 @@ bool D3D11Renderer::Impl::Matches(const GxDrawState& state) const {
 
 void D3D11Renderer::Impl::Flush() {
     if (batch.empty()) return;
-    Draw(batch);
+    Draw(batch, indices);
     batch.clear();
+    indices.clear();
     batchState.images = {};
     batchState.indirect.reset();
 }
 
-void D3D11Renderer::Impl::Append(std::span<const ScreenVertex> vertices, const GxDrawState& state) {
+namespace {
+void AppendIndices(std::vector<uint16_t>& indices, unsigned base, unsigned count, TriangleTopology topology) {
+    // A batch stays non-indexed until a packet actually shares vertices.
+    if (topology == TriangleTopology::List) {
+        if (indices.empty()) return;
+        const auto start = indices.size();
+        indices.resize(start + count);
+        std::iota(indices.begin() + start, indices.end(), base);
+        return;
+    }
+    if (indices.empty() && base) {
+        indices.resize(base);
+        std::iota(indices.begin(), indices.end(), 0u);
+    }
+    for (unsigned i = 2; i < count; ++i) {
+        const auto last = base + i;
+        if (topology == TriangleTopology::Fan) {
+            indices.push_back(base);
+            indices.push_back(last - 1);
+        } else {
+            indices.push_back(last - 2 + (i & 1));
+            indices.push_back(last - 1 - (i & 1));
+        }
+        indices.push_back(last);
+    }
+}
+}
+
+void D3D11Renderer::Impl::Append(std::span<const ScreenVertex> vertices, const GxDrawState& state,
+                                TriangleTopology topology) {
     if (vertices.empty() || state.cull == CullMode::All) return;
-    if (vertices.size() % 3) throw std::invalid_argument("Incomplete GX triangle");
+    if (topology == TriangleTopology::List) {
+        if (vertices.size() % 3) throw std::invalid_argument("Incomplete GX triangle");
+    } else {
+        if (vertices.size() < 3) return;
+        if (vertices.size() > UINT16_MAX) throw std::invalid_argument("GX vertex count exceeds 16 bits");
+        if (vertices.size() == 3) topology = TriangleTopology::List;
+    }
+    // Flush before rebasing. Larger GX packets use their own zero-based draw.
     constexpr size_t limit = 8192;
+    static_assert(limit <= UINT16_MAX);
     if (!batch.empty() && (batch.size() + vertices.size() > limit || !Matches(state))) Flush();
     if (batch.empty()) {
         detail::ProfileTimer timer(profile, &DrawProfile::bind, &DrawProfile::batch);
@@ -149,9 +208,15 @@ void D3D11Renderer::Impl::Append(std::span<const ScreenVertex> vertices, const G
         context->RSSetState(rasterizers.at(static_cast<size_t>(state.cull)).Get());
         Bind(state);
         timer.Next(nullptr);
-        if (vertices.size() >= limit) return Draw(vertices);
+        if (vertices.size() >= limit) {
+            AppendIndices(indices, 0, vertices.size(), topology);
+            Draw(vertices, indices);
+            indices.clear();
+            return;
+        }
         batchState = state;
     }
+    AppendIndices(indices, batch.size(), vertices.size(), topology);
     batch.insert(batch.end(), vertices.begin(), vertices.end());
 }
 
@@ -211,12 +276,13 @@ std::shared_ptr<GpuTexture> D3D11Renderer::Upload(uint32_t w, uint32_t h, std::s
     return texture;
 }
 
-void D3D11Renderer::DrawTriangles(std::span<const ScreenVertex> vertices, const GxDrawState& state) {
+void D3D11Renderer::DrawTriangles(std::span<const ScreenVertex> vertices, const GxDrawState& state,
+                                 TriangleTopology topology) {
     auto* profile = impl_->profile;
     detail::ProfileTimer timer(profile, &DrawProfile::batch);
     // Draw also runs outside Append, e.g. the last flush before an EFB copy.
     const auto submitted = profile ? profile->submit : DrawProfile::Duration{};
-    impl_->Append(vertices, state);
+    impl_->Append(vertices, state, topology);
     if (profile) profile->batch -= profile->submit - submitted;
 }
 }

@@ -172,7 +172,7 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
     timer.Next(&DrawProfile::vertices);
     auto& vertices = vertexBuffer_;
     vertices.clear();
-    vertices.reserve(primitive==0x90 ? count : count*(expand ? 6 : 3));
+    vertices.reserve(expand ? count*6 : primitive==0x80 ? count/4*6 : count);
     std::array<float,8> offsets{};
     float dx=0, dy=0;
     if (expand) {
@@ -192,7 +192,7 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
     // produce equal vertices. Adjacent faces often share the last edge.
     const bool directTriangles = primitive == 0x90 && !(layout.low & 0x5400) && !(layout.high & 0xAAAA);
     const auto* p = packet.data() + 3;
-    ScreenVertex first{}, prev{}, before{};
+    ScreenVertex first{}, prev{};
     for (unsigned i=0; i<count; ++i) {
         const auto end = p + stride;
         if (directTriangles && i >= 2 && !std::memcmp(p, p - 2*stride, stride)) {
@@ -295,30 +295,23 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
             prev=v;
             continue;
         }
-        if (primitive == 0x90) {
-            vertices.push_back(v);
-            continue;
-        }
         if (primitive == 0x80) {
             if (i%4 == 0) first = v;
             if (i%4 >= 2) vertices.insert(vertices.end(), {first,prev,v});
-        } else if (primitive == 0xA0) {
-            if (i == 0) first = v;
-            if (i >= 2) vertices.insert(vertices.end(), {first,prev,v});
-        } else if (i >= 2) {
-            if (i & 1) vertices.insert(vertices.end(), {prev,before,v});
-            else vertices.insert(vertices.end(), {before,prev,v});
+            prev = v;
+        } else {
+            vertices.push_back(v);
         }
-        before = prev;
-        prev = v;
     }
     timer.Next(nullptr);
+    const auto topology = primitive == 0x98 ? TriangleTopology::Strip :
+                          primitive == 0xA0 ? TriangleTopology::Fan : TriangleTopology::List;
     if (profile) {
         auto& counts = profile->layouts[{uint32_t(primitive),layout.low,layout.high,layout.a,layout.b,layout.c,stages}];
         ++counts.packets;
         counts.vertices += count;
-        counts.expanded += vertices.size();
+        counts.expanded += topology == TriangleTopology::List ? vertices.size() : 3*(count-2);
     }
-    renderer_.DrawTriangles(vertices,state);
+    renderer_.DrawTriangles(vertices,state,topology);
 }
 }

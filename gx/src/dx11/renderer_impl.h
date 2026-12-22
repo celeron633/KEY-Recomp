@@ -38,7 +38,10 @@ struct D3D11Renderer::Impl {
     void ComputeShader(const char* entry, ComPtr<ID3D11ComputeShader>& shader);
 
     // Pipeline state and the pending triangle batch.
-    ComPtr<ID3D11Buffer> buffer;
+    struct StreamBuffer {
+        ComPtr<ID3D11Buffer> buffer;
+        UINT capacity = 0, cursor = 0;
+    } vertexStream, indexStream;
     ComPtr<ID3D11PixelShader> pixel;
     std::array<ComPtr<ID3D11PixelShader>,3> modulate;
     ComPtr<ID3D11PixelShader> indirectShader;
@@ -48,15 +51,16 @@ struct D3D11Renderer::Impl {
     std::unordered_map<unsigned,ComPtr<ID3D11BlendState>> blends;
     std::unordered_map<unsigned,ComPtr<ID3D11DepthStencilState>> depths;
     std::unordered_map<unsigned,ComPtr<ID3D11SamplerState>> samplers;
-    UINT capacity = 0, cursor = 0;
     std::vector<ScreenVertex> batch;
+    std::vector<uint16_t> indices;
     GxDrawState batchState;
 
     ID3D11SamplerState* Sampler(unsigned mode);
     void Bind(const GxDrawState& state);
-    void Draw(std::span<const ScreenVertex> vertices);
+    template<class T> UINT Stream(StreamBuffer& stream, std::span<const T> data, D3D11_BIND_FLAG bind);
+    void Draw(std::span<const ScreenVertex> vertices, std::span<const uint16_t> elements = {});
     bool Matches(const GxDrawState& state) const;
-    void Append(std::span<const ScreenVertex> vertices, const GxDrawState& state);
+    void Append(std::span<const ScreenVertex> vertices, const GxDrawState& state, TriangleTopology topology);
     void Flush();
 
     // Native readback and presentation share the resolved EFB.

@@ -16,7 +16,7 @@
 | `draws`、`vertices`、`bursts` | 同一间隔内的 FIFO 绘制命令、原始顶点和 32 字节数据块数量 |
 | `idle_us`、`max_wait_us`、`disc_reads` | 调度器等待设备的总时间、最长一次等待和光盘读取请求数。等待包含正常的 VI 限速 |
 | `matrices`、`matrix_fallback` | 完成的原生位置矩阵上传次数及回退到原翻译函数的次数 |
-| `dx_draws`、`uploads`、`upload_bytes` | DX11 合并后实际 Draw 调用数、普通纹理上传次数和展开后的 RGBA8 字节数 |
+| `dx_draws`、`uploads`、`upload_bytes` | DX11 合并后实际 Draw 与 DrawIndexed 调用数之和、普通纹理上传次数和展开后的 RGBA8 字节数 |
 | `writebacks`、`writeback_us` | 真正执行的延迟写回次数和耗时。完整覆盖后直接丢弃的副本不计入 |
 | `full_hits`、`edge_hits` | 触发写回的 RAM 访问次数。按 FIFO 顺序首个相交副本的首个重叠字节分类，所在 4 KiB 页全部在该副本内计整页，否则计边缘。队列容量触发的写回不计 |
 | `edge_misses`、`coarse_misses` | 进入精确检查但与所有副本字节均不相交的访问。与副本共用 4 KiB 页计前者，仅共用 1 MiB 页计后者。每次检查最多计一次 |
@@ -37,11 +37,12 @@
 | `state_us` | [绘制包检查与状态准备](../../gx/src/display/draw.cpp)，含 TEV 公式和常量，扣除纹理请求 |
 | `texture_us` | [纹理查找](../../gx/src/display/display.cpp)、读取源数据、比对、维护缓存与发出合成命令。包含由读取触发的写回，扣除解码、上传和合成前的绘制提交 |
 | `decode_us`、`upload_us` | 普通纹理未命中时转为 RGBA8、创建 DX11 纹理和资源视图 |
-| `vertex_us` | 读取属性、顶点变换、光照、纹理坐标生成和图元展开 |
-| `batch_us`、`bind_us`、`submit_us` | [合批判断与追加](../../gx/src/dx11/pipeline.cpp)、绑定绘制状态与常量、顶点缓冲创建或映射到发出 Draw。提交包括复制前冲刷的最后一批 |
+| `vertex_us` | 读取属性、顶点变换、光照、纹理坐标生成和非索引图元展开 |
+| `batch_us`、`bind_us`、`submit_us` | [合批判断、追加和索引生成](../../gx/src/dx11/pipeline.cpp)、绑定绘制状态与常量、顶点和索引缓冲创建或映射到发出 Draw 或 DrawIndexed。提交包括复制前冲刷的最后一批 |
 | `bp_writes`、`bp_changes`、`cp_writes`、`cp_changes`、`xf_words`、`xf_changes` | 写入字数和其中值改变的字数。BP 按掩码生效后的值比较，XF 含索引加载。重复值仍可能触发复制或中断 |
 | `texture_requests`、`source_reads`、`source_bytes`、`snapshot_hits` | 每包按贴图单元去重后的请求、普通纹理 RAM 读取次数及请求字节数、直接采样 GPU 副本次数。源字节数不含调色板，不能据此推算实际内存总线流量 |
 | `preparations`、`binds`、`indirect_binds`、`vertex_bytes` | 通过图元检查并准备 TEV 的包数、批次绑定次数、其中使用间接纹理状态的次数、实际复制进动态顶点缓冲的字节数 |
+| `index_bytes` | 复制进动态索引缓冲的字节数，包含混合批次中列表的顺序索引。与 `vertex_bytes` 相加得到几何上传量 |
 | `composites`、`composite_hits`、`tail_changes` | 部分覆盖合成的 GPU 调度次数、使用合成图像的请求数（含首次）、因 RAM 尾部不同而回退的次数。核对尾部的读取计入 `source_reads` 和 `source_bytes`。缺少底图时直接走普通纹理路径 |
 | `gpu_base_composites` | 上述调度中直接使用全尺寸 GPU 快照作底图的次数。这条路径不读取 RAM 尾部。其余合成使用已核对尾部的普通纹理缓存 |
 
@@ -49,7 +50,7 @@
 
 ### 布局和写回明细
 
-- `gx-layouts.csv` 按帧、图元操作码高五位（`primitive` 保留原位）、VCD 两个字、VAT 三个字和 TEV 级数分组，均为十进制。只统计实际展开的绘制包。`packets`、`vertices`、`expanded` 分别为包数、输入顶点和展开后顶点数。当前每帧 `expanded` 之和乘 112 应等于 `vertex_bytes`。查布局种数时只按 VCD/VAT 五个字去重。
+- `gx-layouts.csv` 按帧、图元操作码高五位（`primitive` 保留原位）、VCD 两个字、VAT 三个字和 TEV 级数分组，均为十进制。`packets`、`vertices`、`expanded` 分别为包数、输入顶点和按三角形列表展开后的等效顶点数。每帧 `expanded` 之和乘 112 是全部展开时的上传字节数。三角带（152）和三角扇（160）改取 `vertices`，其余仍取 `expanded`，求和乘 112 应等于 `vertex_bytes`。查布局种数时只按 VCD/VAT 五个字去重。
 - `gx-writebacks.csv` 按 [RAM 写回顺序](../../runtime/src/memory.cpp)记录实际成功的副本。`batch` 相同表示同一次写回。`access,length` 是触发访问的物理地址和字节数，`destination,bytes` 是该副本的物理范围。`kind` 区分 `xfb` 和 `texture`。`reason` 为 `overlap` 时与访问相交，`other` 为随同写回，`capacity` 为队列已满（访问长度为零）。同批可以有多个相交副本。按范围选择后，`other` 只包含更早的重叠依赖。[旧版记录](11-gx-profile.md)还会包含整批写回时的无关副本。
 - `elapsed_ns` 只计该副本生产函数的主机耗时，包含可能的 GPU 等待。帧表的 `writeback_us` 还含队列维护等开销。完整覆盖后被丢弃的快照、未完成的生产函数和同步复制不产生明细。每帧事件行数应等于 `writebacks`。
 

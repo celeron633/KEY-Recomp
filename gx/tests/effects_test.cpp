@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gx/display.h"
+#include "gx/profile.h"
 #include <bit>
 #include <format>
 #include <iostream>
@@ -78,6 +79,72 @@ struct Fixture {
             throw std::runtime_error(std::format("{} at {},{} got {},{},{},{}",label,x,y,c[0],c[1],c[2],c[3]));
     }
 };
+
+void IndexedTriangles(Fixture& f) {
+    f.BP(0x41,0x4B9); // SrcAlpha, InvSrcAlpha
+    const auto render = [&](bool indexed, unsigned cull) {
+        f.gpu.Clear({0,0,0,1});
+        f.BP(0,cull<<14);
+        f.XF(0x100C,0xFF000080);
+        f.Draw(0x90,{{0,0},{16,0},{0,16}});
+        f.XF(0x100C,0x00FF0080);
+        if (indexed) f.Draw(0x98,{{0,16},{0,0},{8,16},{8,0},{16,16},{16,0}});
+        else f.Draw(0x90,{{0,16},{0,0},{8,16}, {8,16},{0,0},{8,0},
+                          {8,16},{8,0},{16,16}, {16,16},{8,0},{16,0}});
+        f.XF(0x100C,0x0000FF80);
+        if (indexed) f.Draw(0xA0,{{8,8},{2,2},{14,2},{14,14},{2,14}});
+        else f.Draw(0x90,{{8,8},{2,2},{14,2}, {8,8},{14,2},{14,14}, {8,8},{14,14},{2,14}});
+        f.XF(0x100C,0xFFFFFF80);
+        f.Draw(0x90,{{16,0},{16,16},{0,16}});
+        return f.gpu.ReadRgba8();
+    };
+    for (unsigned cull : {1u,2u}) {
+        const auto expected = render(false,cull);
+        const auto before = f.gpu.Stats().draws;
+        DrawProfile profile;
+        f.gpu.SetProfile(&profile);
+        const auto actual = render(true,cull);
+        f.gpu.SetProfile(nullptr);
+        const bool visible = actual[1] != 0;
+        if (expected!=actual || visible!=(cull==1))
+            throw std::runtime_error("Indexed winding, culling or blend order");
+        uint64_t expanded = 0;
+        for (const auto& [layout,counts] : profile.layouts) expanded += counts.expanded;
+        if (f.gpu.Stats().draws!=before+1 || profile.vertexBytes!=17*sizeof(ScreenVertex) ||
+            profile.indexBytes!=27*sizeof(uint16_t) || expanded!=27)
+            throw std::runtime_error("Mixed triangle batch split or expanded");
+    }
+    f.XF(0x100C,0xFFFFFFFF);
+    f.BP(0x41,0x18);
+    f.gpu.Clear({0,0,0,1});
+}
+
+void IndexLimits(Fixture& f) {
+    GxDrawState state{};
+    state.blend = 0x18;
+    state.tev.stages[0] = {0x8FFFA,0x8FFD0,0,1};
+    // Only the last triangle covers pixels. Its last index must be 65534
+    // even with a pending packet, after buffer growth and again after wrap.
+    std::vector<ScreenVertex> fan(UINT16_MAX, ScreenVertex{-1,1,white});
+    fan[fan.size()-2].x = 1;
+    fan.back().y = -1;
+    for (unsigned pass=0; pass<2; ++pass) {
+        f.gpu.Clear({0,0,0,1});
+        const auto before = f.gpu.Stats().draws;
+        f.gpu.DrawTriangles(std::span(fan).first(4),state,TriangleTopology::Strip);
+        f.gpu.DrawTriangles(fan,state,TriangleTopology::Fan);
+        f.Check(1,1,white,"Last fan index");
+        f.Check(14,14,black,"Fan outside");
+        if (f.gpu.Stats().draws!=before+2) throw std::runtime_error("Oversized fan not isolated");
+    }
+    // A direct caller cannot supply more than one GX packet as a single strip.
+    fan.emplace_back();
+    try {
+        f.gpu.DrawTriangles(fan,state,TriangleTopology::Strip);
+        throw std::runtime_error("Out-of-range strip accepted");
+    } catch (const std::invalid_argument&) {}
+    f.gpu.Clear({0,0,0,1});
+}
 
 void Primitives(Fixture& f) {
     f.BP(0,0xC000); // Face culling must not discard expanded points or lines.
@@ -177,6 +244,8 @@ int main(int argc,char** argv) {
     if (argc>2 || (argc==2 && std::string_view(argv[1])!="--hardware")) return 2;
     try {
         Fixture f(argc==2 ? Adapter::Hardware : Adapter::Warp);
+        IndexedTriangles(f);
+        IndexLimits(f);
         Primitives(f);
         Indirect(f);
     } catch (const std::exception& error) {

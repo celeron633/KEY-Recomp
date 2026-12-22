@@ -13,7 +13,7 @@ struct DrawProfile {
     uint64_t bpWrites{}, bpChanges{}, cpWrites{}, cpChanges{}, xfWords{}, xfChanges{};
     uint64_t textureRequests{}, sourceReads{}, sourceBytes{}, snapshotHits{};
     uint64_t composites{}, compositeHits{}, tailChanges{}, gpuBaseComposites{};
-    uint64_t preparations{}, binds{}, indirectBinds{}, vertexBytes{};
+    uint64_t preparations{}, binds{}, indirectBinds{}, vertexBytes{}, indexBytes{};
     // Primitive, VCD low/high, VAT A/B/C, active TEV stages.
     struct Counts { uint64_t packets{}, vertices{}, expanded{}; };
     std::map<std::array<uint32_t,7>, Counts> layouts;

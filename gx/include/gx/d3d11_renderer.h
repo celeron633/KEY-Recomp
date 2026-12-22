@@ -36,6 +36,7 @@ struct RendererStats {
     uint64_t draws{}, uploads{}, uploadBytes{};
 };
 enum class CullMode : uint32_t { None, Back, Front, All };
+enum class TriangleTopology { List, Strip, Fan };
 struct alignas(16) TevParameters {
     std::array<std::array<float,4>,4> registers{};
     std::array<std::array<float,4>,MaxTevStages> constants{};
@@ -86,7 +87,8 @@ public:
     void Clear(const std::array<float,4>& color);
     void Submit(std::span<const uint8_t> packet, const VertexLayout& layout);
     std::shared_ptr<GpuTexture> Upload(uint32_t width, uint32_t height, std::span<const uint8_t> rgba);
-    void DrawTriangles(std::span<const ScreenVertex> vertices, const GxDrawState& state);
+    void DrawTriangles(std::span<const ScreenVertex> vertices, const GxDrawState& state,
+                       TriangleTopology topology = TriangleTopology::List);
     void AttachWindow(void* hwnd, bool vsync = true);
     // Draw over the finished image in the client-sized back buffer. The callback
     // must restore pipeline state and must not retain back-buffer references.
