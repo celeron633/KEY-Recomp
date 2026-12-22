@@ -220,7 +220,7 @@ struct FrameLog {
             file << ",gx_us,max_burst_us,max_gap_us,state_us,texture_us,decode_us,upload_us"
                     ",vertex_us,batch_us,bind_us,submit_us,bp_writes,bp_changes,cp_writes,cp_changes"
                     ",xf_words,xf_changes,texture_requests,source_reads,source_bytes,snapshot_hits"
-                    ",preparations,binds,indirect_binds,vertex_bytes,composites,composite_hits,tail_changes";
+                    ",preparations,binds,indirect_binds,vertex_bytes,composites,composite_hits,tail_changes,gpu_base_composites";
             layouts.exceptions(std::ios::failbit | std::ios::badbit);
             layouts.open("captures/gx-layouts.csv");
             layouts << "xfb,primitive,vcd_low,vcd_high,vat_a,vat_b,vat_c,stages,packets,vertices,expanded\n";
@@ -241,7 +241,8 @@ struct FrameLog {
                  << ',' << draw.xfWords << ',' << draw.xfChanges << ',' << draw.textureRequests
                  << ',' << draw.sourceReads << ',' << draw.sourceBytes << ',' << draw.snapshotHits
                  << ',' << draw.preparations << ',' << draw.binds << ',' << draw.indirectBinds << ',' << draw.vertexBytes
-                 << ',' << draw.composites << ',' << draw.compositeHits << ',' << draw.tailChanges;
+                 << ',' << draw.composites << ',' << draw.compositeHits << ',' << draw.tailChanges
+                 << ',' << draw.gpuBaseComposites;
             for (const auto& [key,counts] : draw.layouts) {
                 layouts << frames;
                 for (auto value : key) layouts << ',' << value;

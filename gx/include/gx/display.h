@@ -69,8 +69,11 @@ private:
         // Only used when the half-size copy is sampled as a full image.
         std::shared_ptr<GpuTexture> composite;
         uint64_t tailEpoch{};
+        bool prefixOverwritten{};
     };
+    void InvalidateCopies(uint32_t address, uint32_t bytes, bool half);
     std::weak_ptr<PendingTexture> pendingTexture_;
+    std::weak_ptr<PendingTexture> fullTexture_;
     uint64_t copyEpoch_{};
     std::vector<ScreenVertex> vertexBuffer_;
     std::unordered_map<uint32_t,CachedImage> images_;

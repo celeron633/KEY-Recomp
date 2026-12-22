@@ -37,6 +37,36 @@ std::shared_ptr<GpuTexture> Display::Texture(unsigned slot) {
             return pending->image;
         }
     }
+    const bool half = pending && pending->copy.address == address && desc.format == 6 &&
+        desc.width == pending->copy.sourceWidth && desc.height == pending->copy.sourceHeight &&
+        desc.width == 2*pending->copy.width && desc.height == 2*pending->copy.height &&
+        !((pending->copy.width | pending->copy.height) & 3);
+    const auto compose = [&](auto& result, const GpuTexture& background) {
+        if (!result) {
+            const auto submitted = profile ? profile->submit : DrawProfile::Duration{};
+            result = renderer_.ComposePrefix(*pending->image, background);
+            if (profile) {
+                profile->texture -= profile->submit - submitted;
+                ++profile->composites;
+            }
+        }
+        if (profile) ++profile->compositeHits;
+        return result;
+    };
+    // The older full producer remains in the RAM queue until its bytes
+    // become visible. Its untouched tiles need no guest read or upload.
+    if (desc.format == 6 && desc.width == renderer_.Width() && desc.height == renderer_.Height()) {
+        if (const auto full = fullTexture_.lock(); full && full->copy.address == address) {
+            if (!full->prefixOverwritten) {
+                if (profile) ++profile->snapshotHits;
+                return D3D11Renderer::NativeView(full->image);
+            }
+            if (half) {
+                if (profile && !full->composite) ++profile->gpuBaseComposites;
+                return compose(full->composite, *D3D11Renderer::NativeView(full->image));
+            }
+        }
+    }
     Bytes colors;
     uint32_t tlut = 0;
     if (desc.format == 8 || desc.format == 9) {
@@ -68,26 +98,14 @@ std::shared_ptr<GpuTexture> Display::Texture(unsigned slot) {
         recentImages_.splice(recentImages_.begin(), recentImages_, item.recency);
         compatible = item.texture && image == item.image && item.palette == tlut &&
                      std::ranges::equal(colors,item.colors);
-        if (compatible && pending && pending->copy.address == address && desc.format == 6 &&
-            desc.width == pending->copy.sourceWidth && desc.height == pending->copy.sourceHeight &&
-            desc.width == 2*pending->copy.width && desc.height == 2*pending->copy.height &&
-            !((pending->copy.width | pending->copy.height) & 3)) {
+        if (compatible && half) {
             // The pending copy owns the prefix. Reading only the uncovered
             // tiles leaves it on the GPU and still observes guest tail writes.
             const auto prefix = pending->copy.bytes;
             if ((stable && pending->tailEpoch == epoch) ||
                 std::ranges::equal(read(address+prefix, desc.bytes-prefix), Bytes(item.source).subspan(prefix))) {
-                if (!pending->composite) {
-                    const auto submitted = profile ? profile->submit : DrawProfile::Duration{};
-                    pending->composite = renderer_.ComposePrefix(*pending->image, *item.texture);
-                    if (profile) {
-                        profile->texture -= profile->submit - submitted;
-                        ++profile->composites;
-                    }
-                }
                 pending->tailEpoch = epoch;
-                if (profile) ++profile->compositeHits;
-                return pending->composite;
+                return compose(pending->composite, *item.texture);
             }
             if (profile) ++profile->tailChanges;
             // Materialize the prefix and refresh the complete cache entry.
@@ -268,6 +286,22 @@ std::vector<uint8_t> Display::TakeLastFrame() {
     return std::move(lastFrame_);
 }
 
+void Display::InvalidateCopies(uint32_t address, uint32_t bytes, bool half) {
+    const auto overlaps = [&](const TextureCopy& old) {
+        return address < old.address + old.bytes && old.address < address + bytes;
+    };
+    if (const auto pending = pendingTexture_.lock(); pending && overlaps(pending->copy))
+        pendingTexture_.reset();
+    if (const auto full = fullTexture_.lock(); full && overlaps(full->copy)) {
+        if (half && address == full->copy.address) {
+            full->prefixOverwritten = true;
+            full->composite.reset();
+        } else {
+            fullTexture_.reset();
+        }
+    }
+}
+
 void Display::CopyEfb(uint32_t control) {
     const auto width = renderer_.Width(), height = renderer_.Height();
     // A copy can change RAM inside a burst, including through a deferred
@@ -278,11 +312,7 @@ void Display::CopyEfb(uint32_t control) {
         // A disjoint XFB often separates the texture copy from its consumer.
         // A partial overwrite of the prefix makes the snapshot unsafe even
         // when the RAM queue still owns its producer.
-        if (const auto pending = pendingTexture_.lock()) {
-            const auto& old = pending->copy;
-            if (copy.address < old.address + old.bytes && old.address < copy.address + copy.bytes)
-                pendingTexture_.reset();
-        }
+        InvalidateCopies(copy.address, copy.bytes, false);
         if (bp_[0x49] || copy.width != width || copy.height != height)
             throw std::runtime_error("Display copy must cover the render target");
         auto snapshot = callbacks_.defer ? renderer_.Snapshot(false, false) : nullptr;
@@ -312,7 +342,9 @@ void Display::CopyEfb(uint32_t control) {
         if (callbacks_.defer && copy.format == 6 && pixelFormat == 0 && !copy.x && !copy.y &&
             copy.sourceWidth == width && copy.sourceHeight == height && !((width | height) & 1) &&
             copy.stride == copy.rowBytes) {
-            auto pending = std::make_shared<PendingTexture>(copy, renderer_.Snapshot(copy.width != width, true));
+            const bool half = copy.width != width;
+            InvalidateCopies(copy.address, copy.bytes, half && !((copy.width | copy.height) & 3));
+            auto pending = std::make_shared<PendingTexture>(copy, renderer_.Snapshot(half, true));
             deferred = callbacks_.defer(copy.address, copy.bytes, false, [pending](auto dst) {
                 auto packed = pending->copy;
                 // The GPU has already averaged and forced alpha to 255.
@@ -321,9 +353,13 @@ void Display::CopyEfb(uint32_t control) {
                 packed.WriteColor(D3D11Renderer::ReadSnapshot(*pending->image),
                                   packed.width, packed.height, true, dst);
             });
-            if (deferred) pendingTexture_ = pending;
+            if (deferred) {
+                pendingTexture_ = pending;
+                if (!half) fullTexture_ = pending;
+            }
         }
         if (!deferred) {
+            InvalidateCopies(copy.address, copy.bytes, false);
             if (!callbacks_.textureDestination) throw std::runtime_error("No GX texture destination");
             auto dst = callbacks_.textureDestination(copy.address, copy.bytes);
             if (dst.size() != copy.bytes) throw std::runtime_error("GX texture copy outside RAM");

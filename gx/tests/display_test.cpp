@@ -223,12 +223,17 @@ void TestPartialTexture(std::span<const uint8_t> setup, std::span<const uint8_t>
     std::array<uint8_t,1024> ram{};
     // Make every tile distinct, including the otherwise untouched alpha plane.
     for (unsigned i=0; i<ram.size(); ++i) ram[i] = uint8_t(i*13 + (i/64)*37);
-    Display::Writeback pending, xfb;
+    Display::Writeback pending, xfb, full, spare;
     uint32_t xfbAt = 0;
     uint64_t epoch = 1;
     unsigned writebacks = 0;
     const auto read = [&](uint32_t at, uint32_t size) -> std::span<const uint8_t> {
         Check(at >= base && at+size <= base+ram.size(), "Bad partial texture range");
+        if (full) {
+            full(ram);
+            full = {};
+            ++writebacks;
+        }
         const bool touchesXfb = xfb && at < xfbAt+512 && xfbAt < at+size;
         if (pending && (at < base+prefix || (touchesXfb && xfbAt < base+prefix))) {
             pending(std::span(ram).first(prefix));
@@ -249,6 +254,10 @@ void TestPartialTexture(std::span<const uint8_t> setup, std::span<const uint8_t>
             if (isXfb) {
                 xfbAt = at;
                 xfb = std::move(write);
+            } else if (at==base && size==ram.size()) {
+                full = std::move(write);
+            } else if (at==base+ram.size() && size==prefix) {
+                spare = std::move(write);
             } else {
                 Check(at==base && size==prefix, "Wrong partial copy");
                 pending = std::move(write);
@@ -311,7 +320,39 @@ void TestPartialTexture(std::span<const uint8_t> setup, std::span<const uint8_t>
     cp.Feed(quad);
     Check(writebacks==4 && profile.composites==2 && profile.tailChanges==1 &&
           !pending && !xfb, "Overlapping XFB left the partial snapshot eligible");
-    renderer.ReadRgba8();
+    // A disjoint half copy displaces the most recent texture, but not the
+    // earlier full image. Keep its native tiles for two successive prefixes.
+    renderer.Clear({0,1,0,0});
+    bp(0x4B,base>>5); bp(0x4D,8); bp(0x52,0x10063);
+    bp(0x4B,(base+1024)>>5); bp(0x4D,4); bp(0x52,0x10263);
+    renderer.Clear({0,0,0,0});
+    profile = {};
+    cp.Feed(quad);
+    Check(renderer.ReadRgba8()[1]==255 && profile.snapshotHits==1 && full && spare,
+          "Disjoint copy lost the full snapshot");
+    for (unsigned channel : {0u,2u}) {
+        std::array<float,4> color{};
+        color[channel] = 1;
+        renderer.Clear(color);
+        copy();
+        cp.Feed(quad);
+        cp.Feed(quad);
+        const auto result = renderer.ReadRgba8();
+        for (unsigned i=0; i<256; ++i)
+            Check(result[i*4+(i<64 ? channel : 1)]==255 && result[i*4+3]==255,
+                  "Stale prefix or lost GPU tail");
+    }
+    Check(profile.gpuBaseComposites==2 && profile.composites==2 && profile.compositeHits==4 &&
+          !profile.sourceReads && writebacks==4, "Resident composition touched RAM");
+    // Accessing just the tail releases the full producer. A subsequent
+    // guest write must supersede the previously composed background.
+    read(base+prefix,1);
+    ram[prefix+1] = 255;
+    ++epoch;
+    cp.Feed(quad);
+    const auto modified = renderer.ReadRgba8();
+    Check(!full && !pending && writebacks==6 && modified[4*64]==255 && modified[4*64+1]==255 &&
+          modified[2]==255, "Expired full snapshot hid a tail store");
     renderer.SetProfile(nullptr);
 }
 

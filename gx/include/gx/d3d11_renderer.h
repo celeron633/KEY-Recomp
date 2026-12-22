@@ -99,6 +99,7 @@ public:
     static std::vector<uint8_t> ReadSnapshot(const GpuTexture& snapshot);
 private:
     friend class Display;
+    static std::shared_ptr<GpuTexture> NativeView(const std::shared_ptr<GpuTexture>& image);
     std::shared_ptr<GpuTexture> ComposePrefix(const GpuTexture& half, const GpuTexture& previous);
     struct Impl;
     std::unique_ptr<Impl> impl_;

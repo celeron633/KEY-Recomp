@@ -43,6 +43,7 @@
 | `texture_requests`、`source_reads`、`source_bytes`、`snapshot_hits` | 每包按贴图单元去重后的请求、普通纹理 RAM 读取次数及请求字节数、直接采样 GPU 副本次数。源字节数不含调色板，不能据此推算实际内存总线流量 |
 | `preparations`、`binds`、`indirect_binds`、`vertex_bytes` | 通过图元检查并准备 TEV 的包数、批次绑定次数、其中使用间接纹理状态的次数、实际复制进动态顶点缓冲的字节数 |
 | `composites`、`composite_hits`、`tail_changes` | 部分覆盖合成的 GPU 调度次数、使用合成图像的请求数（含首次）、因 RAM 尾部不同而回退的次数。核对尾部的读取计入 `source_reads` 和 `source_bytes`。缺少底图时直接走普通纹理路径 |
+| `gpu_base_composites` | 上述调度中直接使用全尺寸 GPU 快照作底图的次数。这条路径不读取 RAM 尾部。其余合成使用已核对尾部的普通纹理缓存 |
 
 八个绘制阶段互相扣除了嵌套时间。它们未覆盖命令解析、寄存器写入、统计自身和全部复制工作。`writeback_us` 可能落在纹理或顶点读取内，复制计时也可能包含批次提交。不要将这些列直接相加。逐包计时、分组和写日志会影响开销，复测完整帧时改回 `--frame-log`。
 

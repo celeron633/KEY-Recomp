@@ -103,15 +103,26 @@ void D3D11Renderer::Clear(const std::array<float,4>& color) {
 
 std::shared_ptr<GpuTexture> D3D11Renderer::Impl::AcquireSnapshot(UINT w, UINT h, bool scaled) {
     for (const auto& slot : snapshots) {
-        if (slot.use_count() == 1 && slot->snapshot.width == w && slot->snapshot.height == h &&
+        if (slot.use_count() == 1 && slot->nativeView.use_count() <= 1 &&
+            slot->snapshot.width == w && slot->snapshot.height == h &&
             bool(slot->scaled.texture) == scaled) return slot;
     }
     auto image = std::make_shared<GpuTexture>();
     image->snapshot = CreateSurface(w, h);
-    if (scaled) image->scaled = CreateSurface(w * quality.scale, h * quality.scale);
+    if (scaled) {
+        image->scaled = CreateSurface(w * quality.scale, h * quality.scale);
+        // Delayed sampling must see the same native texels as a RAM round trip.
+        // A queued draw holding this view also pins the pool slot above.
+        image->nativeView = std::make_shared<GpuTexture>();
+        image->nativeView->view = image->snapshot.view;
+    }
     image->view = scaled ? image->scaled.view : image->snapshot.view;
     if (snapshots.size() < 12) snapshots.push_back(image);
     return image;
+}
+
+std::shared_ptr<GpuTexture> D3D11Renderer::NativeView(const std::shared_ptr<GpuTexture>& image) {
+    return image->nativeView ? image->nativeView : image;
 }
 
 std::shared_ptr<GpuTexture> D3D11Renderer::ComposePrefix(const GpuTexture& half, const GpuTexture& previous) {

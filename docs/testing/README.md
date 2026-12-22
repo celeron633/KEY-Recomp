@@ -142,6 +142,8 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 
 读回 RAM 时，将全部 1,024 字节与同步路径的 `TextureCopy::WriteColor` 结果比较，再按 RAM 图像重绘，与合成路径的原生像素逐字节比较。另测跨块修改尾部触发回退，以及 XFB 覆盖前缀末 32 字节时必须放弃快照。关卡复测用帧日志区分首次加载、尾部改变和稳定采样。
 
+全尺寸绿色快照后再复制一个不同地址的小图，原地址应仍能采样绿色。随后在原地址依次复制红、蓝两份半尺寸图。每次绘制两遍，前四行应取当前小图，后十二行应保留绿色，两轮合计只调度两次合成且不读取 RAM。最后单独写回全图尾部所在的旧副本并修改其中一个字节，确认下一次采样能同时看到新尾部和蓝色前缀。
+
 ## TEV 运算与逐顶点纹理矩阵
 
 [gx.display](../../gx/tests/display_test.cpp) 用 WARP 读回合成像素。对照[运算顺序](../architecture/README.md#游戏显示复制)和 [GX 实现进度](../roadmap/gx.md)。

@@ -22,6 +22,7 @@ struct Surface {
 struct GpuTexture {
     ComPtr<ID3D11ShaderResourceView> view;
     dx11::Surface snapshot, scaled;
+    std::shared_ptr<GpuTexture> nativeView;
 };
 
 struct D3D11Renderer::Impl {
