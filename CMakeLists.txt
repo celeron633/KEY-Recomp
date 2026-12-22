@@ -10,10 +10,18 @@ add_link_options(-static)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
-# The host supplies dispatch, checked guest memory and device access.
+# Keep KEY dispatch and device handling independent of the RAM backend.
+option(KEY_FASTMEM "Use fixed-address Wii RAM mappings" OFF)
 add_library(wiicompiled_abi INTERFACE)
 target_include_directories(wiicompiled_abi SYSTEM INTERFACE third_party/wiicompiled/runtime/include)
 target_compile_definitions(wiicompiled_abi INTERFACE WIICOMPILED_CHECKED_HOST=1)
+if(KEY_FASTMEM)
+    target_compile_definitions(wiicompiled_abi INTERFACE WIICOMPILED_FASTMEM=1)
+    set(KEY_MEMORY_BACKEND Fastmem)
+else()
+    set(KEY_MEMORY_BACKEND Checked)
+endif()
+message(STATUS "Wii memory backend: ${KEY_MEMORY_BACKEND}")
 # PSQ and stack FPR inlines use SSSE3 shuffles and SSE4.1 widening.
 target_compile_options(wiicompiled_abi INTERFACE -mssse3 -msse4.1 -fno-fast-math -ffp-contract=off)
 

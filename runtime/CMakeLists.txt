@@ -12,6 +12,7 @@ if(BUILD_TESTING)
     add_executable(runtime_cpu_test tests/cpu_test.cpp)
     target_link_libraries(runtime_cpu_test PRIVATE runtime)
     add_test(NAME runtime.cpu COMMAND runtime_cpu_test)
+    set_tests_properties(runtime.cpu PROPERTIES PASS_REGULAR_EXPRESSION "Wii memory backend: ${KEY_MEMORY_BACKEND}")
 
     add_executable(runtime_crash_report_test tests/crash_report_test.cpp)
     target_link_libraries(runtime_crash_report_test PRIVATE runtime)

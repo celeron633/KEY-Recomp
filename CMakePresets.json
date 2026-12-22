@@ -12,6 +12,7 @@
       "cacheVariables": {
         "CMAKE_CXX_COMPILER": "x86_64-w64-mingw32-clang++",
         "CMAKE_BUILD_TYPE": "Release",
+        "KEY_FASTMEM": "OFF",
         "BUILD_TESTING": "ON"
       }
     },
@@ -24,6 +25,18 @@
         "BUILD_TESTING": "OFF",
         "KEY_BUILD_GAME": "ON"
       }
+    },
+    {
+      "name": "windows-fastmem",
+      "inherits": "windows",
+      "binaryDir": "${sourceDir}/build/llvm-fastmem",
+      "cacheVariables": { "KEY_FASTMEM": "ON" }
+    },
+    {
+      "name": "game-fastmem",
+      "inherits": "game",
+      "binaryDir": "${sourceDir}/build/rk5-fastmem",
+      "cacheVariables": { "KEY_FASTMEM": "ON" }
     }
   ],
   "buildPresets": [
@@ -39,6 +52,16 @@
         "key_recomp"
       ],
       "jobs": 8
+    },
+    {
+      "name": "release-fastmem",
+      "inherits": "release",
+      "configurePreset": "windows-fastmem"
+    },
+    {
+      "name": "game-fastmem",
+      "inherits": "game",
+      "configurePreset": "game-fastmem"
     }
   ],
   "testPresets": [
@@ -52,6 +75,11 @@
         "noTestsAction": "error",
         "jobs": 5
       }
+    },
+    {
+      "name": "release-fastmem",
+      "inherits": "release",
+      "configurePreset": "windows-fastmem"
     }
   ],
   "workflowPresets": [
@@ -83,6 +111,21 @@
           "type": "build",
           "name": "game"
         }
+      ]
+    },
+    {
+      "name": "verify-fastmem",
+      "steps": [
+        { "type": "configure", "name": "windows-fastmem" },
+        { "type": "build", "name": "release-fastmem" },
+        { "type": "test", "name": "release-fastmem" }
+      ]
+    },
+    {
+      "name": "game-fastmem",
+      "steps": [
+        { "type": "configure", "name": "game-fastmem" },
+        { "type": "build", "name": "game-fastmem" }
       ]
     }
   ]

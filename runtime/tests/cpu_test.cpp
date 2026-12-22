@@ -240,6 +240,11 @@ int main() {
         TestCpu();
         TestDeferredRam();
         TestDevices();
+#ifdef WIICOMPILED_FASTMEM
+        std::cout << "Wii memory backend: Fastmem\n";
+#else
+        std::cout << "Wii memory backend: Checked\n";
+#endif
         std::cout << "WiiCompiled guest dispatch, RAM, MMIO and gather passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

@@ -36,6 +36,15 @@ cmake --workflow --preset verify
 
 根目录的 `CMakePresets.json` 依次配置 Windows x64、编译 Release 并运行 [33 项测试](../testing/README.md)。产物在 `build/llvm/`，包括 `libgx.a`、`libruntime.a`、[gx_audit.exe](../testing/gx-audit.md) 和测试程序。
 
+### 独立访存构建
+
+默认 `verify` 和 `game` 保留 Checked。以下预设设置 `KEY_FASTMEM=ON`，分别输出到 `build/llvm-fastmem/` 和 `build/rk5-fastmem/`。两种后端都通过 `wiicompiled_abi` 传递 KEY 主机适配，运行时、翻译分片和游戏预编译头随构建目录隔离。`runtime.cpu` 检查编译出的后端名称。游戏共用同一份 `generated/` 输入，两次游戏配置请顺序执行。
+
+```powershell
+cmake --workflow --preset verify-fastmem
+cmake --workflow --preset game-fastmem
+```
+
 ## 本地游戏构建
 
 `game` 预设面向 Windows 10 及以上的 x64 主机，使用硬件 D3D11 设备。首次配置会从 GitHub 下载 [SDL 3.4.10](../../runtime/game/input/CMakeLists.txt)、[Dear ImGui 1.92.5 和 nlohmann/json 3.12.0](../../runtime/game/osd/CMakeLists.txt)，核对 SHA-256 后静态构建，无需另放 SDL3.dll。`verify` 预设无需下载这些依赖。游戏构建使用本地解包数据和仓库随附的映射。

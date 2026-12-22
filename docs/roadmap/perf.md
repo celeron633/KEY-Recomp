@@ -2,13 +2,13 @@
 
 **目标是让 RK5E01 在独立的 Fastmem 构建中跑通游戏，保留 Checked 作为正确性和性能对照。** 首个游戏里程碑是用直接映射完成启动并进入 Deep-Dive Deep。切换默认构建另看实测结果。
 
-当前基线为 `dfc4587`，使用 [1 MiB 软件页表](../architecture/cpu.md#普通内存)，保留 [D 型标量写入内联](../perf/04-displaced-stores.md) 和 DX11 延迟写回。Fastmem 仅有[原型实测记录](../perf/05-fastmem.md)。以下阶段均为计划，现有能力在表中单独标出。
+Checked 代码基线为 `dfc4587`，使用 [1 MiB 软件页表](../architecture/cpu.md#普通内存)，保留 [D 型标量写入内联](../perf/04-displaced-stores.md) 和 DX11 延迟写回。已完成[双构建隔离](../perf/06-memory-backends.md)。[原型实测记录](../perf/05-fastmem.md)仅用于历史对照。
 
 ## 九项能力与实施顺序
 
 | 能力 | KEY 当前状态 | 下一步 | 阶段 |
 | --- | --- | --- | --- |
-| 编译期选择访存路径 | 只构建 Checked | 同一份翻译源码分别编译 Checked 和 Fastmem，隔离预编译头与目标文件 | 1 |
+| 编译期选择访存路径 | 已分开 Checked 和 Fastmem 构建 | 后续测试保持同一份翻译输入 | 1 |
 | 固定 4 GiB 虚拟内存映射 | 原型已测，基线未启用 | 映射六个 RAM 窗口，先用同步复制验证直接读写 | 2 |
 | 已证明为 RAM 的写入 | 已生成 `FlatWriteRam*`，仍走检查 | 区分可证明的普通数据、动态地址和设备写入 | 2、3 |
 | GPU 显示复制跳过 RAM 写回 | 已能推迟或丢弃被完整覆盖的副本 | 让无需 CPU 读取的 XFB 留在 GPU，按需恢复 RAM 内容 | 3 |
@@ -20,9 +20,9 @@
 
 ## 1 · 先建立两个可比较的构建
 
-- [ ] 在[根 CMake](../../CMakeLists.txt) 和[预设](../../CMakePresets.json)中分开构建目录、运行时和翻译分片。保留现有默认预设。另设编译期访存选项，保持同一可执行文件内所有翻译单元的 ABI 定义一致。
-- [ ] 分离访存选择与主机适配。`WIICOMPILED_CHECKED_HOST` 同时影响 [dispatch.h](../../third_party/wiicompiled/runtime/include/guest_abi/dispatch.h) 的函数分发，直接去掉它会改变游戏接入。两版都要保留 KEY 的注册表、原生替换及错误处理。
-- [ ] 从当前 Checked 重测基线。保存生成代码摘要、编译选项、二进制大小和热点汇编。确认 Checked 不含 Fastmem 窗口查询、异常表或处理器，切换构建不复用另一版的对象文件。
+- [x] 在[根 CMake](../../CMakeLists.txt) 和[预设](../../CMakePresets.json)中分开构建目录、运行时和翻译分片。保留现有默认预设。另设编译期访存选项，保持同一可执行文件内所有翻译单元的 ABI 定义一致。
+- [x] 分离访存选择与主机适配。`WIICOMPILED_CHECKED_HOST` 同时影响 [dispatch.h](../../third_party/wiicompiled/runtime/include/guest_abi/dispatch.h) 的函数分发，直接去掉它会改变游戏接入。两版都要保留 KEY 的注册表、原生替换及错误处理。
+- [x] 从当前 Checked 重测基线。保存生成代码摘要、编译选项、二进制大小和热点汇编。确认 Checked 不含 Fastmem 窗口查询、异常表或处理器，切换构建不复用另一版的对象文件。
 
 **完成条件**　两个构建可共存，能编译同一组合成程序，测试日志能确认所选后端。映射接入前只验证构建隔离，不记录 Fastmem 性能。
 
