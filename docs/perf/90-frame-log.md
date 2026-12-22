@@ -35,13 +35,14 @@
 | 帧日志新增列 | 统计边界 |
 | --- | --- |
 | `state_us` | [绘制包检查与状态准备](../../gx/src/display/draw.cpp)，含 TEV 公式和常量，扣除纹理请求 |
-| `texture_us` | [纹理查找](../../gx/src/display/display.cpp)、读取源数据、比对与维护缓存。包含由读取触发的写回，扣除解码和上传 |
+| `texture_us` | [纹理查找](../../gx/src/display/display.cpp)、读取源数据、比对、维护缓存与发出合成命令。包含由读取触发的写回，扣除解码、上传和合成前的绘制提交 |
 | `decode_us`、`upload_us` | 普通纹理未命中时转为 RGBA8、创建 DX11 纹理和资源视图 |
 | `vertex_us` | 读取属性、顶点变换、光照、纹理坐标生成和图元展开 |
 | `batch_us`、`bind_us`、`submit_us` | [合批判断与追加](../../gx/src/dx11/pipeline.cpp)、绑定绘制状态与常量、顶点缓冲创建或映射到发出 Draw。提交包括复制前冲刷的最后一批 |
 | `bp_writes`、`bp_changes`、`cp_writes`、`cp_changes`、`xf_words`、`xf_changes` | 写入字数和其中值改变的字数。BP 按掩码生效后的值比较，XF 含索引加载。重复值仍可能触发复制或中断 |
 | `texture_requests`、`source_reads`、`source_bytes`、`snapshot_hits` | 每包按贴图单元去重后的请求、普通纹理 RAM 读取次数及请求字节数、直接采样 GPU 副本次数。源字节数不含调色板，不能据此推算实际内存总线流量 |
 | `preparations`、`binds`、`indirect_binds`、`vertex_bytes` | 通过图元检查并准备 TEV 的包数、批次绑定次数、其中使用间接纹理状态的次数、实际复制进动态顶点缓冲的字节数 |
+| `composites`、`composite_hits`、`tail_changes` | 部分覆盖合成的 GPU 调度次数、使用合成图像的请求数（含首次）、因 RAM 尾部不同而回退的次数。核对尾部的读取计入 `source_reads` 和 `source_bytes`。缺少底图时直接走普通纹理路径 |
 
 八个绘制阶段互相扣除了嵌套时间。它们未覆盖命令解析、寄存器写入、统计自身和全部复制工作。`writeback_us` 可能落在纹理或顶点读取内，复制计时也可能包含批次提交。不要将这些列直接相加。逐包计时、分组和写日志会影响开销，复测完整帧时改回 `--frame-log`。
 

@@ -4,6 +4,7 @@
 namespace key::gx::dx11 {
 inline constexpr char computeShader[] = R"(
 Texture2D inputImage : register(t0);
+Texture2D previousImage : register(t1);
 SamplerState linearClamp : register(s0);
 RWTexture2D<unorm float4> outputImage : register(u0);
 [numthreads(8,8,1)]
@@ -25,6 +26,21 @@ void CopyOpaque(uint3 id : SV_DispatchThreadID) {
         rgb = float3(sum >> 2) / 255;
     }
     outputImage[p] = float4(rgb, 1);
+}
+
+// The packed half-size RGBA8 copy replaces a prefix of the full image's
+// 4x4 tile stream. Each full tile row consumes two half-width tile rows.
+[numthreads(8,8,1)]
+void ComposePrefix(uint3 id : SV_DispatchThreadID) {
+    uint w, h, sw, sh;
+    outputImage.GetDimensions(w, h);
+    inputImage.GetDimensions(sw, sh);
+    uint2 p = id.xy;
+    if (p.x >= w || p.y >= h) return;
+    uint row = (p.y >> 2) * 2 + (p.x >= sw ? 1 : 0);
+    uint2 src = uint2(p.x >= sw ? p.x - sw : p.x, row * 4 + (p.y & 3));
+    if (src.y < sh) outputImage[p] = inputImage[src];
+    else outputImage[p] = previousImage[p];
 }
 
 // A native texel covers an integral square of resolved EFB pixels. Round

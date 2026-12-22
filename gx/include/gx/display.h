@@ -66,6 +66,9 @@ private:
     struct PendingTexture {
         TextureCopy copy;
         std::shared_ptr<GpuTexture> image;
+        // Only used when the half-size copy is sampled as a full image.
+        std::shared_ptr<GpuTexture> composite;
+        uint64_t tailEpoch{};
     };
     std::weak_ptr<PendingTexture> pendingTexture_;
     uint64_t copyEpoch_{};

@@ -136,6 +136,12 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 - 修复后 Melody Town 通过两次暂停和恢复，完成 4,550 次显示复制。Patch Castle 的早期存档在旧版也能打开菜单，单测该存档无法复现故障。修复后该存档完成 2,950 次显示复制，能进入教程、返回关卡并向右移动。
 - [gx.display](../../gx/tests/display_test.cpp) 用合成纹理和相同的七级公式在 WARP 上核对输出像素，覆盖常量选择与交换表共用寄存器、光栅与纹理独立选表、掩码改写第 0 张表后的合批边界。
 
+## 同址 RGBA8 部分覆盖
+
+[TestPartialTexture](../../gx/tests/display_test.cpp) 在 WARP 上分别使用原生单采样和 3 倍内部分辨率加 4x MSAA。以不同颜色和透明度填充 16 × 16 底图，复制 8 × 8 纹理，再复制不相交的 XFB。跨两个 FIFO 块请求三次全尺寸图，要求只调度一次 GPU 合成，只读两次 768 字节的尾部，期间不写回、不上传。
+
+读回 RAM 时，将全部 1,024 字节与同步路径的 `TextureCopy::WriteColor` 结果比较，再按 RAM 图像重绘，与合成路径的原生像素逐字节比较。另测跨块修改尾部触发回退，以及 XFB 覆盖前缀末 32 字节时必须放弃快照。关卡复测用帧日志区分首次加载、尾部改变和稳定采样。
+
 ## TEV 运算与逐顶点纹理矩阵
 
 [gx.display](../../gx/tests/display_test.cpp) 用 WARP 读回合成像素。对照[运算顺序](../architecture/README.md#游戏显示复制)和 [GX 实现进度](../roadmap/gx.md)。

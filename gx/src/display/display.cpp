@@ -28,7 +28,8 @@ std::shared_ptr<GpuTexture> Display::Texture(unsigned slot) {
     if (profile) ++profile->textureRequests;
     const auto image = bp_[0x88+slot], address = bp_[0x94+slot] << 5;
     const auto desc = TextureImage::Decode(image);
-    if (const auto pending = pendingTexture_.lock()) {
+    const auto pending = pendingTexture_.lock();
+    if (pending) {
         const auto& copy = pending->copy;
         if (address == copy.address && desc.format == copy.format &&
             desc.width == copy.width && desc.height == copy.height) {
@@ -50,6 +51,16 @@ std::shared_ptr<GpuTexture> Display::Texture(unsigned slot) {
     // A single FIFO burst can expand hundreds of draws sharing one image.
     // Palette loads may occur between them even when guest RAM is stable.
     const auto epoch = callbacks_.textureEpoch ? callbacks_.textureEpoch() : 0;
+    const bool stable = epoch && epoch != copyEpoch_;
+    const auto read = [&](uint32_t at, uint32_t size) {
+        const auto bytes = callbacks_.read(at, size);
+        if (profile) {
+            ++profile->sourceReads;
+            profile->sourceBytes += bytes.size();
+        }
+        if (bytes.size() != size) throw std::runtime_error("GX texture outside RAM");
+        return bytes;
+    };
     auto it = images_.find(address);
     bool compatible = false;
     if (it != images_.end()) {
@@ -57,15 +68,33 @@ std::shared_ptr<GpuTexture> Display::Texture(unsigned slot) {
         recentImages_.splice(recentImages_.begin(), recentImages_, item.recency);
         compatible = item.texture && image == item.image && item.palette == tlut &&
                      std::ranges::equal(colors,item.colors);
-        if (compatible && epoch && epoch != copyEpoch_ && item.verifiedEpoch == epoch)
+        if (compatible && pending && pending->copy.address == address && desc.format == 6 &&
+            desc.width == pending->copy.sourceWidth && desc.height == pending->copy.sourceHeight &&
+            desc.width == 2*pending->copy.width && desc.height == 2*pending->copy.height &&
+            !((pending->copy.width | pending->copy.height) & 3)) {
+            // The pending copy owns the prefix. Reading only the uncovered
+            // tiles leaves it on the GPU and still observes guest tail writes.
+            const auto prefix = pending->copy.bytes;
+            if ((stable && pending->tailEpoch == epoch) ||
+                std::ranges::equal(read(address+prefix, desc.bytes-prefix), Bytes(item.source).subspan(prefix))) {
+                if (!pending->composite) {
+                    const auto submitted = profile ? profile->submit : DrawProfile::Duration{};
+                    pending->composite = renderer_.ComposePrefix(*pending->image, *item.texture);
+                    if (profile) {
+                        profile->texture -= profile->submit - submitted;
+                        ++profile->composites;
+                    }
+                }
+                pending->tailEpoch = epoch;
+                if (profile) ++profile->compositeHits;
+                return pending->composite;
+            }
+            if (profile) ++profile->tailChanges;
+            // Materialize the prefix and refresh the complete cache entry.
+        } else if (compatible && stable && item.verifiedEpoch == epoch)
             return item.texture;
     }
-    const auto source = callbacks_.read(address, desc.bytes);
-    if (profile) {
-        ++profile->sourceReads;
-        profile->sourceBytes += source.size();
-    }
-    if (source.size() != desc.bytes) throw std::runtime_error("GX texture outside RAM");
+    const auto source = read(address, desc.bytes);
     if (compatible && std::ranges::equal(source,it->second.source)) {
         it->second.verifiedEpoch = epoch;
         return it->second.texture;
@@ -244,11 +273,16 @@ void Display::CopyEfb(uint32_t control) {
     // A copy can change RAM inside a burst, including through a deferred
     // writeback. Revalidate ordinary textures for the rest of this burst.
     if (callbacks_.textureEpoch) copyEpoch_ = callbacks_.textureEpoch();
-    // Only the most recent texture copy is eligible for direct sampling.
-    // A subsequent copy can overlap any part of the old image.
-    pendingTexture_.reset();
     if (control & 0x4000) {
         const auto copy = XfbCopy::Decode(bp_, control);
+        // A disjoint XFB often separates the texture copy from its consumer.
+        // A partial overwrite of the prefix makes the snapshot unsafe even
+        // when the RAM queue still owns its producer.
+        if (const auto pending = pendingTexture_.lock()) {
+            const auto& old = pending->copy;
+            if (copy.address < old.address + old.bytes && old.address < copy.address + copy.bytes)
+                pendingTexture_.reset();
+        }
         if (bp_[0x49] || copy.width != width || copy.height != height)
             throw std::runtime_error("Display copy must cover the render target");
         auto snapshot = callbacks_.defer ? renderer_.Snapshot(false, false) : nullptr;
@@ -268,6 +302,7 @@ void Display::CopyEfb(uint32_t control) {
             lastFrame_ = std::move(frame);
         }
     } else {
+        pendingTexture_.reset();
         const auto pixelFormat = bp_[0x43] & 7;
         const auto copy = TextureCopy::Decode(bp_, control, pixelFormat == 3);
         if ((copy.format != 4 && copy.format != 6) || pixelFormat > 1)

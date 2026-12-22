@@ -216,6 +216,105 @@ void TestDeferredCopies(std::span<const uint8_t> setup, std::span<const uint8_t>
           ram == EncodeLinearXfb({0x100,16,16,32,512},original), "Deferred XFB or last frame");
 }
 
+void TestPartialTexture(std::span<const uint8_t> setup, std::span<const uint8_t> quad, RenderQuality quality) {
+    D3D11Renderer renderer(16, 16, Adapter::Warp, quality);
+    constexpr uint32_t base = 0x100, prefix = 256;
+    constexpr TextureCopy half{base,6,0,0,16,16,8,8,128,128,2,prefix};
+    std::array<uint8_t,1024> ram{};
+    // Make every tile distinct, including the otherwise untouched alpha plane.
+    for (unsigned i=0; i<ram.size(); ++i) ram[i] = uint8_t(i*13 + (i/64)*37);
+    Display::Writeback pending, xfb;
+    uint32_t xfbAt = 0;
+    uint64_t epoch = 1;
+    unsigned writebacks = 0;
+    const auto read = [&](uint32_t at, uint32_t size) -> std::span<const uint8_t> {
+        Check(at >= base && at+size <= base+ram.size(), "Bad partial texture range");
+        const bool touchesXfb = xfb && at < xfbAt+512 && xfbAt < at+size;
+        if (pending && (at < base+prefix || (touchesXfb && xfbAt < base+prefix))) {
+            pending(std::span(ram).first(prefix));
+            pending = {};
+            ++writebacks;
+        }
+        if (touchesXfb) {
+            xfb(std::span(ram).subspan(xfbAt-base,512));
+            xfb = {};
+            ++writebacks;
+        }
+        return std::span(ram).subspan(at-base,size);
+    };
+    Display display(renderer, {
+        .read = read,
+        .copy = [](const auto&,auto pixels){ Check(pixels.empty(), "Unexpected synchronous XFB"); },
+        .defer = [&](uint32_t at,uint32_t size,bool isXfb,Display::Writeback write) {
+            if (isXfb) {
+                xfbAt = at;
+                xfb = std::move(write);
+            } else {
+                Check(at==base && size==prefix, "Wrong partial copy");
+                pending = std::move(write);
+            }
+            return true;
+        },
+        .textureEpoch = [&]{return epoch;}
+    });
+    CommandProcessor cp({}, [&](auto packet,const auto& layout){ display.Submit(packet,layout); });
+    auto bp = [&](uint8_t reg, uint32_t v) {
+        cp.Feed(std::array<uint8_t,5>{0x61,reg,uint8_t(v>>16),uint8_t(v>>8),uint8_t(v)});
+    };
+    cp.Feed(setup);
+    bp(0x41,0x18); bp(0xC0,0x08FFF8); bp(0xC1,0x08FFC0);
+    bp(0x4A,0x3C0F); bp(0x88,0x603C0F);
+    cp.Feed(quad);
+    auto expected = ram;
+    half.WriteColor(renderer.ReadRgba8(),16,16,false,expected);
+    const auto copy = [&] {
+        bp(0x4B,base>>5); bp(0x4D,4); bp(0x52,0x10263);
+    };
+    copy();
+    bp(0x4B,(base+1024)>>5); bp(0x4D,1); bp(0x4E,256); bp(0x52,0x4803);
+    DrawProfile profile;
+    renderer.SetProfile(&profile);
+    const auto uploads = renderer.Stats().uploads;
+    ++epoch;
+    cp.Feed(quad);
+    cp.Feed(quad);
+    ++epoch;
+    cp.Feed(quad);
+    const auto pixels = renderer.ReadRgba8();
+    Check(!writebacks && renderer.Stats().uploads==uploads && profile.composites==1 &&
+          profile.compositeHits==3 && profile.sourceReads==2 && profile.sourceBytes==2*(1024-prefix),
+          "Composite read the prefix, uploaded or re-dispatched");
+    Check(std::ranges::equal(read(base,1024),expected) && writebacks==1, "Composite changed RAM writeback");
+    ++epoch;
+    cp.Feed(quad);
+    Check(renderer.ReadRgba8()==pixels, "Composite differs from materialized GX tile stream");
+
+    // A same-address guest store outside the pending prefix must be visible
+    // even if the composite was sampled from this copy in an earlier burst.
+    renderer.Clear({0,1,0,0});
+    copy();
+    ++epoch;
+    cp.Feed(quad);
+    const auto before = renderer.ReadRgba8();
+    ram[prefix+1] ^= 255;
+    ++epoch;
+    cp.Feed(quad);
+    const auto after = renderer.ReadRgba8();
+    Check(before!=after && writebacks==2 && profile.composites==2 && profile.tailChanges==1 &&
+          after[1]==255 && after[0]==0, "Tail write did not invalidate the composite");
+
+    // An overlapping XFB only replaces the last 32 prefix bytes. Its older
+    // producer is still alive but no longer represents the whole prefix.
+    copy();
+    bp(0x4B,(base+prefix-32)>>5); bp(0x4D,1); bp(0x52,0x4803);
+    ++epoch;
+    cp.Feed(quad);
+    Check(writebacks==4 && profile.composites==2 && profile.tailChanges==1 &&
+          !pending && !xfb, "Overlapping XFB left the partial snapshot eligible");
+    renderer.ReadRgba8();
+    renderer.SetProfile(nullptr);
+}
+
 void TestTevSwaps(D3D11Renderer& renderer, std::span<const uint8_t> setup,
                   std::span<const uint8_t> quad) {
     std::array<uint8_t,64> tile{};
@@ -464,6 +563,8 @@ void TestDisplay() {
     TestTextureEpoch(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
     TestDeferredCopies(std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
     TestDeferredCopies(std::span(stream).subspan(setupStart,drawStart-setupStart), quad, {3, 4, true});
+    TestPartialTexture(std::span(stream).subspan(setupStart,drawStart-setupStart), quad, {});
+    TestPartialTexture(std::span(stream).subspan(setupStart,drawStart-setupStart), quad, {3,4,false});
     TestTevSwaps(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
     TestTevArithmetic(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart), quad);
     TestVertexMatrices(renderer, std::span(stream).subspan(setupStart,drawStart-setupStart));

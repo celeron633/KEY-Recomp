@@ -98,6 +98,8 @@ public:
     std::shared_ptr<GpuTexture> Snapshot(bool halfScale, bool opaque);
     static std::vector<uint8_t> ReadSnapshot(const GpuTexture& snapshot);
 private:
+    friend class Display;
+    std::shared_ptr<GpuTexture> ComposePrefix(const GpuTexture& half, const GpuTexture& previous);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

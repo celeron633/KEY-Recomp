@@ -63,15 +63,17 @@ struct D3D11Renderer::Impl {
     ComPtr<ID3D11RenderTargetView> view;
     ComPtr<ID3D11DepthStencilView> depthView;
     ComPtr<ID3D11ShaderResourceView> source;
-    ComPtr<ID3D11ComputeShader> copyOpaque, downsample;
+    ComPtr<ID3D11ComputeShader> copyOpaque, downsample, composePrefix;
     dx11::Surface native;
     bool resolveDirty = true, nativeDirty = true;
     std::vector<std::shared_ptr<GpuTexture>> snapshots;
 
     void InitEfb();
     dx11::Surface CreateSurface(UINT w, UINT h);
+    std::shared_ptr<GpuTexture> AcquireSnapshot(UINT w, UINT h, bool scaled);
     void Resolve();
-    void Dispatch(ID3D11ComputeShader* shader, ID3D11ShaderResourceView* input, const dx11::Surface& dest);
+    void Dispatch(ID3D11ComputeShader* shader, ID3D11ShaderResourceView* input, const dx11::Surface& dest,
+                  ID3D11ShaderResourceView* previous = nullptr);
     ID3D11Texture2D* NativePixels();
 
     // Client-sized surfaces never feed GX copies.

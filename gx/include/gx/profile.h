@@ -12,6 +12,7 @@ struct DrawProfile {
     Duration state{}, texture{}, decode{}, upload{}, vertices{}, batch{}, bind{}, submit{};
     uint64_t bpWrites{}, bpChanges{}, cpWrites{}, cpChanges{}, xfWords{}, xfChanges{};
     uint64_t textureRequests{}, sourceReads{}, sourceBytes{}, snapshotHits{};
+    uint64_t composites{}, compositeHits{}, tailChanges{};
     uint64_t preparations{}, binds{}, indirectBinds{}, vertexBytes{};
     // Primitive, VCD low/high, VAT A/B/C, active TEV stages.
     struct Counts { uint64_t packets{}, vertices{}, expanded{}; };

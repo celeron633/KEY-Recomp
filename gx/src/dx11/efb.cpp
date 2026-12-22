@@ -46,6 +46,7 @@ void D3D11Renderer::Impl::InitEfb() {
     if (!resolved) resolved = target;
     Check(device->CreateShaderResourceView(resolved.Get(), nullptr, &source), "Create EFB source");
     ComputeShader("CopyOpaque", copyOpaque);
+    ComputeShader("ComposePrefix", composePrefix);
     if (quality.scale > 1) {
         native = CreateSurface(width, height);
         ComputeShader("Downsample", downsample);
@@ -68,17 +69,19 @@ void D3D11Renderer::Impl::Resolve() {
     resolveDirty = false;
 }
 
-void D3D11Renderer::Impl::Dispatch(ID3D11ComputeShader* shader, ID3D11ShaderResourceView* input, const Surface& dest) {
+void D3D11Renderer::Impl::Dispatch(ID3D11ComputeShader* shader, ID3D11ShaderResourceView* input, const Surface& dest,
+                                   ID3D11ShaderResourceView* previous) {
     // A recycled snapshot may still be bound by the preceding GX draw.
     ID3D11ShaderResourceView* empty[TextureSlots]{};
     ID3D11UnorderedAccessView* none = nullptr;
     context->PSSetShaderResources(0, TextureSlots, empty);
     context->OMSetRenderTargets(0, nullptr, nullptr);
     context->CSSetShader(shader, nullptr, 0);
-    context->CSSetShaderResources(0, 1, &input);
+    ID3D11ShaderResourceView* inputs[]{input, previous};
+    context->CSSetShaderResources(0, 2, inputs);
     context->CSSetUnorderedAccessViews(0, 1, dest.output.GetAddressOf(), nullptr);
     context->Dispatch((dest.width+7)/8, (dest.height+7)/8, 1);
-    context->CSSetShaderResources(0, 1, empty);
+    context->CSSetShaderResources(0, 2, empty);
     context->CSSetUnorderedAccessViews(0, 1, &none, nullptr);
     context->OMSetRenderTargets(1, view.GetAddressOf(), depthView.Get());
 }
@@ -98,6 +101,29 @@ void D3D11Renderer::Clear(const std::array<float,4>& color) {
     impl_->resolveDirty = impl_->nativeDirty = true;
 }
 
+std::shared_ptr<GpuTexture> D3D11Renderer::Impl::AcquireSnapshot(UINT w, UINT h, bool scaled) {
+    for (const auto& slot : snapshots) {
+        if (slot.use_count() == 1 && slot->snapshot.width == w && slot->snapshot.height == h &&
+            bool(slot->scaled.texture) == scaled) return slot;
+    }
+    auto image = std::make_shared<GpuTexture>();
+    image->snapshot = CreateSurface(w, h);
+    if (scaled) image->scaled = CreateSurface(w * quality.scale, h * quality.scale);
+    image->view = scaled ? image->scaled.view : image->snapshot.view;
+    if (snapshots.size() < 12) snapshots.push_back(image);
+    return image;
+}
+
+std::shared_ptr<GpuTexture> D3D11Renderer::ComposePrefix(const GpuTexture& half, const GpuTexture& previous) {
+    auto& gpu = *impl_;
+    // Dispatch clears PS bindings. Submit the previous batch first, including
+    // draws that still reference the immutable texture supplying the tail.
+    gpu.Flush();
+    auto image = gpu.AcquireSnapshot(gpu.width, gpu.height, false);
+    gpu.Dispatch(gpu.composePrefix.Get(), half.snapshot.view.Get(), image->snapshot, previous.view.Get());
+    return image;
+}
+
 std::shared_ptr<GpuTexture> D3D11Renderer::Snapshot(bool halfScale, bool opaque) {
     auto& gpu = *impl_;
     if (halfScale && (!opaque || (gpu.width | gpu.height) & 1))
@@ -105,21 +131,7 @@ std::shared_ptr<GpuTexture> D3D11Renderer::Snapshot(bool halfScale, bool opaque)
     const auto w = gpu.width >> halfScale, h = gpu.height >> halfScale;
     const bool scaled = opaque && gpu.quality.scale > 1;
     auto* native = gpu.NativePixels();
-    std::shared_ptr<GpuTexture> image;
-    for (const auto& slot : gpu.snapshots) {
-        if (slot.use_count() == 1 && slot->snapshot.width == w && slot->snapshot.height == h &&
-            bool(slot->scaled.texture) == scaled) {
-            image = slot;
-            break;
-        }
-    }
-    if (!image) {
-        image = std::make_shared<GpuTexture>();
-        image->snapshot = gpu.CreateSurface(w, h);
-        if (scaled) image->scaled = gpu.CreateSurface(w * gpu.quality.scale, h * gpu.quality.scale);
-        image->view = scaled ? image->scaled.view : image->snapshot.view;
-        if (gpu.snapshots.size() < 12) gpu.snapshots.push_back(image);
-    }
+    auto image = gpu.AcquireSnapshot(w, h, scaled);
     if (!opaque) {
         gpu.context->CopyResource(image->snapshot.texture.Get(), native);
     } else {
