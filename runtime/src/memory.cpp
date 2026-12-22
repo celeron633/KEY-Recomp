@@ -33,9 +33,13 @@ struct PendingWrite {
     uint32_t address, end;
     uint8_t* destination;
     std::function<void(std::span<uint8_t>)> produce;
+    bool xfb;
 };
 struct Ram {
     key::runtime::WritebackStats writebacks;
+    bool profileWrites{};
+    uint64_t batch{};
+    std::vector<key::runtime::WritebackEvent> events;
     uint32_t textEnd{};
     std::vector<PendingWrite> pending;
 #ifdef WIICOMPILED_FASTMEM
@@ -110,8 +114,14 @@ void UpdatePages() {
     }
 }
 
-void FlushWrites() {
+void FlushWrites(uint32_t access = 0, uint32_t length = 0) {
     // Preserve FIFO order even for partially overlapping full/half copies.
+    if (ram.profileWrites) {
+        // Allocate before any producer runs. A failed producer can be retried,
+        // but a successful one must never be replayed for a diagnostic failure.
+        ram.events.reserve(ram.events.size() + ram.pending.size());
+        ++ram.batch;
+    }
     const auto start = std::chrono::steady_clock::now();
     auto next = ram.pending.begin();
     const auto retire = [&] {
@@ -122,8 +132,17 @@ void FlushWrites() {
         UpdatePages();
     };
     try {
-        for (; next != ram.pending.end(); ++next)
+        for (; next != ram.pending.end(); ++next) {
+            using Clock = std::chrono::steady_clock;
+            const auto before = ram.profileWrites ? Clock::now() : Clock::time_point{};
             next->produce({next->destination, next->end - next->address});
+            if (ram.profileWrites) {
+                const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-before);
+                ram.events.push_back({ram.batch, uint64_t(ns.count()), access, length, next->address,
+                                      next->end - next->address, next->xfb,
+                                      length && access < next->end && uint64_t(access)+length > next->address});
+            }
+        }
     } catch (...) {
         // A retry must never replay a completed producer over intervening CPU writes.
         retire();
@@ -161,6 +180,15 @@ template<class T> void WriteRam(uint32_t address, T value) {
 
 namespace key::runtime {
 WritebackStats DeferredWriteStats() { return ram.writebacks; }
+void EnableWritebackProfiling(bool enabled) {
+    ram.profileWrites = enabled;
+    ram.events.clear();
+}
+std::vector<WritebackEvent> TakeWritebackEvents() {
+    std::vector<WritebackEvent> events;
+    events.swap(ram.events);
+    return events;
+}
 
 Memory::Config RamConfig(size_t mem1, size_t mem2) {
     Memory::Config config;
@@ -185,7 +213,7 @@ void EnableDolDataWrites(uint32_t textEnd) {
 }
 
 void DeferRamWrite(uint32_t physical, uint32_t length,
-                   std::function<void(std::span<uint8_t>)> produce) {
+                   std::function<void(std::span<uint8_t>)> produce, bool xfb) {
     auto* dst = Resolve(physical, length, false);
     if (physical >= 0x14000000 || !dst || !produce)
         throw std::invalid_argument("Invalid deferred RAM write");
@@ -193,7 +221,7 @@ void DeferRamWrite(uint32_t physical, uint32_t length,
     // A complete replacement makes the previous snapshot unnecessary.
     std::erase_if(ram.pending, [&](const auto& w) { return physical <= w.address && w.end <= end; });
     if (ram.pending.size() >= 8) FlushWrites();
-    ram.pending.push_back({physical, end, dst, std::move(produce)});
+    ram.pending.push_back({physical, end, dst, std::move(produce), xfb});
     UpdatePages();
 }
 
@@ -364,7 +392,7 @@ bool ResolveDeferredReads(uint32_t address, size_t length) {
             const auto page = std::max(physical, w.address) & ~mask;
             if (page >= w.address && page + mask < w.end) ++ram.writebacks.fullHits;
             else ++ram.writebacks.edgeHits;
-            FlushWrites();
+            FlushWrites(physical, uint32_t(last - physical + 1));
             return true;
         }
         edge |= (physical & ~mask) < w.end && (last | mask) >= w.address;

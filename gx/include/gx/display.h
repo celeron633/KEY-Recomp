@@ -40,6 +40,7 @@ public:
     std::vector<uint8_t> TakeLastFrame();
 private:
     void WriteBp(uint32_t word);
+    void WriteXf(unsigned start, std::span<const uint8_t> data, unsigned count);
     void CopyEfb(uint32_t control);
     void PrepareTev(GxDrawState& state, unsigned stages, unsigned generators);
     void Draw(std::span<const uint8_t> packet, const VertexLayout& layout);

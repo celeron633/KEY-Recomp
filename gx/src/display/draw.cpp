@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gx/display.h"
 #include "fields.h"
+#include "../profile_timer.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -128,6 +129,8 @@ void Expand(std::vector<ScreenVertex>& out, const ScreenVertex& a, const ScreenV
 }
 
 void Display::Draw(Bytes packet, const VertexLayout& layout) {
+    auto* profile = renderer_.Profile();
+    detail::ProfileTimer timer(profile, &DrawProfile::state);
     const auto count = detail::Word(packet.data()+1), stride = layout.Stride();
     const auto primitive = packet[0] & 0xF8;
     if (packet.size() != 3 + count * stride || (primitive == 0x80 && count%4) ||
@@ -157,6 +160,7 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
     state.depth = bp_[0x40];
     const auto stages = 1 + ((bp_[0] >> 10) & 15);
     const auto generators = bp_[0] & 15;
+    if (profile) ++profile->preparations;
     PrepareTev(state,stages,generators);
     if (!SupportsDescriptor(layout))
         throw std::runtime_error("Unsupported GX vertex descriptor");
@@ -165,6 +169,7 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
     const auto row = [&](unsigned i, float x, float y, float z) {
         return xf(i)*x + xf(i+1)*y + xf(i+2)*z + xf(i+3);
     };
+    timer.Next(&DrawProfile::vertices);
     auto& vertices = vertexBuffer_;
     vertices.clear();
     vertices.reserve(primitive==0x90 ? count : count*(expand ? 6 : 3));
@@ -306,6 +311,13 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
         }
         before = prev;
         prev = v;
+    }
+    timer.Next(nullptr);
+    if (profile) {
+        auto& counts = profile->layouts[{uint32_t(primitive),layout.low,layout.high,layout.a,layout.b,layout.c,stages}];
+        ++counts.packets;
+        counts.vertices += count;
+        counts.expanded += vertices.size();
     }
     renderer_.DrawTriangles(vertices,state);
 }

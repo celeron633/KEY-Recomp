@@ -3,6 +3,7 @@
 #include "audio_output.h"
 #include "window.h"
 #include "gx/display.h"
+#include "gx/profile.h"
 #include "gx_audit/audit.h"
 #include "runtime/boot_memory.h"
 #include "runtime/boot/clock.h"
@@ -187,6 +188,8 @@ struct FrameLog {
     key::gx::RendererStats renderer{};
     uint64_t lastReads = 0;
     bool detailed = false;
+    key::gx::DrawProfile draw;
+    std::ofstream layouts, events;
     Clock::time_point boundary{};
     Clock::duration gx{}, longestBurst{}, longestGap{};
 
@@ -213,8 +216,42 @@ struct FrameLog {
 #ifdef WIICOMPILED_RANGE_PROFILE
         file << ",stack_tries,stack_hits,range_tries,range_hits";
 #endif
-        if (detailed) file << ",gx_us,max_burst_us,max_gap_us";
+        if (detailed) {
+            file << ",gx_us,max_burst_us,max_gap_us,state_us,texture_us,decode_us,upload_us"
+                    ",vertex_us,batch_us,bind_us,submit_us,bp_writes,bp_changes,cp_writes,cp_changes"
+                    ",xf_words,xf_changes,texture_requests,source_reads,source_bytes,snapshot_hits"
+                    ",preparations,binds,indirect_binds,vertex_bytes";
+            layouts.exceptions(std::ios::failbit | std::ios::badbit);
+            layouts.open("captures/gx-layouts.csv");
+            layouts << "xfb,primitive,vcd_low,vcd_high,vat_a,vat_b,vat_c,stages,packets,vertices,expanded\n";
+            events.exceptions(std::ios::failbit | std::ios::badbit);
+            events.open("captures/gx-writebacks.csv");
+            events << "xfb,batch,access,length,destination,bytes,kind,reason,elapsed_ns\n";
+            EnableWritebackProfiling(true);
+        }
         file << '\n';
+    }
+    void RecordProfile(unsigned frames) {
+        const auto writes = TakeWritebackEvents();
+        if (frames > 1) {
+            for (auto duration : {gx,longestBurst,longestGap,draw.state,draw.texture,draw.decode,
+                                  draw.upload,draw.vertices,draw.batch,draw.bind,draw.submit})
+                file << ',' << std::chrono::duration_cast<std::chrono::microseconds>(duration).count();
+            file << ',' << draw.bpWrites << ',' << draw.bpChanges << ',' << draw.cpWrites << ',' << draw.cpChanges
+                 << ',' << draw.xfWords << ',' << draw.xfChanges << ',' << draw.textureRequests
+                 << ',' << draw.sourceReads << ',' << draw.sourceBytes << ',' << draw.snapshotHits
+                 << ',' << draw.preparations << ',' << draw.binds << ',' << draw.indirectBinds << ',' << draw.vertexBytes;
+            for (const auto& [key,counts] : draw.layouts) {
+                layouts << frames;
+                for (auto value : key) layouts << ',' << value;
+                layouts << ',' << counts.packets << ',' << counts.vertices << ',' << counts.expanded << '\n';
+            }
+            for (const auto& w : writes)
+                events << frames << ',' << w.batch << ',' << w.access << ',' << w.length << ',' << w.destination
+                       << ',' << w.bytes << ',' << (w.xfb ? "xfb" : "texture") << ','
+                       << (!w.length ? "capacity" : w.overlaps ? "overlap" : "other") << ',' << w.elapsedNs << '\n';
+        }
+        draw = {};
     }
     void Record(unsigned frames, unsigned textures, const key::gx::Counters& stats,
                 key::gx::RendererStats gpu) {
@@ -250,12 +287,9 @@ struct FrameLog {
                  << ',' << MemoryInline::g_dataRanges.tries-dataRanges.tries
                  << ',' << MemoryInline::g_dataRanges.hits-dataRanges.hits;
 #endif
-            if (detailed) {
-                const auto us = [](auto d) { return std::chrono::duration_cast<std::chrono::microseconds>(d).count(); };
-                file << ',' << us(gx) << ',' << us(longestBurst) << ',' << us(longestGap);
-            }
-            file << '\n';
         }
+        if (detailed) RecordProfile(frames);
+        if (frames > 1) file << '\n';
         if (detailed) {
             gx = longestBurst = longestGap = {};
             boundary = Clock::now(); // Exclude logging itself from GX time.
@@ -326,6 +360,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     ResetWpad(true, active.motion, limit ? nullptr : poll);
     ConfigureWpad(active.motion, active.controls.keys);
     Window window;
+    FrameLog log;
     key::gx::D3D11Renderer renderer(640, 480, key::gx::Adapter::Hardware, active.quality);
     if (!limit) {
         gamepad.Open();
@@ -337,8 +372,8 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
         if (!options.mute) audio.Open();
         audio.Volume(active.volume);
     }
-    FrameLog log;
     if (options.frameLog) log.Open(options.gxProfile);
+    if (options.gxProfile) renderer.SetProfile(&log.draw);
     unsigned frames = 0, textureCopies = 0;
     const auto read = [](uint32_t at, uint32_t length) -> std::span<const uint8_t> {
         if (auto* p = ResolveGuestRam(at, length)) return {p, length};
@@ -373,7 +408,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     if (!options.syncCopies) {
         callbacks.defer = [&](uint32_t at, uint32_t size, bool xfb, key::gx::Display::Writeback produce) {
             if (xfb && frames + 1 == limit) return false; // Final BMP needs CPU pixels.
-            DeferRamWrite(at, size, std::move(produce));
+            DeferRamWrite(at, size, std::move(produce), xfb);
             if (!xfb) ++textureCopies;
             return true;
         };

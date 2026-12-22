@@ -2,6 +2,7 @@
 #include "gx/display.h"
 #include "gx/texture.h"
 #include "fields.h"
+#include "../profile_timer.h"
 #include <algorithm>
 #include <format>
 #include <stdexcept>
@@ -22,13 +23,18 @@ Bytes Display::Array(unsigned slot, unsigned index, unsigned size) const {
 }
 
 std::shared_ptr<GpuTexture> Display::Texture(unsigned slot) {
+    auto* profile = renderer_.Profile();
+    detail::ProfileTimer timer(profile, &DrawProfile::texture, &DrawProfile::state);
+    if (profile) ++profile->textureRequests;
     const auto image = bp_[0x88+slot], address = bp_[0x94+slot] << 5;
     const auto desc = TextureImage::Decode(image);
     if (const auto pending = pendingTexture_.lock()) {
         const auto& copy = pending->copy;
         if (address == copy.address && desc.format == copy.format &&
-            desc.width == copy.width && desc.height == copy.height)
+            desc.width == copy.width && desc.height == copy.height) {
+            if (profile) ++profile->snapshotHits;
             return pending->image;
+        }
     }
     Bytes colors;
     uint32_t tlut = 0;
@@ -55,13 +61,20 @@ std::shared_ptr<GpuTexture> Display::Texture(unsigned slot) {
             return item.texture;
     }
     const auto source = callbacks_.read(address, desc.bytes);
+    if (profile) {
+        ++profile->sourceReads;
+        profile->sourceBytes += source.size();
+    }
     if (source.size() != desc.bytes) throw std::runtime_error("GX texture outside RAM");
     if (compatible && std::ranges::equal(source,it->second.source)) {
         it->second.verifiedEpoch = epoch;
         return it->second.texture;
     }
+    timer.Next(&DrawProfile::decode);
     const auto pixels = desc.Rgba(source, colors, (tlut >> 10) & 3);
+    timer.Next(&DrawProfile::upload);
     auto texture = renderer_.Upload(desc.width, desc.height, pixels);
+    timer.Next(&DrawProfile::texture);
     if (it == images_.end()) {
         it = images_.try_emplace(address).first;
         recentImages_.push_front(address);
@@ -150,7 +163,12 @@ void Display::Submit(Bytes packet, const VertexLayout& layout) {
     const auto op = packet[0];
     if ((op == 0 || op == 0x48) && packet.size() == 1) return;
     if (op == 0x08 && packet.size() == 6) {
-        cp_[packet[1]] = GxBig32(packet.data()+2);
+        const auto value = GxBig32(packet.data()+2);
+        if (auto* profile = renderer_.Profile()) {
+            ++profile->cpWrites;
+            profile->cpChanges += cp_[packet[1]] != value;
+        }
+        cp_[packet[1]] = value;
         return;
     }
     if (op >= 0x20 && op <= 0x38 && !(op & 7) && packet.size() == 5) {
@@ -158,7 +176,7 @@ void Display::Submit(Bytes packet, const VertexLayout& layout) {
         const auto start = header & 0xFFF, count = 1 + (header >> 12);
         if (start + count > 0x1000) throw std::runtime_error("Invalid indexed XF destination");
         auto data = Array(12+(op-0x20)/8,detail::Word(packet.data()+1),count*4);
-        for (unsigned i=0; i<count; ++i) xf_[start+i] = GxBig32(data.data()+i*4);
+        WriteXf(start, data, count);
         return;
     }
     if (op == 0x61 && packet.size() == 5) return WriteBp(GxBig32(packet.data() + 1));
@@ -167,7 +185,7 @@ void Display::Submit(Bytes packet, const VertexLayout& layout) {
         const auto start = header & 0xFFFF, count = (header >> 16) + 1;
         if (start + count > xf_.size() || packet.size() != 5 + count * 4)
             throw std::runtime_error("Invalid GX XF write");
-        for (unsigned i = 0; i < count; ++i) xf_[start + i] = GxBig32(packet.data() + 5 + i * 4);
+        WriteXf(start, packet.subspan(5), count);
         return;
     }
     const auto primitive = op & 0xF8;
@@ -176,10 +194,25 @@ void Display::Submit(Bytes packet, const VertexLayout& layout) {
     throw std::runtime_error(std::format("Unsupported display opcode 0x{:02X}", op));
 }
 
+void Display::WriteXf(unsigned start, Bytes data, unsigned count) {
+    auto* profile = renderer_.Profile();
+    if (profile) profile->xfWords += count;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto value = GxBig32(data.data()+i*4);
+        if (profile) profile->xfChanges += xf_[start+i] != value;
+        xf_[start+i] = value;
+    }
+}
+
 void Display::WriteBp(uint32_t word) {
     const auto reg = word >> 24;
     const auto mask = reg == 0xFE ? 0xFFFFFF : bp_[0xFE];
-    const auto value = bp_[reg] = (bp_[reg] & ~mask) | (word & mask);
+    const auto value = (bp_[reg] & ~mask) | (word & mask);
+    if (auto* profile = renderer_.Profile()) {
+        ++profile->bpWrites;
+        profile->bpChanges += bp_[reg] != value;
+    }
+    bp_[reg] = value;
     if (reg != 0xFE) bp_[0xFE] = 0xFFFFFF;
     if (reg >= 0xE0 && reg < 0xE8) tev_[reg - 0xE0 + (value >> 23)*8] = value;
     if (reg == 0x65) {

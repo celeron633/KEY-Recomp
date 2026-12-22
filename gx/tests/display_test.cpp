@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gx/display.h"
+#include "gx/profile.h"
 #include "gx/texture.h"
 #include <algorithm>
 #include <bit>
@@ -100,12 +101,29 @@ void TestTextureEpoch(D3D11Renderer& renderer, std::span<const uint8_t> setup,
     cp.Feed(setup);
     bp(0x41000018); bp(0xC008FFF8); bp(0xC108FFC0);
     const std::array<uint8_t,9> call{0x40,0,0,4,0,0,0,uint8_t(list.size()>>8),uint8_t(list.size())};
+    DrawProfile profile;
+    renderer.SetProfile(&profile);
+    cp.Feed(setup);
+    Check(profile.cpWrites == 3 && !profile.cpChanges && profile.xfWords == 10 && !profile.xfChanges,
+          "Duplicate CP/XF writes counted as changes");
+    bp(0x41000018); bp(0xC008FFF8); bp(0xC108FFC0);
+    profile = {};
+    bp(0xFE000000); bp(0x41000000); // Masked write cannot change blend state.
     cp.Feed(call);
     Check(reads==1 && cp.Stats().draws==385 && renderer.ReadRgba8()[0]==255,"Repeated list texture reads");
+    const auto counts = profile.layouts.at({0x80,0x200,1,0x41377008,0,0,1});
+    Check(profile.bpWrites == 2 && profile.bpChanges == 1 && profile.layouts.size() == 1 &&
+          counts.packets == 385 && counts.vertices == 385*4 && counts.expanded == 385*6 &&
+          profile.preparations == 385 && profile.binds == 1 && !profile.indirectBinds &&
+          profile.vertexBytes == 385*6*sizeof(ScreenVertex) && profile.textureRequests == 385 &&
+          profile.sourceReads == 1 && profile.sourceBytes == 64 && !profile.snapshotHits,
+          "Draw profile lost layout, cache or final flush counters");
+    renderer.SetProfile(nullptr);
     ++epoch;
     for (unsigned i=0; i<16; ++i) { tile[2*i+1]=0; tile[2*i+32]=255; }
     cp.Feed(call);
     Check(reads==2 && renderer.ReadRgba8()[1]==255,"Missed guest write between bursts");
+    Check(profile.preparations == 385 && profile.binds == 1, "Detached profile still receiving draws");
 
     // An EFB copy can replace a validated image before the CPU runs again.
     renderer.Clear({0,0,1,1});
@@ -153,8 +171,12 @@ void TestDeferredCopies(std::span<const uint8_t> setup, std::span<const uint8_t>
     bp(0x4A,0x3C0F); bp(0x4B,8); bp(0x4D,8); bp(0x88,0x603C0F);
     renderer.Clear({0,1,0,0});
     bp(0x52,0x10863);
+    DrawProfile profile;
+    renderer.SetProfile(&profile);
     cp.Feed(quad);
     const auto green = renderer.ReadRgba8();
+    renderer.SetProfile(nullptr);
+    Check(profile.snapshotHits == 1 && !profile.sourceReads, "Direct snapshot counted as RAM read");
     Check(!reads && green[1] == 255 && green[3] == 255, "Direct opaque snapshot or clear order");
     pending(ram);
     pending = {};

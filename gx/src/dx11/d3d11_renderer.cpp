@@ -103,4 +103,6 @@ D3D11Renderer::~D3D11Renderer() = default;
 uint32_t D3D11Renderer::Width() const { return impl_->width; }
 uint32_t D3D11Renderer::Height() const { return impl_->height; }
 RendererStats D3D11Renderer::Stats() const { return impl_->stats; }
+void D3D11Renderer::SetProfile(DrawProfile* profile) { impl_->profile = profile; }
+DrawProfile* D3D11Renderer::Profile() const { return impl_->profile; }
 }

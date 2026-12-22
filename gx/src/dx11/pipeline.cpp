@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "renderer_impl.h"
+#include "../profile_timer.h"
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -26,6 +27,10 @@ ID3D11SamplerState* D3D11Renderer::Impl::Sampler(unsigned mode) {
 }
 
 void D3D11Renderer::Impl::Bind(const GxDrawState& state) {
+    if (profile) {
+        ++profile->binds;
+        profile->indirectBinds += bool(state.indirect);
+    }
     const auto b = state.blend;
     auto& blend = blends[b & 0xFFF];
     if (!blend) {
@@ -81,6 +86,7 @@ void D3D11Renderer::Impl::Bind(const GxDrawState& state) {
 }
 
 void D3D11Renderer::Impl::Draw(std::span<const ScreenVertex> vertices) {
+    detail::ProfileTimer timer(profile, &DrawProfile::submit);
     const UINT count = vertices.size();
     if (!count) return;
     if (count > capacity) {
@@ -110,6 +116,7 @@ void D3D11Renderer::Impl::Draw(std::span<const ScreenVertex> vertices) {
     context->Draw(count, cursor);
     resolveDirty = nativeDirty = true;
     ++stats.draws;
+    if (profile) profile->vertexBytes += vertices.size_bytes();
     cursor += count;
 }
 
@@ -137,9 +144,11 @@ void D3D11Renderer::Impl::Append(std::span<const ScreenVertex> vertices, const G
     constexpr size_t limit = 8192;
     if (!batch.empty() && (batch.size() + vertices.size() > limit || !Matches(state))) Flush();
     if (batch.empty()) {
+        detail::ProfileTimer timer(profile, &DrawProfile::bind, &DrawProfile::batch);
         // Bind while the originating FIFO command still owns diagnostics.
         context->RSSetState(rasterizers.at(static_cast<size_t>(state.cull)).Get());
         Bind(state);
+        timer.Next(nullptr);
         if (vertices.size() >= limit) return Draw(vertices);
         batchState = state;
     }
@@ -203,6 +212,11 @@ std::shared_ptr<GpuTexture> D3D11Renderer::Upload(uint32_t w, uint32_t h, std::s
 }
 
 void D3D11Renderer::DrawTriangles(std::span<const ScreenVertex> vertices, const GxDrawState& state) {
+    auto* profile = impl_->profile;
+    detail::ProfileTimer timer(profile, &DrawProfile::batch);
+    // Draw also runs outside Append, e.g. the last flush before an EFB copy.
+    const auto submitted = profile ? profile->submit : DrawProfile::Duration{};
     impl_->Append(vertices, state);
+    if (profile) profile->batch -= profile->submit - submitted;
 }
 }

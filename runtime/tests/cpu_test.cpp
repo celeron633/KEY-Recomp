@@ -332,7 +332,9 @@ void TestDeferredEdges() {
     Check(calls == 2 && Memory::Read64(cached-1) == 0x8000000000000000ull &&
           FlatRead8(cached+7) == 0x55, "Cross-page store lost the snapshot tail");
 
-    DeferRamWrite(boundary-32, 32, snapshot);
+    Check(TakeWritebackEvents().empty(), "Writeback trace enabled by default");
+    EnableWritebackProfiling(true);
+    DeferRamWrite(boundary-32, 32, snapshot, true);
     unsigned attempts = 0;
     DeferRamWrite(boundary, 32, [&](std::span<uint8_t> dst) {
         if (++attempts == 1) throw std::runtime_error("Synthetic snapshot failure");
@@ -346,11 +348,25 @@ void TestDeferredEdges() {
     Check(attempts == 1 && FlatRead32(uncached+14) == 0x33335555 && attempts == 2 &&
           FlatRead8(boundary-1) == 0xAA && calls == 4 && DeferredWriteStats().copies == 5,
           "Writeback retry replayed completed work or changed FIFO order");
+    const auto events = TakeWritebackEvents();
+    Check(events.size() == 3 && events[0].xfb && !events[0].overlaps &&
+          events[0].access == boundary+32 && events[0].length == 4 &&
+          events[0].destination == boundary-32 && events[0].bytes == 32 &&
+          events[0].batch != events[1].batch && events[1].batch == events[2].batch &&
+          !events[1].xfb && events[1].access == boundary+14 && events[1].overlaps &&
+          events[2].overlaps && events[2].destination == boundary+16 && TakeWritebackEvents().empty(),
+          "Writeback diagnostics lost alias, retry or overlapping copies");
     constexpr auto page = GuestFlat::kGuestPageSize;
     DeferRamWrite(boundary + page, page, snapshot);
     FlatRead8(uncached + 3*page);
     Check(FlatRead8(cached + 2*page-1) == 0x55 && DeferredWriteStats().fullHits == 1 &&
           DeferredWriteStats().coarseMisses == 1, "Full-page and coarse misses were not distinguished");
+    TakeWritebackEvents();
+    for (unsigned i=0; i<9; ++i) DeferRamWrite(boundary+i*64, 32, snapshot);
+    const auto capacity = TakeWritebackEvents();
+    Check(capacity.size()==8 && std::ranges::all_of(capacity, [&](const auto& event) {
+        return !event.length && !event.overlaps && event.batch == capacity.front().batch;
+    }), "Capacity flush reported as a RAM hit");
     Memory::Reset();
 }
 

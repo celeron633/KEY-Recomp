@@ -31,6 +31,7 @@ struct ScreenVertex {
 };
 
 struct GpuTexture;
+struct DrawProfile;
 struct RendererStats {
     uint64_t draws{}, uploads{}, uploadBytes{};
 };
@@ -79,6 +80,9 @@ public:
     uint32_t Width() const;
     uint32_t Height() const;
     RendererStats Stats() const;
+    // Optional single-threaded diagnostics. Detach before destroying the sink.
+    void SetProfile(DrawProfile* profile);
+    DrawProfile* Profile() const;
     void Clear(const std::array<float,4>& color);
     void Submit(std::span<const uint8_t> packet, const VertexLayout& layout);
     std::shared_ptr<GpuTexture> Upload(uint32_t width, uint32_t height, std::span<const uint8_t> rgba);

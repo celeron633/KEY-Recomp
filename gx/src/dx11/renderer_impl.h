@@ -31,6 +31,7 @@ struct D3D11Renderer::Impl {
     RenderQuality quality;
     uint32_t width, height;
     RendererStats stats;
+    DrawProfile* profile = nullptr;
 
     Impl(uint32_t w, uint32_t h, Adapter adapter, RenderQuality q);
     void ComputeShader(const char* entry, ComPtr<ID3D11ComputeShader>& shader);

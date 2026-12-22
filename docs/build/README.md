@@ -157,7 +157,7 @@ python tools/build/build.py
 
 窗口模式默认使用 Windows 的 XAudio2 2.9 向默认音频设备播放立体声，无需安装额外组件。`--mute` 与 `--frames` 均保留 AX 混音、DMA 和中断，跳过主机播放。无声时可查看退出日志中的[音频统计](../testing/README.md#音频输出)。
 
-窗口默认启用垂直同步。`--no-vsync` 将 DXGI 呈现间隔设为 0，保留游戏自身的 VI 时序。`--frame-log` 记录[帧耗时](../perf/90-frame-log.md)，每次启用会覆盖 `captures/frame-times.csv`。排查长帧时可改用 `--gx-profile`，额外记录 FIFO 消费耗时和最长间隔。逐块计时会增加开销，日常游玩可不带记录选项。
+窗口默认启用垂直同步。`--no-vsync` 将 DXGI 呈现间隔设为 0，保留游戏自身的 VI 时序。`--frame-log` 记录[帧耗时](../perf/90-frame-log.md)，每次启用会覆盖 `captures/frame-times.csv`。排查长帧时可改用 [`--gx-profile`](../perf/90-frame-log.md#gx-分项统计)，记录 FIFO 和绘制阶段耗时，并覆盖 `captures/gx-layouts.csv` 和 `captures/gx-writebacks.csv`。逐包计时会增加开销，日常游玩可不带记录选项。
 
 默认启用 GPU 快照。遇到画面异常时，加 `--sync-copies` 让 XFB 和纹理复制立即写回 RAM，用同一存档和路线对照。该选项独立于垂直同步。`--frames` 的最后一帧始终同步读回以保存 BMP。
 
