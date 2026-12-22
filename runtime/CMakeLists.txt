@@ -7,8 +7,14 @@ add_library(runtime STATIC src/cpu.cpp src/ppc_helpers.cpp src/ppc_quantized.cpp
 target_include_directories(runtime PUBLIC include)
 target_compile_features(runtime PUBLIC cxx_std_20)
 target_link_libraries(runtime PUBLIC gx wiicompiled_abi)
+if(KEY_FASTMEM)
+    target_sources(runtime PRIVATE src/fastmem.cpp)
+endif()
 
 if(BUILD_TESTING)
+    add_executable(runtime_mem1_bench EXCLUDE_FROM_ALL tests/mem1_bench.cpp)
+    target_link_libraries(runtime_mem1_bench PRIVATE runtime)
+
     add_executable(runtime_cpu_test tests/cpu_test.cpp)
     target_link_libraries(runtime_cpu_test PRIVATE runtime)
     add_test(NAME runtime.cpu COMMAND runtime_cpu_test)

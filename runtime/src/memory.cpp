@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "runtime/memory.h"
 #include "runtime/devices/interrupts.h"
+#ifdef WIICOMPILED_FASTMEM
+#include "fastmem.h"
+#include <memory>
+#endif
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -9,6 +13,9 @@
 #include <format>
 
 namespace MemoryInline {
+#ifdef WIICOMPILED_FASTMEM
+uint8_t g_directAccess[kPageCount]{};
+#endif
 // The checked host only publishes biases for contiguous ordinary RAM.
 PageEntry g_pageTable[kPageCount]{};
 uintptr_t g_fullPageBias[kPageCount]{};
@@ -31,7 +38,13 @@ struct Ram {
     key::runtime::WritebackStats writebacks;
     uint32_t textEnd{};
     std::vector<PendingWrite> pending;
+#ifdef WIICOMPILED_FASTMEM
+    std::unique_ptr<key::runtime::FastmemMapping> mapping;
+    uint8_t* Data(unsigned bank) { return mapping->Data(bank); }
+#else
     std::array<std::vector<uint8_t>, 2> banks;
+    uint8_t* Data(unsigned bank) { return banks[bank].data(); }
+#endif
     std::vector<Memory::RegionConfig> views;
 };
 Ram ram;
@@ -52,7 +65,7 @@ void UpdatePages() {
     using namespace MemoryInline;
     for (const auto& view : ram.views) {
         const auto bank = Bank(view.baseAddress);
-        auto* data = ram.banks[bank].data();
+        auto* data = ram.Data(bank);
         for (size_t offset = 0; offset < view.sizeBytes; offset += kPageSize) {
             const auto limit = std::min<size_t>(kPageSize, view.sizeBytes - offset);
             const auto address = view.baseAddress + offset;
@@ -67,6 +80,9 @@ void UpdatePages() {
                 g_fullPageBias[page] = g_fullReadablePageBias[page] = bias;
                 if (ram.textEnd && (bank || Memory::kMem1CachedBase + offset >= ram.textEnd))
                     g_fullWritablePageBias[page] = bias;
+#ifdef WIICOMPILED_FASTMEM
+                g_directAccess[page] = kDirectRead | (g_fullWritablePageBias[page] ? kDirectWrite : 0);
+#endif
             }
         }
     }
@@ -78,6 +94,11 @@ void UpdatePages() {
             if (write.address < base || write.end - base > view.sizeBytes) continue;
             const auto first = (view.baseAddress + (write.address - base)) >> kPageShift;
             const auto last = (view.baseAddress + (write.end - 1 - base)) >> kPageShift;
+#ifdef WIICOMPILED_FASTMEM
+            // Direct stores as well as loads can straddle a coarse page.
+            const auto start = first - (write.address - base >= kPageSize);
+            std::fill(g_directAccess + start, g_directAccess + last + 1, 0);
+#endif
             if (write.address - base >= kPageSize)
                 g_fullPageBias[first-1] = g_fullReadablePageBias[first-1] = 0;
             for (auto page = first; page <= last; ++page) {
@@ -110,7 +131,7 @@ uint8_t* Resolve(uint32_t address, size_t length, bool access = true) {
         const size_t offset = address - view.baseAddress;
         if (offset < view.sizeBytes && length <= view.sizeBytes - offset) {
             if (access) MemoryInline::ResolveDeferredReads(address, length);
-            return ram.banks[Bank(view.baseAddress)].data() + offset;
+            return ram.Data(Bank(view.baseAddress)) + offset;
         }
     }
     return nullptr;
@@ -187,22 +208,39 @@ void Memory::Init(size_t mem1Size) { Init(key::runtime::RamConfig(mem1Size, 0));
 void Memory::Init(const Config& config) {
     using namespace MemoryInline;
     Ram next;
+    std::array<size_t, 2> sizes{};
     for (const auto& view : config.regions) {
         const auto bank = Bank(view.baseAddress);
-        auto& bytes = next.banks[bank];
         if (!view.sizeBytes || view.sizeBytes > (bank ? kMem2Size : kMem1Size) ||
-            (!bytes.empty() && bytes.size() != view.sizeBytes) ||
+            (sizes[bank] && sizes[bank] != view.sizeBytes) ||
             std::ranges::any_of(next.views, [&](const auto& v) { return v.baseAddress == view.baseAddress; }))
             throw std::invalid_argument("Invalid RAM size or duplicate alias");
-        bytes.resize(view.sizeBytes);
+        sizes[bank] = view.sizeBytes;
         next.views.push_back(view);
     }
+#ifdef WIICOMPILED_FASTMEM
+    auto ordered = next.views;
+    std::ranges::sort(ordered, {}, &RegionConfig::baseAddress);
+    // The fixed address cannot be owned twice. Publish only after all views
+    // succeed. A failed OS call leaves no stale page pointers or reservation.
     Reset();
+    if (!ordered.empty()) {
+        next.mapping = std::make_unique<key::runtime::FastmemMapping>();
+        for (const auto& view : ordered)
+            next.mapping->Map(Bank(view.baseAddress), view.baseAddress, view.sizeBytes);
+    }
+#else
+    for (size_t i = 0; i < sizes.size(); ++i) next.banks[i].resize(sizes[i]);
+    Reset();
+#endif
     ram = std::move(next);
     UpdatePages();
 }
 
 void Memory::Reset() {
+#ifdef WIICOMPILED_FASTMEM
+    std::ranges::fill(MemoryInline::g_directAccess, 0);
+#endif
     std::ranges::fill(MemoryInline::g_pageTable, MemoryInline::PageEntry{});
     std::ranges::fill(MemoryInline::g_fullPageBias, 0);
     std::ranges::fill(MemoryInline::g_fullReadablePageBias, 0);

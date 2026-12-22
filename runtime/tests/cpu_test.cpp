@@ -6,6 +6,12 @@
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
+#ifdef WIICOMPILED_FASTMEM
+#include "../src/fastmem.h"
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace {
 void Check(bool ok, const char* reason) {
@@ -138,6 +144,74 @@ void TestRam() {
     Check(Memory::Read8(page + 15) == 0x55, "Failed Init replaced RAM");
 }
 
+#ifdef WIICOMPILED_FASTMEM
+void TestReservation() {
+    Memory::Reset();
+    auto* hole = MKW_FLAT_GUEST_BASE + 0x50000000;
+    auto* conflict = VirtualAlloc(hole, 65536, MEM_RESERVE, PAGE_NOACCESS);
+    Check(conflict == hole, "Failed to arrange a reservation conflict");
+    Throws<std::runtime_error>([] { Memory::Init(64); }, "reserve 4 GiB");
+    Check(Memory::DescribeRegions().empty() && VirtualFree(conflict, 0, MEM_RELEASE),
+          "Reservation failed to preserve an unrelated mapping");
+
+    // Force MapViewOfFile3 to reject a second alias larger than the section.
+    Throws<std::runtime_error>([] {
+        key::runtime::FastmemMapping mapping;
+        mapping.Map(0, 0, 65536);
+        mapping.Map(0, 0x80000000, 131072);
+    }, "map guest RAM");
+    Memory::Init(64);
+    MEMORY_BASIC_INFORMATION info{};
+    Check(VirtualQuery(hole, &info, sizeof(info)) && info.State == MEM_RESERVE,
+          "Guest hole did not stay reserved");
+    Memory::Reset();
+    Check(VirtualQuery(hole, &info, sizeof(info)) && info.State == MEM_FREE,
+          "Reset leaked reservation");
+}
+#endif
+
+void TestScalarWindows() {
+    using namespace MemoryInline;
+    using namespace key::runtime;
+    constexpr uint32_t p = kPageSize;
+    auto config = RamConfig(3*p, 3*p+3);
+    std::ranges::reverse(config.regions);
+    Memory::Init(config);
+    EnableDolDataWrites(0x80000400);
+    for (const auto& view : config.regions) {
+        const uint32_t base = view.baseAddress;
+        const uint32_t physical = base & 0x3FFFFFFF;
+        const uint32_t end = base + uint32_t(view.sizeBytes);
+        const auto a = base + 2*p - 3;
+        FlatWriteRam32D<-3>(base + 2*p, base ^ 0xABCDEF01);
+        Check(FlatRead32D<1>(a-1) == (base ^ 0xABCDEF01) &&
+              Memory::Read32(physical + 2*p - 3) == (base ^ 0xABCDEF01),
+              "Unaligned scalar did not reach all aliases");
+#ifdef WIICOMPILED_FASTMEM
+        Check(DirectScalar(a, kDirectWrite) == MKW_FLAT_GUEST_BASE + a &&
+              DirectScalar(a, kDirectRead) == MKW_FLAT_GUEST_BASE + a &&
+              !DirectScalar(end-1, kDirectRead), "Incorrect direct permissions");
+        auto* host = ResolveGuestRam(physical + 2*p - 3, 4);
+        Check(host != MKW_FLAT_GUEST_BASE + a && host[0] == uint8_t((base >> 24) ^ 0xAB),
+              "Host view did not share the guest section");
+        host[1] = 0x56;
+        Check(MKW_FLAT_GUEST_BASE[a+1] == 0x56 && FlatRead8(a+1) == 0x56,
+              "Host write invisible in fixed mapping");
+#endif
+        Memory::Write32(end-4, 0x12345678);
+        Throws<Memory::AccessViolation>([&] { FlatWriteRam32(end-2, 0); }, "Unmapped");
+        Throws<Memory::AccessViolation>([&] { FlatRead32(end-2); }, "Unmapped");
+        Check(FlatRead32(end-4) == 0x12345678, "Partial write at RAM boundary");
+    }
+    FlatWriteRam32D<4>(UINT32_MAX-3, 0x89ABCDEF);
+    Check(FlatRead32D<4>(UINT32_MAX-3) == 0x89ABCDEF, "RAM displacement did not wrap");
+    Throws<Memory::AccessViolation>([] { FlatWriteRam32D<-2>(1, 0); }, "0xFFFFFFFF");
+    Throws<Memory::AccessViolation>([] { FlatWriteRam32(0x50000000, 0); }, "Unmapped");
+    Memory::Init(64);
+    Check(!FlatRead32(0), "Reinit retained RAM bytes");
+    Throws<Memory::AccessViolation>([] { FlatRead32(0x90100000); }, "Unmapped");
+}
+
 void TestDeferredRam() {
     using namespace key::runtime;
     using namespace MemoryInline;
@@ -236,6 +310,10 @@ void TestDevices() {
 
 int main() {
     try {
+#ifdef WIICOMPILED_FASTMEM
+        TestReservation();
+#endif
+        TestScalarWindows();
         TestRam();
         TestCpu();
         TestDeferredRam();

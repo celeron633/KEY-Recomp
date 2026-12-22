@@ -48,6 +48,19 @@ extern uintptr_t g_fullReadablePageBias[kPageCount];
 // Executable-range registration invalidates entries before guest execution.
 extern uintptr_t g_fullWritablePageBias[kPageCount];
 
+#if defined(WIICOMPILED_FASTMEM)
+// KEY validates the full scalar span, including the next seven bytes at a
+// page boundary. Even FlatWriteRam* may only have excluded the MMIO window.
+inline constexpr uint8_t kDirectRead = 1, kDirectWrite = 2;
+extern uint8_t g_directAccess[kPageCount];
+
+MKW_MEMORY_FORCE_INLINE uint8_t* DirectScalar(uint32_t address, uint8_t permission) {
+    if (!(g_directAccess[address >> kPageShift] & permission)) [[unlikely]]
+        return nullptr;
+    return reinterpret_cast<uint8_t*>(GuestFlat::kFixedFlatGuestBase + address);
+}
+#endif
+
 // Allocated only for mapped 1 MiB pages that contain both executable and data
 // 4 KiB pages. Entries use the same encoded host bias as the coarse table.
 // Exact executable bits remain authoritative and are checked at lookup time,
@@ -493,10 +506,16 @@ inline bool TryReadMappedScalar(uint32_t address, T& outValue) {
 
 template <typename T>
 MKW_MEMORY_FORCE_INLINE bool TryReadGuestScalar(uint32_t address, T& outValue) {
+#if defined(WIICOMPILED_FASTMEM)
+    static_assert(sizeof(T) <= kMaxFastScalarSize);
+    auto* ptr = DirectScalar(address, kDirectRead);
+    if (!ptr) return false;
+#else
     const uintptr_t encodedBias = g_fullReadablePageBias[address >> kPageShift];
     if (encodedBias == 0) [[unlikely]]
         return false;
     auto* ptr = reinterpret_cast<uint8_t*>((encodedBias - 1u) + address);
+#endif
     if constexpr (sizeof(T) == 1) {
         outValue = *ptr;
     } else {
@@ -543,12 +562,17 @@ MKW_MEMORY_FORCE_INLINE bool TryWriteGuestScalar(uint32_t address, T value) {
 template <typename T>
 MKW_MEMORY_FORCE_INLINE bool TryWriteGuestScalarCoarse(uint32_t address, T value) {
     static_assert(sizeof(T) >= 1 && sizeof(T) <= kMaxFastScalarSize);
+#if defined(WIICOMPILED_FASTMEM)
+    auto* ptr = DirectScalar(address, kDirectWrite);
+    if (!ptr) return false;
+#else
     if ((address & kPageMask) > kPageSize - static_cast<uint32_t>(sizeof(T))) [[unlikely]]
         return false;
     const uintptr_t encodedBias = g_fullWritablePageBias[address >> kPageShift];
     if (encodedBias == 0) [[unlikely]]
         return false;
     auto* ptr = reinterpret_cast<uint8_t*>((encodedBias - 1u) + address);
+#endif
     if constexpr (sizeof(T) == 1) {
         *ptr = static_cast<uint8_t>(value);
     } else {
@@ -630,9 +654,14 @@ MKW_MEMORY_FORCE_INLINE bool TryGetPointerCoarse(uint32_t address, uint8_t*& poi
 template <typename T>
 MKW_MEMORY_FORCE_INLINE bool TryWriteStackScalarCoarse(uint32_t address, T value) {
     static_assert(sizeof(T) >= 1 && sizeof(T) <= kMaxFastScalarSize);
+#if defined(WIICOMPILED_FASTMEM)
+    auto* ptr = DirectScalar(address, kDirectWrite);
+    if (!ptr) return false;
+#else
     uint8_t* ptr = nullptr;
     if (!TryGetPointerCoarse(address, ptr)) [[unlikely]]
         return false;
+#endif
     if constexpr (sizeof(T) == 1) {
         *ptr = static_cast<uint8_t>(value);
     } else {

@@ -65,7 +65,8 @@ inline constexpr bool kFlatFoldsDisplacement = false;
 inline constexpr uint64_t kFlatWrapGuardSize = 0x10000;  // one allocation granule, covers |d| <= 32 KiB + 8
 
 #if defined(WIICOMPILED_CHECKED_HOST)
-// Hosts without a fixed 4 GiB reservation use the checked scalar ABI.
+// KEY always enters the checked scalar ABI. Its optional direct tier proves
+// the span before touching the mapping and does not install a fault handler.
 inline constexpr bool RequiresCheckedAccess() noexcept { return true; }
 #elif defined(MKW_GUEST_FLAT_FIXED_PAGE_SIZE)
 inline constexpr bool RequiresCheckedAccess() noexcept { return false; }

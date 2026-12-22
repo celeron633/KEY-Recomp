@@ -178,6 +178,8 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 
 `runtime.cpu` 使用合成函数和两张注册表。表项不一致必须阻止发布，未注册的目标和越界读写必须报错。MEM1 和 MEM2 各自的三个地址窗口共享字节。跨页读写、错误写入后原字节保持不变、PE 令牌应答和两种 FIFO 写入方式拼成同一块均须通过。八种 D 型写入核对整数大端序、浮点舍入和负零，另测位移回绕、越界与 PI 寄存器写入。
 
+从根目录分别运行 `cmake --workflow --preset verify` 和 `cmake --workflow --preset verify-fastmem`。两版用同一组合成指令，检查六个别名的非对齐跨页访问和尾部越界。Fastmem 另验证主机视图与固定映射双向可见，预占地址时保留冲突区，第二个别名映射失败后可重新初始化，重置释放空洞和映射。
+
 `runtime.dx11_warp` 通过直接调用配置寄存器、写显示列表并开始绘制，再通过间接调用补齐第二个数据块。回放前释放模拟内存。详细边界见[CPU 与访存](../architecture/cpu.md)。
 
 ## 启动内存验证

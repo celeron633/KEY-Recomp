@@ -18,9 +18,11 @@
 | 本地改动 | 目的 |
 | --- | --- |
 | [dispatch.h](runtime/include/guest_abi/dispatch.h) | 关闭上游游戏专用的地址映射、调用参数过滤和原生替换。缺失目标交给主机报告 |
-| [flat_memory.h](runtime/include/guest_abi/flat_memory.h) | 令 `RequiresCheckedAccess()` 返回真，避免使用尚未映射的 4 GiB 地址区 |
-| [memory_access.h](runtime/include/guest_abi/memory_access.h) | 已证明为 RAM 的写入也遵循检查模式。八种常规 D 型写入在检查模式直接调用对应标量入口，避免无条件调用 ColdWrite |
+| [flat_memory.h](runtime/include/guest_abi/flat_memory.h) | 两版的 `RequiresCheckedAccess()` 都返回真，避免进入依赖上游异常处理和回绕镜像的路径 |
+| [memory_access.h](runtime/include/guest_abi/memory_access.h) | 八种常规 D 型写入直接调用对应标量入口。定义 `WIICOMPILED_FASTMEM` 时，标量和栈通过软件权限检查后使用固定基址，含 `FlatWriteRam*` |
 | [memory.h](runtime/include/guest_abi/memory.h) | 允许 `TryWrite32` 传播同步设备异常，地址错误仍返回 false |
+
+[Windows 映射](../../runtime/src/fastmem.cpp)对照上游 [d779ae2 的 guest_flat_memory.cpp](https://github.com/patchzyy/Wiicompiled/blob/d779ae237d002a8bd2bad5aba738e50bde2f9354/runtime/src/guest_flat_memory.cpp)，仅使用占位区切分和共享视图方案。KEY 自行管理重载、部分失败清理和挂起写回。未引入上游的未映射区按需提交或异常接管。
 
 ## 更新源码
 

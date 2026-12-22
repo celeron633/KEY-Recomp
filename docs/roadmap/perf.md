@@ -2,15 +2,15 @@
 
 **目标是让 RK5E01 在独立的 Fastmem 构建中跑通游戏，保留 Checked 作为正确性和性能对照。** 首个游戏里程碑是用直接映射完成启动并进入 Deep-Dive Deep。切换默认构建另看实测结果。
 
-Checked 代码基线为 `dfc4587`，使用 [1 MiB 软件页表](../architecture/cpu.md#普通内存)，保留 [D 型标量写入内联](../perf/04-displaced-stores.md) 和 DX11 延迟写回。已完成[双构建隔离](../perf/06-memory-backends.md)。[原型实测记录](../perf/05-fastmem.md)仅用于历史对照。
+Checked 代码基线为 `dfc4587`，使用 [1 MiB 软件页表](../architecture/cpu.md#普通内存)，保留 [D 型标量写入内联](../perf/04-displaced-stores.md) 和 DX11 延迟写回。已完成[双构建隔离](../perf/06-memory-backends.md)和[同步复制下的关卡 22 验证](../perf/07-fastmem-mapping.md)。[原型实测记录](../perf/05-fastmem.md)仅用于历史对照。
 
 ## 九项能力与实施顺序
 
 | 能力 | KEY 当前状态 | 下一步 | 阶段 |
 | --- | --- | --- | --- |
 | 编译期选择访存路径 | 已分开 Checked 和 Fastmem 构建 | 后续测试保持同一份翻译输入 | 1 |
-| 固定 4 GiB 虚拟内存映射 | 原型已测，基线未启用 | 映射六个 RAM 窗口，先用同步复制验证直接读写 | 2 |
-| 已证明为 RAM 的写入 | 已生成 `FlatWriteRam*`，仍走检查 | 区分可证明的普通数据、动态地址和设备写入 | 2、3 |
+| 固定 4 GiB 虚拟内存映射 | Fastmem 已映射六个 RAM 窗口 | 复测延迟写回和跨场景重载 | 2 |
+| 已证明为 RAM 的写入 | Fastmem 的 `FlatWriteRam*` 查页权限后直写 | 复测挂起写回和范围访问 | 2、3 |
 | GPU 显示复制跳过 RAM 写回 | 已能推迟或丢弃被完整覆盖的副本 | 让无需 CPU 读取的 XFB 留在 GPU，按需恢复 RAM 内容 | 3 |
 | GX FIFO 直接调用 | 已支持六个写入符号，部分调用可直达 | 两个构建共享写管道，按实际调用热点扩大覆盖 | 2、5 |
 | 栈范围一次性解析 | 生成了调用，Checked 返回空指针 | 优先处理同页栈帧，一次确认可访问范围 | 4 |
@@ -28,10 +28,10 @@ Checked 代码基线为 `dfc4587`，使用 [1 MiB 软件页表](../architecture/
 
 ## 2 · 跑通最小 Fastmem
 
-- [ ] 在 [runtime](../../runtime/src/memory.cpp) 预留 4 GiB 虚拟地址空间。MEM1 的 24 MiB 和 MEM2 的 64 MiB 各共享一份后备存储，物理、缓存、非缓存窗口与主机视图一致。验证地址冲突、部分初始化失败、重置和重载。预留失败要明确报错，Checked 可单独启动。
-- [ ] 先让可证明位于普通 RAM 内的访问使用基址加 32 位有效地址。核对 [WiiCompiled 的地址分类](../../third_party/wiicompiled/translator/src/Translator.Core/CodeGen/CxxLinearCodeGenerator.FlatGuestMemory.cs)。排除 MMIO 仍不足以证明整段落在有效 RAM 内。动态访问保留必要检查，未知设备继续报错。
-- [ ] 先按 32 位回绕位移，再形成主机指针。若另试上游的位移折叠，须先实现两端镜像及一致的保护。单次访存越过窗口末端仍须拒绝，写入失败不能留下部分修改。
-- [ ] 先在两版都启用同步复制，隔离 GPU 页保护的影响。比较普通读、已证明的写、栈保存和恢复的汇编，检查重复基址装载、模式分支、回退调用和寄存器溢出。保留 [MMIO 与写管道](../architecture/cpu.md#mmio-与写管道) 的设备副作用和 32 字节提交顺序。
+- [x] 在 [runtime](../../runtime/src/memory.cpp) 预留 4 GiB 虚拟地址空间。MEM1 的 24 MiB 和 MEM2 的 64 MiB 各共享一份后备存储，物理、缓存、非缓存窗口与主机视图一致。验证地址冲突、部分初始化失败、重置和重载。预留失败要明确报错，Checked 可单独启动。
+- [x] 先让可证明位于普通 RAM 内的访问使用基址加 32 位有效地址。核对 [WiiCompiled 的地址分类](../../third_party/wiicompiled/translator/src/Translator.Core/CodeGen/CxxLinearCodeGenerator.FlatGuestMemory.cs)。排除 MMIO 仍不足以证明整段落在有效 RAM 内。动态访问保留必要检查，未知设备继续报错。
+- [x] 先按 32 位回绕位移，再形成主机指针。若另试上游的位移折叠，须先实现两端镜像及一致的保护。单次访存越过窗口末端仍须拒绝，写入失败不能留下部分修改。
+- [x] 先在两版都启用同步复制，隔离 GPU 页保护的影响。比较普通读、已证明的写、栈保存和恢复的汇编，检查重复基址装载、模式分支、回退调用和寄存器溢出。保留 [MMIO 与写管道](../architecture/cpu.md#mmio-与写管道) 的设备副作用和 32 字节提交顺序。
 
 **完成条件**　合成测试覆盖全部别名、非对齐与跨页标量、地址回绕、越界、设备宽度和 FIFO 字节流。两个游戏构建均能启动并进入关卡 22，确认 `StageInfo 22/122/1`。用无异常 MEM1 样本单独比较线程周期，同步复制的整帧耗时只用于同条件对照。
 

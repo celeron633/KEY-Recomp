@@ -4,6 +4,10 @@
 
 归档保留 CSV 的原始数值、表头和行序。完整帧日志从 XFB 2 开始，因为首帧没有前一个显示间隔。节选保留原帧号。早期版本只记录前八列，缺失的计数不能按零处理。以下采样区间均含首尾，按 `xfb` 列筛选。
 
+## MEM1 标量测试
+
+[mem1-scalar.csv](data/fastmem/mem1-scalar.csv) 按进程启动顺序保存[固定映射对照](07-fastmem-mapping.md)的 20 次结果。`backend` 为编译时后端，`iterations` 为一次读改写循环的总迭代数，`thread_cycles` 为该循环前后游戏外测试线程的周期差。每个进程先预热一轮，计时后校验全部字。按后端分组取中位数。
+
 ## Fountain Gardens
 
 [03 · 重复纹理校验](03-fountain-gardens.md)的四份日志均来自 `--gx-profile`，字段见[帧日志](90-frame-log.md)。每个文件保留同一次运行的连续行。
