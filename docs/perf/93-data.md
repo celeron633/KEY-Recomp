@@ -6,9 +6,11 @@
 
 ## 范围访存
 
-[栈与批量访存](10-guest-ranges.md)沿用阶段 3 的延迟复制对照。各表为 S+526～S+1125 的 600 行帧日志。[Checked 仅栈组](data/fastmem/pages-checked-stack.csv) 的 S 为 522。[Checked 增加普通范围](data/fastmem/pages-checked-data.csv) 的 S 为 520。两组均未在翻译代码加入计数。
+[栈与批量访存](10-guest-ranges.md)沿用阶段 3 的延迟复制对照。关闭计数的各表为 S+526～S+1125 的 600 行帧日志。[Checked 仅栈组](data/fastmem/pages-checked-stack.csv) 的 S 为 522。[Checked 增加普通范围](data/fastmem/pages-checked-data.csv) 的 S 为 520。两组均未在翻译代码加入计数。
 
 启用完整范围优化、关闭计数的 [Checked](data/fastmem/pages-checked-all.csv) 和 [Fastmem](data/fastmem/pages-fast-all.csv) 分别从 S 为 522、521 的运行中取样。
+
+独立计数版 [Checked](data/fastmem/pages-checked-count.csv) 和 [Fastmem](data/fastmem/pages-fast-count.csv) 保留 XFB 2～1800 的全部 1799 行，S 分别为 521 和 522。静止区间分别取 1047～1646 和 1048～1647。只用末四列计算命中率，时序对照用关闭计数的日志。
 
 ## 整页与边缘页
 
