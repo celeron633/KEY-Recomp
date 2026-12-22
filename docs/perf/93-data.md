@@ -4,6 +4,12 @@
 
 归档保留 CSV 的原始数值、表头和行序。完整帧日志从 XFB 2 开始，因为首帧没有前一个显示间隔。节选保留原帧号。早期版本只记录前八列，缺失的计数不能按零处理。以下采样区间均含首尾，按 `xfb` 列筛选。
 
+## 同址纹理合成
+
+[GPU 合成对照](13-gpu-prefix.md)的草坡普通帧日志按有效轮次排列为[旧版 1](data/gpu-prefix/before-1.csv)、[新版 1](data/gpu-prefix/after-1.csv)、[旧版 2](data/gpu-prefix/before-2.csv)、[新版补测](data/gpu-prefix/after-3.csv)。均取 XFB 2031～2310 共 280 行，同版两组拼接后取每列均值。新版第 2 轮采样区间不完整，未进入对照表。
+
+分项组与普通帧日志分开。[首版缓存尾部校验](data/gpu-prefix/cache-profile.csv)保留 XFB 1915～2325，含两次效果切换。[最终版草坡](data/gpu-prefix/slope-profile.csv)保留 XFB 2～2450 和[全部写回事件](data/gpu-prefix/slope-events.csv)。对照稳定区间时仍取 XFB 2031～2310。全程合成次数和请求次数分别按 `composites`、`composite_hits` 求和，`gpu_base_composites` 仅最终版提供。[水下游动](data/gpu-prefix/dive-profile.csv)取 XFB 1053～2422，区间内无写回事件。
+
 ## 按访问范围写回
 
 [草坡交叉复测](12-selective-copies.md)使用[原有帧日志字段](90-frame-log.md)。每轮以达到草坡负载条件的帧 R 为基准，取 R+115～R+394。将同版两份普通日志拼接后按列取平均，比较前后版本。按相对帧号检查绘制量，排除最终截图。
