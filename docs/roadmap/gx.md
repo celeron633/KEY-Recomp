@@ -1,5 +1,7 @@
 # GX 实现进度
 
+[支持范围](#支持范围) · [静态需求与复测重点](#rk5e01-静态需求与复测重点) · [图形优化路线图](#图形优化路线图)
+
 范围为美版 RK5E01 的 FIFO → Direct3D 11 路径。**关卡实测**表示在指定场景看到预期结果，**合成验证**表示用构造的命令核对了解码或像素。静态扫描只说明资源或代码中出现过该配置。未统计整体完成百分比，动态生成的绘制和未解析的资源仍会引入新状态。
 
 ## 支持范围
@@ -34,3 +36,54 @@
 Melody Town 的隔离存档回放完成 4,550 次显示复制，暂停、进入 Controls、返回和再次暂停均正常。该轮统计到 2,808 个使用纹理交换的绘制包，未命中上表的线段、折线、点、间接纹理、TEV 偏移与减法或逐顶点纹理矩阵路径。另有 239,568 个绘制包的缩小与放大滤镜设置不同，值得优先对照。
 
 更新本页时同时核对[渲染实现](../architecture/README.md#游戏显示复制)、[扫描器判定](../../tools/gx_audit/audit.cpp)和[合成测试](../../gx/tests/display_test.cpp)。用 `cmake --workflow --preset verify` 验证后重跑静态扫描，另用 `--gx-audit` 确认关卡实际使用的状态。
+
+## 图形优化路线图
+
+**先测每个绘制包的 CPU 开销和每次写回的触发原因。** 第一轮依次验证状态复用、索引绘制与紧凑顶点、EFB 部分覆盖。继续使用 FIFO 和 DX11，以现有同步路径核对命令顺序、RAM 内容和像素。下列待办参考 Mario Kart Wii 的 WiiCompiled `d779ae2` 和 Aurora `6aed231`，不增加构建依赖。
+
+### 选取基线
+
+下表按[帧日志口径](../perf/90-frame-log.md)复算 KEY 历史离屏记录，均为每帧平均值。草坡和台阶使用 3 倍内部分辨率，水下使用原生分辨率。写回可能发生在 FIFO 消费期间，两列耗时不能相加。
+
+| 场景与 XFB 区间 | FIFO 绘制包 | DX11 Draw | FIFO 耗时 | 写回次数 / 耗时 | 普通纹理上传量 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Fountain Gardens 草坡](../perf/data/fountain-gardens/slope-after.csv) 2031～2310 | 2,874 | 158 | 7.22 ms | 2 / 3.84 ms | 1,228,800 B |
+| [Fountain Gardens 台阶](../perf/data/fountain-gardens/steps-after.csv) 2031～2430 | 2,854 | 150 | 2.67 ms | 0 / 0 ms | 0 B |
+| [Deep-Dive Deep 水下](../perf/data/deep-dive-deep/repeat.csv) 3050～4419 | 2,733 | 287 | 5.69 ms | 0 / 0 ms | 约 22 KiB |
+
+相邻合批已经大幅减少 DX11 调用，[绘制解码](../../gx/src/display/draw.cpp)仍按包执行。台阶适合测状态和顶点处理，草坡适合查[同址不同尺寸的纹理复制](../perf/03-fountain-gardens.md)，水下适合检查优化对[已有 GPU 快照路径](../perf/01-defer-efb-readback.md)的影响。草坡的 3.84 ms 包含等待 GPU 的时间，实际可节省的时间待测。
+
+### 第一轮 · 绘制提交与写回
+
+- [ ] **补充分项统计。** 在现有 `--gx-profile` 诊断中区分状态准备、顶点变换、合批与提交。统计图元类型、顶点布局、上传字节和各类状态更新次数。写回记录触发访问的范围、命中的副本、随同写回的副本及各自耗时，区分 XFB 和纹理。关闭诊断后再测整帧。
+- [ ] **按变化复用状态。** 参考 [Aurora 的分类脏标记][dirty]和[绘制绑定缓存][bind]，在 [PrepareTev](../../gx/src/display/tev.cpp) 复用未变的公式、常量与采样配置，在 [DX11 提交](../../gx/src/dx11/pipeline.cpp)跳过相同的绑定与常量上传。按 BP 掩码生效后的值判定变化。即使寄存器值相同，复制、调色板加载、Token 和 Finish 仍要执行。用同址纹理改写和连续相同命令核对像素及 PE 通知顺序。
+- [ ] **分开验证索引绘制和紧凑顶点。** 参考[图元索引表][indices]，先给四边形预生成索引，再处理三角带和三角扇。合批时校正索引基址，核对绕序、剔除、透明混合和索引越界回退。再按实际所需的纹理坐标组数试用 0、1、2 组布局，保留 [112 字节通用顶点](../../gx/include/gx/d3d11_renderer.h)处理复杂状态。单组坐标四边形按 4 个 28 字节顶点和 6 个 16 位索引计算，共 124 字节，当前展开为 672 字节。该估算只比较数据量。
+- [ ] **按范围管理 EFB 副本。** 参考[复制目标的区间失效][copy]和[GPU 副本缓存][copies]。先查明 [RAM 访问触发整批写回](../../runtime/src/memory.cpp)时哪些副本互不依赖，再让[纹理读取](../../gx/src/display/display.cpp)复用多个有效快照。对重叠副本保持 FIFO 顺序，覆盖别名访问、失败重试和重置。
+- [ ] **验证草坡的部分覆盖。** 320 × 240 的 RGBA8 副本只覆盖同址 640 × 480 纹理的前四分之一字节。试用计算着色器按 [GX 瓦片顺序](../../gx/src/display/xfb.cpp)合成新副本和原有尾部，不能直接把小图放大或贴到左上角。无法确定尾部来源时保留原路径。用 `--sync-copies` 逐字节核对合成用例的 RAM 和原生像素，再测草坡写回次数、上传量和帧间隔。
+
+### 后续候选与启用条件
+
+| 顺序 | 待验证的改动 | 如何决定是否保留 |
+| --- | --- | --- |
+| 1 | 参考[显示列表扫描缓存][dl]，先缓存 VCD/VAT 对应的步长和命令边界 | 测重复列表占比。核对列表内容及入口布局，按顺序重放 CP 写入。嵌套列表先走[现有解析器](../../gx/src/fifo/gx_stream.cpp)，保留快照、深度和字节预算限制 |
+| 2 | 参考[按 64 KiB 区域记录写入版本][generation]，跨 FIFO 块复用纹理校验和已上传的顶点数组。另测 I8 以 [R8 存储][r8]并将红色分量复制到四个通道 | 在 Checked 和 Fastmem 下覆盖 CPU、原生函数、DMA、GPU 写回及 RAM 别名。无法证明写入通知完整时继续比对内容。分别统计比较字节数、上传量和缓存占用，核对调色板及透明度 |
+| 3 | 参考[着色器输入分析][shader]，根据关卡高频 TEV 公式增加专用 HLSL，保留现有 1、2、8 级及间接纹理路径 | [启动样本](../perf/96-gx-boot.md)的 690 包均为四边形，其中一级 TEV 659 包、两级 31 包。另采关卡分布再选变体，核对整数舍入、通道交换和透明度测试。高倍率与 MSAA 下测 GPU 耗时，观察到编译卡顿后再评估持久化缓存 |
+| 4 | 参考 [GX 工作线程][worker]，按顺序批量提交命令，保留同步执行开关 | 先补齐列表、顶点与纹理读取快照，替代当前单块内客机暂停的保证。核对 PE 中断、CPU 读回、呈现、重置和异常退出。比较两线程总开销、等待时间及 P99 |
+
+**采样画质单独验证。** 优先复测 Melody Town 的缩小与放大滤镜差异。参考[独立过滤设置][filter]，同时检查 [DX11 采样器](../../gx/src/dx11/pipeline.cpp)和[固定第 0 层采样](../../gx/src/dx11/draw_shader.h)。分别用缩小、放大和间接偏移用例核对像素，再评估多级纹理、LOD 偏移与各向异性过滤。
+
+### 回归与验收
+
+每次只切换一项优化。合成用例对照 FIFO 命令、RAM 字节、PE 通知和 WARP／硬件像素。关卡按[复测步骤](../perf/91-deep-dive-deep.md)固定存档副本、路线、画质与复制策略，分别报告窗口和离屏结果。对齐绘制量后比较游戏线程周期、P95、P99 和超过 25 ms 的帧数。重复测量的收益超过同版波动且正确性通过后，再考虑默认启用。实测结果按[性能索引](../perf/README.md#追加记录)归档。
+
+[dirty]: https://github.com/patchzyy/aurora-wiicompiled/blob/6aed231f32b045e978d1d6ff83d5bb6d120ba84b/lib/gx/command_processor.cpp#L560-L607
+[bind]: https://github.com/patchzyy/aurora-wiicompiled/blob/6aed231f32b045e978d1d6ff83d5bb6d120ba84b/lib/gx/pipeline.cpp#L66-L137
+[indices]: https://github.com/patchzyy/aurora-wiicompiled/blob/6aed231f32b045e978d1d6ff83d5bb6d120ba84b/lib/gx/command_processor.cpp#L32-L90
+[copy]: https://github.com/patchzyy/Wiicompiled/blob/d779ae237d002a8bd2bad5aba738e50bde2f9354/runtime/src/hle/gx/gx_copy.cpp#L15-L106
+[copies]: https://github.com/patchzyy/aurora-wiicompiled/blob/6aed231f32b045e978d1d6ff83d5bb6d120ba84b/lib/gx/texture.cpp#L742-L770
+[dl]: https://github.com/patchzyy/Wiicompiled/blob/d779ae237d002a8bd2bad5aba738e50bde2f9354/runtime/src/hle/gx/gx_dl.cpp#L1251-L1385
+[generation]: https://github.com/patchzyy/Wiicompiled/blob/d779ae237d002a8bd2bad5aba738e50bde2f9354/runtime/include/gx_guest_write.h#L1-L109
+[r8]: https://github.com/patchzyy/aurora-wiicompiled/blob/6aed231f32b045e978d1d6ff83d5bb6d120ba84b/lib/gfx/texture.cpp#L101-L124
+[shader]: https://github.com/patchzyy/aurora-wiicompiled/blob/6aed231f32b045e978d1d6ff83d5bb6d120ba84b/lib/gx/shader_info.cpp#L300-L342
+[worker]: https://github.com/patchzyy/Wiicompiled/blob/d779ae237d002a8bd2bad5aba738e50bde2f9354/runtime/include/gx_worker.h#L11-L80
+[filter]: https://github.com/patchzyy/aurora-wiicompiled/blob/6aed231f32b045e978d1d6ff83d5bb6d120ba84b/lib/gfx/texture.cpp#L347-L368
