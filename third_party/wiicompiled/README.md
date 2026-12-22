@@ -19,7 +19,7 @@
 | --- | --- |
 | [dispatch.h](runtime/include/guest_abi/dispatch.h) | 关闭上游游戏专用的地址映射、调用参数过滤和原生替换。缺失目标交给主机报告 |
 | [flat_memory.h](runtime/include/guest_abi/flat_memory.h) | 令 `RequiresCheckedAccess()` 返回真，避免使用尚未映射的 4 GiB 地址区 |
-| [memory_access.h](runtime/include/guest_abi/memory_access.h) | 使已证明为 RAM 的写入及其位移形式也遵循检查模式 |
+| [memory_access.h](runtime/include/guest_abi/memory_access.h) | 已证明为 RAM 的写入也遵循检查模式。八种常规 D 型写入在检查模式直接调用对应标量入口，避免无条件调用 ColdWrite |
 | [memory.h](runtime/include/guest_abi/memory.h) | 允许 `TryWrite32` 传播同步设备异常，地址错误仍返回 false |
 
 ## 更新源码

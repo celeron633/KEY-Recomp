@@ -1152,42 +1152,50 @@ template <int32_t D> MKW_MEMORY_FORCE_INLINE double FlatReadFloat64D(uint32_t ba
 }
 
 template <int32_t D> MKW_MEMORY_FORCE_INLINE void FlatWrite8D(uint32_t base, uint8_t value) {
-    if (GuestFlat::RequiresCheckedAccess() || FlatDispMayWriteMmio(base)) [[unlikely]]
+    if (GuestFlat::RequiresCheckedAccess()) return FlatWrite8(FlatDispAddress<D>(base), value);
+    if (FlatDispMayWriteMmio(base)) [[unlikely]]
         return ColdWrite<FlatWrite8>(FlatDispAddress<D>(base), value);
     FlatStoreD<uint8_t, D>(base, value);
 }
 template <int32_t D> MKW_MEMORY_FORCE_INLINE void FlatWrite16D(uint32_t base, uint16_t value) {
-    if (GuestFlat::RequiresCheckedAccess() || FlatDispMayWriteMmio(base)) [[unlikely]]
+    if (GuestFlat::RequiresCheckedAccess()) return FlatWrite16(FlatDispAddress<D>(base), value);
+    if (FlatDispMayWriteMmio(base)) [[unlikely]]
         return ColdWrite<FlatWrite16>(FlatDispAddress<D>(base), value);
     FlatStoreD<uint16_t, D>(base, value);
 }
 template <int32_t D> MKW_MEMORY_FORCE_INLINE void FlatWrite32D(uint32_t base, uint32_t value) {
-    if (GuestFlat::RequiresCheckedAccess() || FlatDispMayWriteMmio(base)) [[unlikely]]
+    if (GuestFlat::RequiresCheckedAccess()) return FlatWrite32(FlatDispAddress<D>(base), value);
+    if (FlatDispMayWriteMmio(base)) [[unlikely]]
         return ColdWrite<FlatWrite32>(FlatDispAddress<D>(base), value);
     FlatStoreD<uint32_t, D>(base, value);
 }
 template <int32_t D> MKW_MEMORY_FORCE_INLINE void FlatWriteFloat32D(uint32_t base, double value) {
-    if (GuestFlat::RequiresCheckedAccess() || FlatDispMayWriteMmio(base)) [[unlikely]]
+    if (GuestFlat::RequiresCheckedAccess()) return FlatWriteFloat32(FlatDispAddress<D>(base), value);
+    if (FlatDispMayWriteMmio(base)) [[unlikely]]
         return ColdWrite<FlatWriteFloat32>(FlatDispAddress<D>(base), value);
     FlatStoreD<uint32_t, D>(base, ConvertPpcDoubleToSingleBits(value));
 }
 template <int32_t D> MKW_MEMORY_FORCE_INLINE void FlatWriteFloat32NativeD(uint32_t base, float value) {
-    if (GuestFlat::RequiresCheckedAccess() || FlatDispMayWriteMmio(base)) [[unlikely]]
+    if (GuestFlat::RequiresCheckedAccess()) return FlatWriteFloat32Native(FlatDispAddress<D>(base), value);
+    if (FlatDispMayWriteMmio(base)) [[unlikely]]
         return ColdWrite<FlatWriteFloat32Native>(FlatDispAddress<D>(base), value);
     FlatStoreD<uint32_t, D>(base, PpcBitCastToU32Inline(value));
 }
 template <int32_t D> MKW_MEMORY_FORCE_INLINE void FlatWriteFloat32KnownSingleD(uint32_t base, double value) {
-    if (GuestFlat::RequiresCheckedAccess() || FlatDispMayWriteMmio(base)) [[unlikely]]
+    if (GuestFlat::RequiresCheckedAccess()) return FlatWriteFloat32KnownSingle(FlatDispAddress<D>(base), value);
+    if (FlatDispMayWriteMmio(base)) [[unlikely]]
         return ColdWrite<FlatWriteFloat32KnownSingle>(FlatDispAddress<D>(base), value);
     FlatStoreD<uint32_t, D>(base, ConvertPpcKnownSingleToSingleBits(value));
 }
 template <int32_t D> MKW_MEMORY_FORCE_INLINE void FlatWriteFloat32ShadowD(uint32_t base, double value, float shadow) {
-    if (GuestFlat::RequiresCheckedAccess() || FlatDispMayWriteMmio(base)) [[unlikely]]
+    if (GuestFlat::RequiresCheckedAccess()) return FlatWriteFloat32Shadow(FlatDispAddress<D>(base), value, shadow);
+    if (FlatDispMayWriteMmio(base)) [[unlikely]]
         return ColdWrite<FlatWriteFloat32Shadow>(FlatDispAddress<D>(base), value, shadow);
     FlatStoreD<uint32_t, D>(base, ConvertPpcShadowedSingleToSingleBits(value, shadow));
 }
 template <int32_t D> MKW_MEMORY_FORCE_INLINE void FlatWriteFloat64D(uint32_t base, double value) {
-    if (GuestFlat::RequiresCheckedAccess() || FlatDispMayWriteMmio(base)) [[unlikely]]
+    if (GuestFlat::RequiresCheckedAccess()) return FlatWriteFloat64(FlatDispAddress<D>(base), value);
+    if (FlatDispMayWriteMmio(base)) [[unlikely]]
         return ColdWrite<FlatWriteFloat64>(FlatDispAddress<D>(base), value);
     FlatStoreD<uint64_t, D>(base, PpcBitCastToU64Inline(value));
 }

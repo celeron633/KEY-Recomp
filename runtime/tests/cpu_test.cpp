@@ -144,6 +144,21 @@ void TestDeferredRam() {
     constexpr auto p = kPageSize;
     Memory::Init(RamConfig(3*p, p+6));
     EnableDolDataWrites(0x80000400);
+    FlatWrite8D<-1>(p+1, 0xAB);
+    FlatWrite16D<1>(p, 0xCDEF);
+    FlatWrite32D<-4>(p+7, 0x12345678);
+    Check(Memory::Read64(0x80000000+p) == 0xABCDEF1234567800ull, "Displaced integer stores");
+    FlatWriteFloat32D<8>(p, 1.0 + 0x1.8p-24);
+    FlatWriteFloat32NativeD<12>(p, -0.0f);
+    FlatWriteFloat32KnownSingleD<16>(p, 2.0);
+    FlatWriteFloat32ShadowD<20>(p, 3.0, 3.0f);
+    FlatWriteFloat64D<24>(p, -2.5);
+    Check(Memory::Read64(p+8) == 0x3F80000080000000ull &&
+          Memory::Read64(p+16) == 0x4000000040400000ull &&
+          Memory::ReadFloat64(p+24) == -2.5, "Displaced floating stores");
+    FlatWrite32D<4>(UINT32_MAX-3, 0xABCD);
+    Check(Memory::Read32(0) == 0xABCD, "Displaced address wrap");
+    Throws<Memory::AccessViolation>([]{ FlatWrite32D<-1>(3*p, 0); }, "Unmapped");
     Check(g_fullReadablePageBias[0x800] && !g_fullWritablePageBias[0x800] &&
           g_fullWritablePageBias[0x801] && !g_fullReadablePageBias[0x802] &&
           !g_fullReadablePageBias[0x900], "Bad DOL text or short page bias");
@@ -186,7 +201,7 @@ void TestDevices() {
     Memory::Init(64);
     Check(!Memory::Contains(MemoryInline::kPageSize) && Memory::Read8(1) == 0, "Stale mapping");
     Memory::Write16(cp + 0x24, 63);
-    Memory::Write32(pi + 4, 63);
+    MemoryInline::FlatWrite32D<4>(pi, 63);
     Check(Memory::Read16(cp + 0x24) == 32 && Memory::Read32(pi + 4) == 32, "CP/PI masks");
     Memory::Write16(pe + 10, 1);
     key::runtime::Pixels().SetToken(0xABCD, true);
