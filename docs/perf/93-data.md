@@ -4,6 +4,19 @@
 
 归档保留 CSV 的原始数值、表头和行序。完整帧日志从 XFB 2 开始，因为首帧没有前一个显示间隔。节选保留原帧号。早期版本只记录前八列，缺失的计数不能按零处理。以下采样区间均含首尾，按 `xfb` 列筛选。
 
+## GX 分项统计
+
+[绘制阶段与写回瓶颈](11-gx-profile.md)按下表截取连续帧。普通组用 `--frame-log`，分项组用 `--gx-profile`。S 为首次进入加载阶段 5 的帧，R 为花园路线达到绘制量与复制次数条件的首帧。
+
+| 场景 | 普通组 | 分项组 | 布局汇总 |
+| --- | --- | --- | --- |
+| 草坡 | [2032～2311](data/gx-profile/slope-base.csv)，R=1917 | [2031～2310](data/gx-profile/slope-prof.csv)，R=1916 | [草坡布局](data/gx-profile/slope-layouts.csv) |
+| 台阶 | [2031～2430](data/gx-profile/steps-base.csv)，R=1916 | [2031～2430](data/gx-profile/steps-prof.csv)，R=1916 | [台阶布局](data/gx-profile/steps-layouts.csv) |
+| 水下游动 | [1046～2415](data/gx-profile/dive-base.csv)，S=520 | [1047～2416](data/gx-profile/dive-prof.csv)，S=521 | [游动布局](data/gx-profile/dive-layouts.csv) |
+| 水下静止 | [1048～1647](data/gx-profile/still-base.csv)，S=522 | [1044～1643](data/gx-profile/still-prof.csv)，S=518 | [静止布局](data/gx-profile/still-layouts.csv) |
+
+布局表是区间汇总。去掉[布局明细](90-frame-log.md#布局和写回明细)的 `xfb`，按图元、VCD、VAT、级数分组，分别加总后三列。按 `primitive` 汇总 `packets` 并除以总包数可得各图元占比。仅草坡分项区间发生写回，保留[全部 560 条事件](data/gx-profile/slope-writebacks.csv)。按 `kind,reason` 分组后取 `elapsed_ns` 平均值除以一百万得到每份副本平均毫秒数。
+
 ## 范围访存
 
 [栈与批量访存](10-guest-ranges.md)沿用阶段 3 的延迟复制对照。关闭计数的各表为 S+526～S+1125 的 600 行帧日志。[Checked 仅栈组](data/fastmem/pages-checked-stack.csv) 的 S 为 522。[Checked 增加普通范围](data/fastmem/pages-checked-data.csv) 的 S 为 520。两组均未在翻译代码加入计数。
