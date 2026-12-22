@@ -1,4 +1,4 @@
-add_library(gx_audit_core STATIC audit.cpp)
+add_library(gx_audit_core STATIC audit.cpp probe.cpp)
 target_include_directories(gx_audit_core PUBLIC include)
 target_link_libraries(gx_audit_core PUBLIC gx)
 

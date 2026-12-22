@@ -7,7 +7,7 @@
 | runtime.cpu | 嵌套分发、原生入口回退、寄存器和浮点环境恢复、RAM 别名、跨页边界、延迟写回与重叠覆盖、栈写入和缓存行清零、MMIO 宽度和写管道 |
 | runtime.crash_report | 符号与地址偏移、损坏栈回链、FIFO 最近八块、异常现场保留、日志文件互不覆盖 |
 | runtime.boot_memory | DOL 逐段装载、低内存与 IOS56 布局、非法输入拒绝、重置后再装载 |
-| runtime.stage | [直接进入关卡](../perf/91-deep-dive-deep.md#直接进入关卡)的编号校验、存档隔离、场景请求来源、单次跳转、寄存器保护、任务与空档拒绝、加载结果与超时 |
+| runtime.stage | [直接进入关卡](../perf/91-deep-dive-deep.md#直接进入关卡)的编号校验、存档隔离、场景请求来源、单次跳转、初始坐标覆盖、寄存器保护、任务与空档拒绝、加载结果与超时 |
 | runtime.startup | 三段翻译入口及直接 ABI 调用覆盖启动阶段的 13 个主机符号、SPR、时基回绕和量化访存 |
 | runtime.clock、runtime.audio_dma、runtime.ax_mailbox、runtime.dsp_boot | Hollywood 时钟写掩码、音频 DMA、AX 消息和截断列表、DSP 初始化与任务上传 |
 | runtime.ax_mixer | PCM8、PCM16、ADPCM、循环、重采样历史、声部叠加、滤波、AUX 回送、压缩、DPL2 写回、AID 声道顺序和非法地址 |
@@ -19,7 +19,7 @@
 | gx.quality | [内部分辨率与抗锯齿](#内部分辨率与抗锯齿)的 WARP 边缘像素、快照及窗口缩放 |
 | runtime.fifo | 六个写入接口、大端序、环形队列、PE 中断、位置矩阵分包及寄存器等价性 |
 | runtime.capture | 嵌套列表、同址多次读取、展开失败、错误差异与样本截断 |
-| tools.gx_audit | [GX 覆盖分析](gx-audit.md)的 DOL 直调、跳转边界、压缩归档、界面与模型材质、掩码写入、FIFO 回放与损坏输入 |
+| tools.gx_audit | [GX 覆盖分析](gx-audit.md)的 单帧绘制包边界和顶点采样、DOL 直调、跳转边界、压缩归档、界面与模型材质、掩码写入、FIFO 回放与损坏输入 |
 | gx.stream | 分片、嵌套列表、边界和失败处理 |
 | gx.command_processor | 顶点布局、格式切换、命令统计 |
 | gx.effects | [线段、折线、点和间接纹理](#线段折线点和间接纹理)的 FIFO 分片、像素覆盖、矩阵偏移、坐标来源和采样 |
@@ -164,7 +164,7 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 
 ## Fountain Gardens 柱子与铃铛
 
-从根目录运行 `.\build\rk5\key_recomp.exe --stage 1`。接近终点时，检查石阶左侧柱身的木纹、底座的彩色装饰和终点铃铛的金属明暗。旧版柱身大面积纯白，铃铛泛浅黄，追加 `--sync-copies` 后现象不变。
+用[定点调试工具](gx-probe.md)直达柱子或铃铛，也可从根目录运行 `.\build\rk5\key_recomp.exe --stage 1`。接近终点时，检查石阶左侧柱身的木纹、底座的彩色装饰和终点铃铛的金属明暗。旧版柱身大面积纯白，铃铛泛浅黄，追加 `--sync-copies` 后现象不变。
 
 两处材质的最后一级均为 `order=0x0BF`、`color=0x08AFF0`、`alpha=0x08FF80`。柱子的第 2 级和铃铛的第 4 级要把 `COLOR1` 加到前级结果上。旧版重复加了 `COLOR0`，限幅后丢失亮部细节。两者都用 `XF 0x100E=0xF16`、`0x100F=0x202`，第二路没有启用灯光，不能沿用第一路光照结果。
 

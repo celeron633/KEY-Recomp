@@ -31,10 +31,10 @@ execute_process(COMMAND ${cli} emit-native-index --project "${config}" --native-
 # into reporting no GPR reads. In particular WPAD requires the full context.
 file(READ "${index}" metadata)
 string(JSON count LENGTH "${metadata}" effects)
-if(NOT count EQUAL 28)
+if(NOT count EQUAL 29)
     message(FATAL_ERROR "Unexpected RK5E01 native profile")
 endif()
-foreach(i RANGE 0 27)
+foreach(i RANGE 0 28)
     string(JSON address GET "${metadata}" effects ${i} address)
     string(JSON precise GET "${metadata}" effects ${i} isPrecise)
     if(precise AND NOT address STREQUAL "0x80664450")

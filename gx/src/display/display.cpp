@@ -167,6 +167,9 @@ std::string Display::DescribeState() const {
         "CP vcd={:08X}/{:08X} XF projection={:08X} matrix_index={:08X}/{:08X} dual={} texgens={} stages={}\n",
         bp_[0], bp_[0x40], bp_[0x41], bp_[0xF3], bp_[0x43], bp_[0x52],
         cp_[0x50], cp_[0x60], xf_[0x1026], xf_[0x1018], xf_[0x1019], xf_[0x1012], generators, stages);
+    for (unsigned i=0; i<2; ++i)
+        out += std::format("XF color{} ambient={:08X} material={:08X} rgb={:04X} alpha={:04X}\n",
+                           i,xf_[0x100A+i],xf_[0x100C+i],xf_[0x100E + i],xf_[0x1010+i]);
     // Report raw copy parameters even if decoding the target format failed.
     out += std::format("EFB copy target={} origin=({},{}) source={}x{} address=0x{:08X} stride={} half_scale={}\n",
         bp_[0x52] & 0x4000 ? "XFB" : "texture", bp_[0x49] & 1023, (bp_[0x49] >> 10) & 1023,
@@ -194,6 +197,7 @@ std::string Display::DescribeState() const {
     for (unsigned i = 0; i < stages; ++i) {
         const auto order = (bp_[0x28+i/2] >> (12*(i%2))) & 0xFFF;
         out += std::format("tev[{}] color={:06X} alpha={:06X} order={:03X}", i, bp_[0xC0+2*i], bp_[0xC1+2*i], order);
+        out += std::format(" raster={}",(order >> 7) & 7);
         if (bp_[0x10+i]) out+=std::format(" indirect={:06X}",bp_[0x10+i]);
         if (order & 64) {
             const auto unit = (order & 3) + (order & 4 ? 0x20 : 0);

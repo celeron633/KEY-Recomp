@@ -313,6 +313,8 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
         counts.vertices += count;
         counts.expanded += topology == TriangleTopology::List ? vertices.size() : 3*(count-2);
     }
+    if (callbacks_.observeDraw && !vertices.empty())
+        callbacks_.observeDraw(*this,primitive,vertices,state.indirect ? generators : stages);
     renderer_.DrawTriangles(vertices,state,topology);
 }
 }

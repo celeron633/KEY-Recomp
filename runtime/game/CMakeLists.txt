@@ -1,13 +1,14 @@
 set(gen "${PROJECT_SOURCE_DIR}/generated")
 include(translate.cmake)
 include("${gen}/build_shards/shards.cmake")
-if(NOT MKW_BASE_FUNCTION_COUNT EQUAL 32709)
+if(NOT MKW_BASE_FUNCTION_COUNT EQUAL 32708)
     message(FATAL_ERROR "Regenerate RK5E01 with runtime/native before building")
 endif()
 add_library(rk5_translated OBJECT ${MKW_BASE_COMMON_SHARDS} ${MKW_BASE_PORTABLE_SENSITIVE_SHARDS}
     ${MKW_BASE_REGISTRATION_SOURCES} "${gen}/guest_symbol_table.cpp"
     "${gen}/functions/func_80647640.cpp" "${gen}/functions/func_80684770.cpp"
-    "${gen}/functions/func_8068BD70.cpp" "${gen}/functions/func_80057C88.cpp")
+    "${gen}/functions/func_8068BD70.cpp" "${gen}/functions/func_80057C88.cpp"
+    "${gen}/functions/func_8009D644.cpp")
 target_link_libraries(rk5_translated PRIVATE runtime)
 target_precompile_headers(rk5_translated PRIVATE <guest_abi/guest_abi_pch.h>)
 target_compile_options(rk5_translated PRIVATE -g0 -Wno-parentheses-equality)

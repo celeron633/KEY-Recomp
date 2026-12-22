@@ -5,6 +5,7 @@
 #include "gx/display.h"
 #include "gx/profile.h"
 #include "gx_audit/audit.h"
+#include "gx_audit/probe.h"
 #include "runtime/boot_memory.h"
 #include "runtime/boot/clock.h"
 #include "runtime/cpu.h"
@@ -144,6 +145,7 @@ struct Options {
     unsigned frames = 0;
     bool mute = false;
     bool gxAudit = false;
+    bool gxProbe = false;
     bool testProfile = false, frameLog = false, vsync = true, syncCopies = false, gxProfile = false;
 };
 
@@ -378,6 +380,9 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     if (options.frameLog) log.Open(options.gxProfile);
     if (options.gxProfile) renderer.SetProfile(&log.draw);
     unsigned frames = 0, textureCopies = 0;
+    fs::path screenshot = "captures/boot.bmp";
+    std::ofstream draws;
+    unsigned packetIndex = 0;
     const auto read = [](uint32_t at, uint32_t length) -> std::span<const uint8_t> {
         if (auto* p = ResolveGuestRam(at, length)) return {p, length};
         return {};
@@ -393,7 +398,13 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
             }
             ++frames;
             if (launch && !launch->Loaded()) launch->OnFrame(frames);
-            if (frames == limit) SaveFrame("captures/boot.bmp",copy.width,copy.height,rgba);
+            if (frames == limit) {
+                SaveFrame(screenshot,copy.width,copy.height,rgba);
+                if (options.gxProbe) {
+                    draws.close();
+                    std::cout << "[gx-probe] " << screenshot.parent_path().generic_string() << '\n';
+                }
+            }
         },
         .token = [](uint16_t token, bool irq) { Pixels().SetToken(token, irq); },
         .finish = [] { Pixels().Finish(); },
@@ -408,6 +419,19 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
         // are expanded synchronously. Display handles writes from EFB copies.
         .textureEpoch = [] { return GraphicsFifo().ConsumedBursts() + 1; }
     };
+    if (options.gxProbe) {
+        const auto dir = fs::path("captures") / std::format("gx-probe-{}",std::chrono::steady_clock::now().time_since_epoch().count());
+        if (!fs::create_directories(dir)) throw std::runtime_error("Cannot create GX probe directory");
+        screenshot = dir / "frame.bmp";
+        draws.exceptions(std::ios::badbit | std::ios::failbit);
+        draws.open(dir / "draws.txt");
+        draws << std::format("xfb {} width {} height {}\n",limit,renderer.Width(),renderer.Height());
+        callbacks.observeDraw = [&](const key::gx::Display& display, unsigned primitive, auto vertices, unsigned coords) {
+            if (frames + 1 != limit) return;
+            key::gx::audit::WriteDraw(draws,++packetIndex,primitive,vertices,coords,renderer.Width(),renderer.Height());
+            draws << display.DescribeState();
+        };
+    }
     if (!options.syncCopies) {
         callbacks.defer = [&](uint32_t at, uint32_t size, bool xfb, key::gx::Display::Writeback produce) {
             if (xfb && frames + 1 == limit) return false; // Final BMP needs CPU pixels.
@@ -488,6 +512,8 @@ int main(int argc, char** argv) {
     }
     Options options;
     auto& launch = stage::Current();
+    std::optional<unsigned> stageId;
+    std::optional<stage::Position> start;
     const auto has = [&](std::string_view flag) { return std::find(argv + 1, argv + argc, flag) != argv + argc; };
     if (!has("--frames")) {
         options.config = has("--test-profile") ? "local/test-profile/settings.json" : "local/settings.json";
@@ -511,12 +537,16 @@ int main(int argc, char** argv) {
         if (arg == "--sync-copies") { options.syncCopies = true; continue; }
         if (arg == "--gx-profile") { options.gxProfile = options.frameLog = true; continue; }
         if (arg == "--gx-audit") { options.gxAudit = true; continue; }
+        if (arg == "--gx-probe") { options.gxProbe = true; continue; }
         if (arg == "--frame-log") { options.frameLog = true; continue; }
-        if (arg == "--stage" && !launch && i + 1 < argc) {
-            if (const auto id = stage::ParseId(argv[++i])) {
-                launch.emplace(*id);
-                continue;
-            }
+        if (arg == "--stage" && !stageId && i + 1 < argc) {
+            stageId = stage::ParseId(argv[++i]);
+            if (stageId) continue;
+        }
+        if (arg == "--stage-pos" && !start && i + 2 < argc) {
+            start = stage::ParsePosition(argv[i+1],argv[i+2]);
+            i += 2;
+            if (start) continue;
         }
         if (arg == "--frames" && !options.frames && i + 1 < argc) {
             const auto* begin = argv[++i];
@@ -525,12 +555,18 @@ int main(int argc, char** argv) {
             if (result.ec == std::errc{} && result.ptr == end && options.frames) continue;
         }
         std::cerr << "Usage: key_recomp --stage list\n"
-                     "  key_recomp [--stage 0..42] [--test-profile] [--frames count] [--mute] [--no-vsync] [--frame-log] [--gx-profile] [--gx-audit] [--sync-copies]\n"
+                     "  key_recomp [--stage 0..42 [--stage-pos X Y]] [--test-profile] [--frames count [--gx-probe]]\n"
+                     "  [--mute] [--no-vsync] [--frame-log] [--gx-profile] [--gx-audit] [--sync-copies]\n"
                      "  [--tilt auto|sensor|triggers|right_stick_y|right_stick_x|shoulders|keyboard|disabled]\n"
                      "  [--cursor auto|mouse|gyro|right_stick|disabled] [--invert-tilt] [--invert-x] [--invert-y]\n"
                      "  [--tilt-gain 0.25..3] [--cursor-speed 0.1..5] [--stick-deadzone 0..0.9] [--gyro-deadzone 0..0.1]\n";
         return 2;
     }
+    if ((start && !stageId) || (options.gxProbe && !options.frames)) {
+        std::cerr << "--stage-pos requires --stage and --gx-probe requires --frames\n";
+        return 2;
+    }
+    if (stageId) launch.emplace(*stageId,start);
     auto& cpu = GetPersistentCpuContext();
     Diagnostics diagnostics;
     int result = 0;

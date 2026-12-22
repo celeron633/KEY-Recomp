@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "scan.h"
+#include "gx_audit/probe.h"
 #include "runtime/gx_capture.h"
 #include <algorithm>
 #include <iostream>
@@ -140,6 +141,24 @@ void Descriptor() {
     Check(report.risks.size()==2,"Second color descriptor silently accepted");
 }
 
+void Probe() {
+    std::array<key::gx::ScreenVertex,7> vertices{};
+    vertices.front().x = -0.5f;
+    vertices.front().y = 1;
+    vertices.front().rgba1 = {1,2,3,4};
+    vertices.front().stq[0] = {0.25f,0.5f,1};
+    vertices.back().x = 1;
+    vertices.back().y = -0.5f;
+    std::ostringstream out;
+    WriteDraw(out,3,0x98,vertices,1,640,480);
+    const auto text = out.str();
+    Check(text.starts_with("draw 3 160 0 640 360 primitive=0x98 vertices=7\n") &&
+          text.find("rgba1=01020304 stq[0]=0.25,0.5,1") != std::string::npos &&
+          std::ranges::count(text,'\n') == 7,"Native bounds or probe samples");
+    Reject([&]{ WriteDraw(out,1,0x98,{},1,640,480); });
+    Reject([&]{ WriteDraw(out,1,0x98,vertices,9,640,480); });
+}
+
 void SmallDraws() {
     Report report;
     Fifo fifo(report);
@@ -161,6 +180,6 @@ void SmallDraws() {
 }
 
 int main() {
-    try { Dol(); Archives(); Model(); Capture(); Descriptor(); SmallDraws(); }
+    try { Dol(); Archives(); Model(); Capture(); Descriptor(); SmallDraws(); Probe(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

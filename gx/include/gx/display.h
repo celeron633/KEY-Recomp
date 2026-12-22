@@ -26,6 +26,8 @@ public:
         // Equal nonzero IDs guarantee unchanged texture RAM between calls.
         // Use a fresh ID whenever guest code can write. Zero disables reuse.
         std::function<uint64_t()> textureEpoch;
+        // Transformed packet before DX11 batching. The span expires on return.
+        std::function<void(const Display&, unsigned, std::span<const ScreenVertex>, unsigned)> observeDraw;
     };
     Display(D3D11Renderer& renderer, Callbacks callbacks);
     Display(const Display&) = delete;
@@ -35,7 +37,7 @@ public:
         return (layout.low & 0x600) && !(layout.low & 0x18000) && !(layout.high & ~0xFFFFu);
     }
     void Submit(std::span<const uint8_t> packet, const VertexLayout& layout);
-    // Format only on failure, while the FIFO consumer still owns the state.
+    // Format on failure or explicit inspection, while the consumer owns the state.
     std::string DescribeState() const;
     std::vector<uint8_t> TakeLastFrame();
 private:

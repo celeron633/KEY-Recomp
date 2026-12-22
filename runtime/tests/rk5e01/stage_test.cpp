@@ -2,6 +2,7 @@
 #include "guest_abi/guest_abi.h"
 #include "runtime/rk5e01/stage.h"
 #include "../windows_fixtures.h"
+#include <bit>
 #include <fstream>
 #include <iostream>
 
@@ -9,7 +10,7 @@ namespace {
 using namespace key::runtime;
 namespace fs = std::filesystem;
 constexpr uint32_t Scene = 0x80010000, Slot = 0x80010100, Game = 0x80010200;
-unsigned requests, transitions;
+unsigned requests, transitions, placements;
 
 void Check(bool ok, const char* reason) {
     if (!ok) throw std::runtime_error(reason);
@@ -69,11 +70,35 @@ void TestScene() {
     };
     constexpr uint32_t boot = 0x80065FDC;
     Check(request(boot, 1) == 1, "Default launch");
-    launch.emplace(22);
+    constexpr uint32_t vec = 0x80010308;
+    Memory::Write32(vec+8,0x40400000);
+    const auto place = [](uint32_t lr, unsigned offset = 0) {
+        const auto at = vec + offset;
+        CpuContext cpu{};
+        cpu.lr = lr;
+        cpu.gpr[1] = vec - 8;
+        cpu.gpr[4] = at;
+        InvokeDirectCpu<0x8009D644>(&cpu);
+        Check(cpu.gpr[4] == at && cpu.lr == lr, "Placement registers changed");
+    };
+    constexpr uint32_t spawn = 0x80011AC4;
+    place(spawn);
+    launch.emplace(22,stage::Position{460.5f,-3.f});
+    place(spawn);
     Check(request(boot, 2) == 2 && request(boot + 4, 1) == 1 && !transitions, "Wrong caller");
     Check(request(boot, 1) == 3 && request(boot, 1) == 1 && requests == 5 && transitions == 1,
           "One-shot redirection");
     Check(Memory::Read32(Scene + 0x6C) == 1 && Memory::Read32(Slot + 0x1C) == 0x11223344, "Stage selection");
+    place(0x8009AA9C);
+    Check(!Memory::Read32(vec) && placements == 3,"Unexpected placement override");
+    Reject([&]{ place(spawn,4); },"start vector");
+    place(spawn);
+    Check(Memory::Read32(vec) == std::bit_cast<uint32_t>(460.5f) &&
+          Memory::Read32(vec+4) == std::bit_cast<uint32_t>(-3.f) &&
+          Memory::Read32(vec+8) == 0x40400000,"Player XYZ");
+    Memory::Write32(vec,0);
+    place(spawn);
+    Check(!Memory::Read32(vec) && placements == 5,"Repeated placement override");
     Memory::Write32(0x808E4D38, Game);
     launch->OnFrame(1);
     Check(!launch->Loaded(), "Premature load");
@@ -84,6 +109,10 @@ void TestScene() {
     Memory::Write32(Game + 0x2C, 1);
     launch->OnFrame(3);
     Check(launch->Loaded(), "Missing load marker");
+    launch.emplace(22,stage::Position{460,32});
+    request(boot,1);
+    Reject([&]{ launch->OnFrame(4); },"without applying");
+    Check(!launch->Loaded(),"Unapplied start reported as loaded");
     launch.emplace(0);
     Memory::Write32(Slot + 0x24, 1);
     Reject([&] { request(boot, 1); }, "active mission");
@@ -91,7 +120,7 @@ void TestScene() {
     Memory::Write32(Slot + 4, 0);
     Memory::Write32(Slot + 0x24, 0);
     Reject([&] { request(boot, 1); }, "slot 1");
-    Check(transitions == 1, "Unexpected mission or blank save launch");
+    Check(transitions == 2, "Unexpected mission or blank save launch");
     launch.emplace(1);
     Reject([&] { launch->OnFrame(2000); }, "timed out");
     launch.reset();
@@ -100,11 +129,16 @@ void TestScene() {
 }
 
 extern "C" void func_80057C88(CpuContext*) { ++requests; }
+extern "C" void func_8009D644(CpuContext*) { ++placements; }
 
 int main() {
     const auto root = WindowsTest::TemporaryDirectory();
     try {
         Check(stage::ParseId("0") == 0 && stage::ParseId("42") == 42, "Stage ID boundaries");
+        const auto pos = stage::ParsePosition("-2.5","32");
+        Check(pos && pos->x == -2.5f && pos->y == 32, "Stage position");
+        for (auto bad : {"", "nan", "inf", "-inf", "1x", "1e1000"})
+            Check(!stage::ParsePosition(bad,"1") && !stage::ParsePosition("2",bad),"Invalid position accepted");
         for (auto bad : {"", "-1", "43", "122", "1x", " 3", "4294967296"})
             Check(!stage::ParseId(bad), "Invalid stage ID accepted");
         TestCopy(root);

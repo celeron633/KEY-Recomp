@@ -10,3 +10,10 @@ extern "C" void KeyRequestScene(CpuContext* cpu) {
     func_80057C88(cpu);
 }
 PPC_NATIVE_OVERRIDE_VOID(80057C88, KeyRequestScene, (CpuContext* cpu), (cpu));
+
+extern "C" void func_8009D644(CpuContext*);
+extern "C" void KeySetStartPosition(CpuContext* cpu) {
+    if (auto& launch = key::runtime::stage::Current()) launch->BeforeStartPosition(cpu);
+    func_8009D644(cpu);
+}
+PPC_NATIVE_OVERRIDE_VOID(8009D644, KeySetStartPosition, (CpuContext* cpu), (cpu));

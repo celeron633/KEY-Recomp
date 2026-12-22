@@ -4,8 +4,10 @@
 #include "runtime/devices/wpad.h"
 #define NOMINMAX
 #include <windows.h>
+#include <bit>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <format>
 #include <iostream>
 #include <stdexcept>
@@ -55,7 +57,18 @@ std::optional<Launch>& Current() {
     return launch;
 }
 
-Launch::Launch(unsigned id) : id_(id) {
+std::optional<Position> ParsePosition(std::string_view x, std::string_view y) {
+    const auto parse = [](std::string_view text, float& value) {
+        const auto end = text.data() + text.size();
+        const auto result = std::from_chars(text.data(),end,value);
+        return result.ec == std::errc{} && result.ptr == end && std::isfinite(value);
+    };
+    Position pos{};
+    if (!parse(x,pos.x) || !parse(y,pos.y)) return {};
+    return pos;
+}
+
+Launch::Launch(unsigned id, std::optional<Position> start) : id_(id), start_(start) {
     if (id >= std::size(Names)) throw std::invalid_argument("Expected stage ID 0..42");
 }
 
@@ -117,6 +130,19 @@ void Launch::BeforeScene(CpuContext* cpu) {
     std::cout << std::format("[stage] slot 1, stage {} ({})\n", id_, Names[id_]);
 }
 
+void Launch::BeforeStartPosition(CpuContext* cpu) {
+    // Only the first section's initial player placement at 0x80011AC0.
+    // Other calls initialize objects, adjust the camera or handle later respawns.
+    if (!start_ || !requested_ || loaded_ || cpu->lr != 0x80011AC4) return;
+    const auto at = cpu->gpr[4];
+    if (at != cpu->gpr[1] + 8 || !Memory::GetPointer(at,12))
+        throw std::runtime_error("Unexpected player start vector");
+    Memory::Write32(at,std::bit_cast<uint32_t>(start_->x));
+    Memory::Write32(at+4,std::bit_cast<uint32_t>(start_->y));
+    std::cout << std::format("[stage] start position ({}, {})\n",start_->x,start_->y);
+    start_.reset();
+}
+
 void Launch::OnFrame(unsigned xfb) {
     if (loaded_) return;
     if (!requested_) {
@@ -131,6 +157,7 @@ void Launch::OnFrame(unsigned xfb) {
             const auto section = Memory::Read32(game + 0x2C);
             if (id != id_ || resource != id_ + 100 || section != 1)
                 throw std::runtime_error(std::format("Expected stage {}, got {}/{}/{}", id_, id, resource, section));
+            if (start_) throw std::runtime_error("Stage loaded without applying the requested start position");
             loaded_ = true;
             std::cout << std::format("[stage] XFB {} phase 5, StageInfo {}/{}/{}", xfb, id, resource, section)
                       << std::endl;

@@ -71,6 +71,8 @@ cmake --workflow --preset game
 
 性能测试可用 `--stage list` 查看关卡编号，或加 `--stage 22` 直接进入 Deep-Dive Deep。选关使用已有 1 号档的临时副本，进度不会写回。见[直接进入关卡](../perf/91-deep-dive-deep.md#直接进入关卡)。
 
+定位关卡内的画面问题时，用 `--stage 1 --stage-pos 460 32` 从花园终点附近开始。追加 `--frames 1000 --gx-probe` 可以离屏抓取一帧。参见[定点调试与像素查询](../testing/gx-probe.md)。
+
 排查 GX 功能缺口时可加 [`--gx-audit`](../testing/gx-audit.md#运行时统计)，退出时将绘制统计写入 `captures/gx-live.md`。
 
 ## 打包运行
