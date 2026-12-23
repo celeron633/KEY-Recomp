@@ -4,6 +4,8 @@
 
 KEY-Recomp is a native Windows x64 recompilation of *Kirby’s Epic Yarn* (US, RK5E01). It reads graphics commands from the Wii’s GPU FIFO and renders the game with Direct3D 11.
 
+**Our priority is improving GX rendering performance on Windows x64.** Focusing on one platform lets us tune the Direct3D 11 renderer and makes it easier to integrate new upscaling technologies. The renderer already supports [AMD FSR 1 upscaling and sharpening](docs/testing/README.md#fsr-1-水下同帧对照). We plan to expand FSR support and add NVIDIA DLSS.
+
 ## Screenshots
 
 <p align="center">

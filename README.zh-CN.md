@@ -4,6 +4,8 @@
 
 Kirby’s Epic Yarn（美版 RK5E01）的 Windows x64 原生重编译项目。通过 FIFO 接收图形指令，使用 Direct3D 11 渲染画面。
 
+**项目专注于提升 Windows x64 平台上的 GX 渲染性能。** 选择单一平台，便于我们集中优化 Direct3D 11 渲染流程，并接入新的超分辨率技术。目前已支持 [AMD FSR 1 放大与锐化](docs/testing/README.md#fsr-1-水下同帧对照)，后续计划扩展 FSR 支持并引入 NVIDIA DLSS。
+
 ## 游戏截图
 
 <p align="center">
