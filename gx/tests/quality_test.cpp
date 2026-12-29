@@ -152,6 +152,56 @@ void Dlss(HWND window, Adapter adapter, DlssMode reconstruction, unsigned sample
     }
 }
 
+void LiveModes(HWND window, Adapter adapter) {
+    SetWindowPos(window,nullptr,0,0,960,540,SWP_NOZORDER | SWP_NOACTIVATE);
+    D3D11Renderer renderer(640,480,adapter,{1,1,true});
+    renderer.AttachWindow(window,false);
+    renderer.SetFsr1(true);
+    Pixels red;
+    renderer.SetOverlay([&](auto* ctx,unsigned w,unsigned h) { red = ReadRed(ctx,w,h); });
+    GxDrawState state{};
+    state.blend = 0x18;
+    state.tev.stages[0] = {0x8FFFA,0x8FFD0,0,1};
+    const std::array<uint8_t,4> white{255,255,255,255};
+    const ScreenVertex triangle[]{{-1,1,white},{1,1,white},{-1,-1,white}};
+    const MotionVertex mv[]{{0,0,1},{0,0,1},{0,0,1}};
+    Pixels reference;
+    const auto run = [&](DlssMode mode, bool geometry) {
+        const bool active = adapter == Adapter::Hardware && mode != DlssMode::Off;
+        const bool motion = renderer.SetDlss(mode,geometry);
+        Check(motion == (active && geometry), "Live motion switch");
+        renderer.Clear({0,0,0,1});
+        if (motion) {
+            renderer.DrawTriangles(triangle,state,TriangleTopology::List,mv);
+            renderer.SetMotionGroups({0,1});
+        } else renderer.DrawTriangles(triangle,state);
+        renderer.Present();
+        const auto info = renderer.Presentation();
+        Check(info.outputWidth == 960 && info.outputHeight == 540 && info.geometry == motion,
+              "Live presentation dimensions");
+        Check(info.fxaa == !active && info.fsr1 == !active, "Live FXAA/FSR exclusion");
+        Check(info.mode == (active ? mode : DlssMode::Off), "Wrong live mode");
+        Check(info.status == (active ? DlssStatus::Active :
+                             mode == DlssMode::Off ? DlssStatus::Off : DlssStatus::Unavailable), "Wrong live status");
+        if (active) Check(info.inputWidth && info.inputHeight && (info.inputWidth == 960) == (mode == DlssMode::Dlaa),
+                          "Wrong live internal dimensions");
+        Check(red[50*960+50] > 220 && red[480*960+900] < 35, "Live output pixels");
+        if (reference.empty()) reference = renderer.ReadRgba8();
+        Check(renderer.ReadRgba8() == reference, "Mode switch changed EFB");
+        return info.inputWidth;
+    };
+    run(DlssMode::Off,false);
+    const auto quality = run(DlssMode::Quality,false);
+    const auto balanced = run(DlssMode::Balanced,false);
+    const auto performance = run(DlssMode::Performance,true);
+    if (adapter == Adapter::Hardware) Check(quality > balanced && balanced > performance, "DLSS mode ratios");
+    run(DlssMode::Dlaa,true);
+    run(DlssMode::Dlaa,false);
+    run(DlssMode::Off,false);
+    run(DlssMode::Quality,true);
+    run(DlssMode::Off,false);
+}
+
 Pixels Triangle(HWND window, Adapter adapter, RenderQuality quality) {
     constexpr unsigned size = 32;
     D3D11Renderer renderer(size, size, adapter, quality);
@@ -236,6 +286,7 @@ int main(int argc, char** argv) {
     if (!window) return 1;
     int result = 0;
     try {
+        if (option != "--hardware") LiveModes(window,adapter);
         if (option == "--dlss" || adapter == Adapter::Warp) Dlss(window,adapter,DlssMode::Quality,1);
         if (option == "--dlaa" || adapter == Adapter::Warp) Dlss(window,adapter,DlssMode::Dlaa,1);
         if (option == "--dlss") Dlss(window,adapter,DlssMode::Quality,4,MotionMode::Geometry);

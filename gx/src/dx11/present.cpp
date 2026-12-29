@@ -2,6 +2,7 @@
 #include "renderer_impl.h"
 #include <algorithm>
 #include <utility>
+#include <iostream>
 
 namespace key::gx {
 using dx11::Check;
@@ -11,30 +12,69 @@ void D3D11Renderer::AttachWindow(void* hwnd, bool vsync, DlssMode mode) {
     if (impl_->quality.fxaa) impl_->ComputeShader("Fxaa", impl_->fxaa);
     auto* linearClamp = impl_->Sampler(16);
     impl_->context->CSSetSamplers(0, 1, &linearClamp);
-    ComPtr<IDXGIDevice> device;
+    impl_->window = static_cast<HWND>(hwnd);
+    impl_->syncInterval = vsync ? 1 : 0;
+    impl_->requested = mode;
+    impl_->requestedGeometry = impl_->motionMode == MotionMode::Geometry;
+    impl_->CreateSwap(mode);
+}
+
+void D3D11Renderer::Impl::CreateSwap(DlssMode mode) {
+    ComPtr<IDXGIDevice> dxgi;
     ComPtr<IDXGIAdapter> adapter;
     ComPtr<IDXGIFactory> factory;
-    Check(impl_->device.As(&device), "Query DXGI device");
-    Check(device->GetAdapter(&adapter), "Query DXGI adapter");
+    Check(device.As(&dxgi), "Query DXGI device");
+    Check(dxgi->GetAdapter(&adapter), "Query DXGI adapter");
     Check(adapter->GetParent(IID_PPV_ARGS(&factory)), "Query DXGI factory");
-    if (mode != DlssMode::Off) impl_->InitDlss(adapter.Get(), factory, mode);
+    if (mode != DlssMode::Off) {
+        attempted = true;
+        InitDlss(adapter.Get(), factory, mode);
+        if (swap && !dlss) return; // Keep the working native chain on failure.
+    }
     DXGI_SWAP_CHAIN_DESC desc{};
-    desc.BufferDesc.Width = impl_->width;
-    desc.BufferDesc.Height = impl_->height;
+    desc.BufferDesc.Width = backWidth ? backWidth : width;
+    desc.BufferDesc.Height = backHeight ? backHeight : height;
     desc.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     desc.BufferCount = 2;
-    desc.OutputWindow = static_cast<HWND>(hwnd);
+    desc.OutputWindow = window;
     desc.Windowed = TRUE;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-    Check(factory->CreateSwapChain(impl_->device.Get(), &desc, &impl_->swap), "Create swap chain");
-    Check(factory->MakeWindowAssociation(desc.OutputWindow, DXGI_MWA_NO_ALT_ENTER), "Set window options");
-    impl_->window = desc.OutputWindow;
-    impl_->backWidth = desc.BufferDesc.Width;
-    impl_->backHeight = desc.BufferDesc.Height;
-    impl_->syncInterval = vsync ? 1 : 0;
+    if (swap) {
+        // First live opt-in needs a proxy chain for Streamline Present.
+        // DXGI allows only one flip chain per HWND.
+        swap.Reset();
+        context->Flush();
+    }
+    const HRESULT hr = factory->CreateSwapChain(device.Get(), &desc, &swap);
+    if (FAILED(hr) && dlss) {
+        factory.Reset();
+        dlss.reset();
+        std::cerr << "[gx] Streamline swap chain unavailable, using standard presentation\n";
+        return CreateSwap(DlssMode::Off);
+    }
+    Check(hr, "Create swap chain");
+    Check(factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER), "Set window options");
+    backWidth = desc.BufferDesc.Width;
+    backHeight = desc.BufferDesc.Height;
 }
+
+bool D3D11Renderer::SetDlss(DlssMode mode, bool geometry) {
+    auto& gpu = *impl_;
+    if (gpu.motionMode == MotionMode::Debug) return true;
+    geometry = geometry && mode != DlssMode::Off;
+    if (mode != gpu.requested || geometry != gpu.requestedGeometry) {
+        gpu.Flush();
+        gpu.requested = mode;
+        gpu.requestedGeometry = geometry;
+        if (mode != DlssMode::Off && !gpu.attempted) gpu.CreateSwap(mode);
+        if (gpu.dlss) gpu.ChangeDlss(mode,geometry);
+    }
+    return gpu.motionMode == MotionMode::Geometry;
+}
+
+PresentationInfo D3D11Renderer::Presentation() const { return impl_->presentation; }
 
 void D3D11Renderer::SetOverlay(Overlay overlay) {
     impl_->overlay = std::move(overlay);
@@ -52,7 +92,8 @@ void D3D11Renderer::Present() {
     auto& gpu = *impl_;
     gpu.Resolve();
     UINT w = gpu.width, h = gpu.height;
-    if (gpu.overlay || gpu.quality.scale > 1 || gpu.quality.fxaa || gpu.fsr1 || gpu.dlss || gpu.motionTarget) {
+    if (gpu.overlay || gpu.quality.scale > 1 || gpu.quality.fxaa || gpu.fsr1 ||
+        (gpu.dlss && gpu.requested != DlssMode::Off) || gpu.motionTarget) {
         RECT rect{};
         if (GetClientRect(gpu.window, &rect) && rect.right > 0 && rect.bottom > 0) {
             w = rect.right;
@@ -66,8 +107,17 @@ void D3D11Renderer::Present() {
     }
     ComPtr<ID3D11Texture2D> back;
     Check(gpu.swap->GetBuffer(0, IID_PPV_ARGS(&back)), "Acquire back buffer");
-    auto* pixels = gpu.motionMode == MotionMode::Debug ? gpu.Visualize(w,h) :
-                   gpu.dlss ? gpu.EvaluateDlss(w, h) : nullptr;
+    const UINT sw = gpu.width * gpu.quality.scale, sh = gpu.height * gpu.quality.scale;
+    auto& info = gpu.presentation;
+    info = {DlssStatus::Off, DlssMode::Off, sw, sh, w, h};
+    ID3D11Texture2D* pixels = nullptr;
+    if (gpu.motionMode == MotionMode::Debug) {
+        info.status = DlssStatus::MotionDebug;
+        pixels = gpu.Visualize(w,h);
+    } else if (gpu.requested != DlssMode::Off) {
+        if (gpu.dlss) pixels = gpu.EvaluateDlss(w,h);
+        else info.status = DlssStatus::Unavailable;
+    }
     if (!pixels) {
         pixels = gpu.resolved.Get();
         auto* input = gpu.source.Get();
@@ -77,7 +127,8 @@ void D3D11Renderer::Present() {
             pixels = dest.texture.Get();
             input = dest.view.Get();
         };
-        const UINT sw = gpu.width * gpu.quality.scale, sh = gpu.height * gpu.quality.scale;
+        info.fxaa = gpu.quality.fxaa;
+        info.fsr1 = gpu.fsr1;
         // The 4:3 EFB can shrink on one axis and grow on the other. Keep EASU
         // within 1x..2x on each axis, and anti-alias before upscaling.
         const UINT iw = gpu.fsr1 ? std::clamp(sw, (w + 1) / 2, w) : w;

@@ -78,6 +78,8 @@ cmake --build build/dlss-test --target gx_quality_test -j 8
 
 DLAA 用临时存档和独立全屏配置验证。在 RTX 3060 上运行 `--dlaa --geometry-motion --stage 22 --mute`，4 倍 EFB、4x MSAA，进入 Deep-Dive Deep。日志显示 `DLAA active 2560x1440 -> 2560x1440`，1,126 次显示复制均完成 DLAA，正常退出。与 `--dlss`、`--frames`、`--motion-debug` 混用时应以退出码 2 拒绝。此结果只验证执行和尺寸，未对比画质和帧耗时。
 
+另在同一隐藏窗口从关闭依次切换质量、平衡、性能、DLAA，切换几何运动来源，再关闭、重开和关闭。核对每档实际输入尺寸、成功状态、FXAA 和 FSR 1 互斥及恢复、后缓冲像素和 EFB 一致性。RTX 3060 在 960 × 540 下分别得到 640 × 360、557 × 313、480 × 270、960 × 540 的输入。
+
 几何输入使用 `--dlss --geometry-motion` 或 `--dlaa --geometry-motion`。运动图、像素覆盖率、失效规则和两处窗口实测见[像素运动矢量](engine-trace.md#像素运动矢量)。
 
 ### FSR 1 水下同帧对照
@@ -119,7 +121,9 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 
 没有配置文件或配置缺少 `language` 字段时，OSD 默认使用英语。已有 `en` 或 `zh-CN` 时应保留对应的语言偏好。
 
-上方命令中的 [runtime.osd](../../runtime/tests/input/osd_test.cpp) 使用临时 JSON、隐藏窗口、WARP 和虚拟手柄。检查旧配置默认值、画质档位、FSR 1 预览、保存与放弃更改、配置往返、非法值和外部修改保护、音量预览、语言切换、键盘冲突交换、失焦取消、鼠标放弃、手柄组合键和摇杆方向录入。菜单开关前后 EFB 读回应逐字节一致。
+上方命令中的 [runtime.osd](../../runtime/tests/input/osd_test.cpp) 使用临时 JSON、隐藏窗口、WARP 和虚拟手柄。检查旧配置默认值、画质档位、NVIDIA 模式循环、几何运动开关、WARP 回退、命令行覆盖隔离、FSR 1 预览、保存与放弃更改、配置往返、非法值和外部修改保护、音量预览、语言切换、键盘冲突交换、失焦取消、鼠标放弃、手柄组合键和摇杆方向录入。菜单开关前后 EFB 读回应逐字节一致。
+
+硬件菜单复测使用独立配置，4 倍 EFB、4x MSAA，预先开启 FXAA、FSR 1。用 `--stage 22 --mute` 启动，F10 进入图形页，从关闭逐档切到 DLAA 并开启几何运动，Esc 保存。退出再以相同参数启动，日志应显示几何运动和 DLAA 已生效。在菜单临时关闭 NVIDIA 后按 D，DLAA 应恢复，磁盘仍保留 DLAA、几何运动及原 FXAA、FSR 1 偏好。本机 RTX 3060 已通过。
 
 另用隔离配置和静音窗口启动 RK5E01。切到中文，选择 3 倍和 4x MSAA + FXAA，保存后退出。重新启动时日志由 `DX11 EFB=640x480 samples=1 FXAA=false` 变为 `DX11 EFB=1920x1440 samples=4 FXAA=true`，客户区仍为 960 × 540，按 F10 可再次打开设置，按 Esc 正常关闭。此项验证启动和菜单交互，高倍率下的关卡画面与持续性能待验证。
 

@@ -357,9 +357,8 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     const fs::path root = "disc/DATA";
     std::ofstream traceFile;
     std::optional<EngineTrace> trace;
-    const auto motion = options.motionDebug ? key::gx::MotionMode::Debug :
-                        options.geometryMotion ? key::gx::MotionMode::Geometry : key::gx::MotionMode::Off;
-    const bool geometry = motion != key::gx::MotionMode::Off;
+    const auto motion = options.motionDebug ? key::gx::MotionMode::Debug : key::gx::MotionMode::Off;
+    bool geometry = options.motionDebug;
     if (options.engineTrace) {
         fs::create_directories("captures");
         traceFile.exceptions(std::ios::badbit | std::ios::failbit);
@@ -382,18 +381,26 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     Window window;
     FrameLog log;
     key::gx::D3D11Renderer renderer(640, 480, key::gx::Adapter::Hardware, active.quality, motion);
-    const auto feature = options.dlss == DlssMode::Dlaa ? "DLAA" : "DLSS";
-    if (geometry) std::cout << "[key] Geometry motion "
-                            << (options.motionDebug ? "debug" : std::format("{} input", feature)) << '\n';
+    const auto initial = options.motionDebug ? DlssMode::Off : active.dlss;
+    const auto feature = initial == DlssMode::Dlaa ? "DLAA" : "DLSS";
+    const auto updateMotion = [&](bool enabled) {
+        if (geometry == enabled) return;
+        geometry = enabled;
+        if (trace) trace->SetGeometry(enabled);
+        else if (enabled) trace.emplace(nullptr,true);
+    };
+    if (options.motionDebug) std::cout << "[key] Geometry motion debug\n";
     if (!limit) {
         gamepad.Open();
         window.Open(gamepad, active, options.disk, options.config, options.loadError);
-        renderer.AttachWindow(window.hwnd, options.vsync, options.dlss);
+        renderer.AttachWindow(window.hwnd, options.vsync, initial);
+        updateMotion(renderer.SetDlss(initial,active.geometryMotion));
+        if (geometry && !options.motionDebug) std::cout << "[key] Geometry motion " << feature << " input\n";
         renderer.SetFsr1(active.fsr1);
         const auto& q = active.quality;
         std::cout << std::format("[key] DX11 EFB={}x{} samples={} FXAA={} FSR1={} {} requested={}\n",
                                  renderer.Width() * q.scale, renderer.Height() * q.scale, q.samples, q.fxaa,
-                                 active.fsr1, feature, options.dlss != DlssMode::Off);
+                                 active.fsr1, feature, initial != DlssMode::Off);
         if (!options.mute) audio.Open();
         audio.Volume(active.volume);
     }
@@ -417,7 +424,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
                 std::ranges::copy(pixels, dst);
             }
             ++frames;
-            if (trace) {
+            if (options.engineTrace || geometry) {
                 const auto& valid = trace->Frame(frames);
                 if (geometry) renderer.SetMotionGroups(valid);
             }
@@ -458,7 +465,10 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
             draws << display.DescribeState();
         };
     }
-    if (trace) callbacks.motion = [&](auto vertices) { return trace->Vertices(vertices); };
+    if (!limit || trace) callbacks.motion = [&](auto vertices) {
+        if (options.engineTrace || geometry) return trace->Vertices(vertices);
+        return std::span<const key::gx::MotionVertex>{};
+    };
     if (!options.syncCopies) {
         callbacks.defer = [&](uint32_t at, uint32_t size, bool xfb, key::gx::Display::Writeback produce) {
             if (xfb && frames + 1 == limit) return false; // Final BMP needs CPU pixels.
@@ -471,7 +481,8 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     key::gx::audit::Fifo audit(diagnostics.audit);
     key::gx::CommandProcessor cp(read, [&](auto packet, const auto& vat) {
         try {
-            if (trace && packet[0] >= 0x80) trace->Draw(cp.Stream().FifoOffset(),packet,vat);
+            if ((options.engineTrace || geometry) && packet[0] >= 0x80)
+                trace->Draw(cp.Stream().FifoOffset(),packet,vat);
             if (options.gxAudit) audit.Submit(packet,vat);
             if (!options.frameLog || packet[0] != 0x61 || packet[1] != 0x52)
                 return display.Submit(packet, vat);
@@ -504,7 +515,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
         // A scene can contain more than 10,000 bursts per frame.
         if (window.hwnd && (previous != frames || (GraphicsFifo().ConsumedBursts() & 127) == 0)) {
             if (!window.Pump()) throw Stop{};
-            if (previous != frames) window.Frame(renderer, audio, active);
+            if (previous != frames) updateMotion(window.Frame(renderer, audio, active));
         }
     });
     cpu.lr = 0xFFFFFFFF;
@@ -514,8 +525,11 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
         InvokeIndirectCpu(cpu.pc, &cpu);
         throw std::runtime_error("Unexpected return from __start");
     } catch (const Stop&) {
-        if (options.dlss != DlssMode::Off)
-            std::cout << "[key] " << feature << " frames=" << renderer.Stats().dlssFrames << '\n';
+        const auto stats = renderer.Stats();
+        if (stats.dlssFrames > stats.dlaaFrames || (initial != DlssMode::Off && initial != DlssMode::Dlaa))
+            std::cout << "[key] DLSS frames=" << stats.dlssFrames - stats.dlaaFrames << '\n';
+        if (stats.dlaaFrames || initial == DlssMode::Dlaa)
+            std::cout << "[key] DLAA frames=" << stats.dlaaFrames << '\n';
         std::cout << std::format("[key] XFB copies={} texture copies={} draws={} vertices={} disc reads={} bytes={}\n",
             frames, textureCopies, cp.Stats().draws, cp.Stats().vertices, Ios().Disc()->ReadCount(), Ios().Disc()->BytesRead());
     } catch (const std::exception&) {
@@ -617,6 +631,10 @@ int main(int argc, char** argv) {
     if ((start && !stageId) || (options.gxProbe && !options.frames)) {
         std::cerr << "--stage-pos requires --stage and --gx-probe requires --frames\n";
         return 2;
+    }
+    if (reconstruction) {
+        active.dlss = options.dlss;
+        active.geometryMotion = options.geometryMotion;
     }
     if (stageId) launch.emplace(*stageId,start);
     auto& cpu = GetPersistentCpuContext();

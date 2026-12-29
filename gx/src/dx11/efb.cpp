@@ -59,25 +59,60 @@ void D3D11Renderer::Impl::InitEfb() {
     ComPtr<ID3D11Texture2D> depth;
     Check(device->CreateTexture2D(&z, nullptr, &depth), "Create depth buffer");
     Check(device->CreateDepthStencilView(depth.Get(), nullptr, &depthView), "Create depth view");
-    if (motionMode != MotionMode::Off) {
-        desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-        desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-        ComPtr<ID3D11Texture2D> vectors;
-        Check(device->CreateTexture2D(&desc, nullptr, &vectors), "Create GX motion buffer");
-        Check(device->CreateRenderTargetView(vectors.Get(), nullptr, &motionTarget), "Create GX motion RTV");
-        Check(device->CreateShaderResourceView(vectors.Get(), nullptr, &motionSource), "Create GX motion SRV");
-        auto groups = desc;
-        groups.Width = MotionGroups{}.size();
-        groups.Height = groups.SampleDesc.Count = 1;
-        groups.Format = DXGI_FORMAT_R8_UINT;
-        groups.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        Check(device->CreateTexture2D(&groups, nullptr, &groupFlags), "Create GX group flags");
-        Check(device->CreateShaderResourceView(groupFlags.Get(), nullptr, &groupView), "Create GX group SRV");
-        ResetMotion();
-    }
+    if (motionMode != MotionMode::Off) InitMotion();
     BindTargets();
     D3D11_VIEWPORT viewport{0,0,float(desc.Width),float(desc.Height),0,1};
     context->RSSetViewports(1, &viewport);
+}
+
+void D3D11Renderer::Impl::InitMotion() {
+    D3D11_TEXTURE2D_DESC desc{};
+    target->GetDesc(&desc);
+    desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> vectors;
+    Check(device->CreateTexture2D(&desc, nullptr, &vectors), "Create GX motion buffer");
+    Check(device->CreateRenderTargetView(vectors.Get(), nullptr, &motionTarget), "Create GX motion RTV");
+    Check(device->CreateShaderResourceView(vectors.Get(), nullptr, &motionSource), "Create GX motion SRV");
+    auto groups = desc;
+    groups.Width = MotionGroups{}.size();
+    groups.Height = groups.SampleDesc.Count = 1;
+    groups.Format = DXGI_FORMAT_R8_UINT;
+    groups.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    Check(device->CreateTexture2D(&groups, nullptr, &groupFlags), "Create GX group flags");
+    Check(device->CreateShaderResourceView(groupFlags.Get(), nullptr, &groupView), "Create GX group SRV");
+    ResetMotion();
+}
+
+void D3D11Renderer::Impl::SwitchMotion(bool enabled) {
+    if (motionMode == MotionMode::Debug || bool(motionTarget) == enabled) return;
+    Flush();
+    if (enabled) {
+        try {
+            InitMotion();
+            SelectShaders(true);
+        } catch (...) {
+            motionTarget.Reset();
+            motionSource.Reset();
+            groupFlags.Reset();
+            groupView.Reset();
+            throw;
+        }
+    } else {
+        SelectShaders(false);
+        motionTarget.Reset();
+        motionSource.Reset();
+        groupFlags.Reset();
+        groupView.Reset();
+    }
+    // Both IA streams must start at the same base vertex after a switch.
+    vertexStream = {};
+    motionStream = {};
+    ID3D11Buffer* empty[2]{};
+    UINT zero[2]{};
+    context->IASetVertexBuffers(0,2,empty,zero,zero);
+    motionMode = enabled ? MotionMode::Geometry : MotionMode::Off;
+    BindTargets();
 }
 
 void D3D11Renderer::Impl::BindTargets() {

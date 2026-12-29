@@ -21,6 +21,8 @@ void Config(const fs::path& file) {
     std::ofstream(file) << R"({"language":"zh-CN"})";
     Check(LoadSettings(file).chinese, "Explicit Chinese preference");
     Settings s{.volume = 34, .chinese = true, .fullscreen = true, .quality = {8, 4, true}};
+    s.dlss = key::gx::DlssMode::Performance;
+    s.geometryMotion = true;
     s.controls.keys[4] = 'J';
     s.controls.pad[5] = RightTrigger;
     s.motion = {.tilt = TiltSource::Triggers,
@@ -45,6 +47,7 @@ void Config(const fs::path& file) {
     for (const auto* invalid : {R"({"volume":101})", R"({"volume":true})", R"({"language":"es"})",
                                 R"({"resolution_scale":7})", R"({"resolution_scale":2.5})", R"({"msaa_samples":2})",
                                 R"({"msaa_samples":8})", R"({"fxaa":1})", R"({"fsr1":1})",
+                                R"({"dlss_mode":"fast"})", R"({"dlss_mode":1})", R"({"geometry_motion":1})",
                                 R"({"gamepad":{"up":"none"},"keyboard":{"up":0}})", R"({"motion":{"sensitivity":9}})",
                                 R"({"keyboard":{"up":121}})", R"({"gamepad":{"a":"nonexistent"}})", "{"}) {
         std::ofstream(file) << invalid;
@@ -59,6 +62,67 @@ void Config(const fs::path& file) {
     SaveSettings(file, {});
 }
 
+void Reconstruction(const fs::path& file, HWND window) {
+    using namespace key::gx;
+    Settings saved{.fsr1=true,.quality={2,1,true}};
+    SaveSettings(file,saved);
+    Settings active = saved;
+    active.dlss = DlssMode::Dlaa; // Command-line overrides.
+    active.geometryMotion = true;
+    GamepadInput input;
+    Overlay menu(input,active,saved,file,false);
+    D3D11Renderer renderer(64,48,Adapter::Warp,{2,1,true});
+    renderer.AttachWindow(window,false);
+    renderer.Clear({0,0,0,1});
+    renderer.SetOverlay([&](auto* context, unsigned w, unsigned h) {
+        menu.Draw(context,w,h,renderer.Presentation());
+    });
+    const auto key = [&](unsigned code) {
+        menu.Message(window,WM_KEYDOWN,code,0);
+        menu.Message(window,WM_KEYUP,code,0);
+        menu.Tick();
+        renderer.SetFsr1(menu.Fsr1Enabled());
+        Check(!renderer.SetDlss(menu.Dlss(),menu.GeometryMotion()), "WARP enabled geometry");
+        renderer.Present();
+    };
+    key(VK_F10);
+    key(VK_LEFT);
+    key('S');
+    Check(LoadSettings(file).dlss == DlssMode::Off && !LoadSettings(file).geometryMotion,
+          "NVIDIA session override leaked to disk");
+    key('E');
+    for (int i = 0; i < 4; ++i) key(VK_DOWN);
+    key(VK_RIGHT);
+    Check(menu.Dlss() == DlssMode::Off, "DLAA wrap");
+    key(VK_DOWN);
+    key(VK_LEFT);
+    Check(menu.GeometryMotion(), "Geometry changed while NVIDIA off");
+    key(VK_UP);
+    for (auto mode : {DlssMode::Quality,DlssMode::Balanced,DlssMode::Performance}) {
+        key(VK_RIGHT);
+        const auto info = renderer.Presentation();
+        Check(menu.Dlss() == mode && active.dlss == DlssMode::Dlaa && info.status == DlssStatus::Unavailable &&
+              info.fsr1 && info.fxaa && !info.geometry, "Mode preview or fallback");
+    }
+    key(VK_DOWN);
+    key(VK_RETURN);
+    key('D');
+    Check(menu.Dlss() == DlssMode::Dlaa && menu.GeometryMotion(), "Discard NVIDIA preview");
+    key(VK_F10);
+    key('E');
+    for (int i = 0; i < 4; ++i) key(VK_DOWN);
+    key(VK_LEFT);
+    key(VK_LEFT);
+    key(VK_DOWN);
+    key(VK_RETURN);
+    key(VK_ESCAPE);
+    auto disk = LoadSettings(file);
+    Check(active.dlss == DlssMode::Balanced && disk.dlss == active.dlss && !disk.geometryMotion &&
+          !active.geometryMotion && disk.fsr1 && disk.quality.fxaa, "NVIDIA save or fallback preferences");
+    renderer.SetOverlay({});
+    SaveSettings(file,{});
+}
+
 void Menu(const fs::path& file, HWND window) {
     Settings active;
     active.motion.invertX = true; // Session override.
@@ -71,7 +135,7 @@ void Menu(const fs::path& file, HWND window) {
     int frames = 0;
     renderer.SetOverlay([&](auto* context, unsigned w, unsigned h) {
         Check(w == 960 && h == 540, "Unexpected overlay dimensions");
-        menu.Draw(context, w, h);
+        menu.Draw(context, w, h, renderer.Presentation());
         ++frames;
     });
     const auto frame = [&] {
@@ -211,6 +275,7 @@ int main() {
     try {
         Check(window, "OSD fixture");
         Config(file);
+        Reconstruction(file,window);
         Menu(file, window);
         PadMenu(file);
     } catch (const std::exception& e) {

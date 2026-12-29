@@ -41,7 +41,7 @@ void D3D11Renderer::Impl::Bind(const GxDrawState& state) {
         stages[3][0] == 0x0808EF && stages[4][0] == 0x08FFF0 && stages[5][0] == 0x08F80F &&
         state.images[0] && state.images[0] == state.images[1] && state.images[0] == state.images[2] &&
         state.images[0] == state.images[3];
-    auto& blend = blends[(b & 0xFFF) | (filter << 12)];
+    auto& blend = blends[(b & 0xFFF) | (filter << 12) | (bool(motionTarget) << 13)];
     if (!blend) {
         const D3D11_BLEND factors[]{D3D11_BLEND_ZERO,D3D11_BLEND_ONE,D3D11_BLEND_SRC_COLOR,
             D3D11_BLEND_INV_SRC_COLOR,D3D11_BLEND_SRC_ALPHA,D3D11_BLEND_INV_SRC_ALPHA,
@@ -87,7 +87,7 @@ void D3D11Renderer::Impl::Bind(const GxDrawState& state) {
         filters[i] = Sampler(state.modes[i]);
     }
     if (const auto& ind=state.indirect) {
-        context->PSSetShader(indirectShader.Get(),nullptr,0);
+        context->PSSetShader(current->indirect.Get(),nullptr,0);
         context->UpdateSubresource(indirectUniforms.Get(),0,nullptr,&ind->params,0,0);
         for (unsigned i=0; i<MaxIndirectStages; ++i) {
             if (!ind->images[i]) continue;
@@ -96,7 +96,7 @@ void D3D11Renderer::Impl::Bind(const GxDrawState& state) {
         }
     } else {
         const auto variant = !stages[1][3] ? 0 : !stages[2][3] ? 1 : 2;
-        context->PSSetShader(modulate[variant].Get(), nullptr, 0);
+        context->PSSetShader(current->modulate[variant].Get(), nullptr, 0);
     }
     context->PSSetShaderResources(0, TextureSlots, srvs);
     context->PSSetSamplers(0, TextureSlots, filters);
@@ -289,7 +289,7 @@ void D3D11Renderer::Submit(std::span<const uint8_t> packet, const VertexLayout& 
     }
     impl_->Flush();
     impl_->context->RSSetState(impl_->rasterizers[0].Get());
-    impl_->context->PSSetShader(impl_->pixel.Get(), nullptr, 0);
+    impl_->context->PSSetShader(impl_->current->pixel.Get(), nullptr, 0);
     impl_->context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
     impl_->context->OMSetDepthStencilState(nullptr, 0);
     impl_->Draw(vertices);

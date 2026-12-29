@@ -25,6 +25,21 @@ void EngineTrace::Mark(Scope scope) {
     changes.emplace_back(offset,scope);
 }
 
+void EngineTrace::SetGeometry(bool enabled) {
+    if (geometry == enabled) return;
+    geometry = enabled;
+    // Keep the observer alive until Run returns: a guest draw scope may
+    // still be unwinding at a frame boundary. Do not interrupt CSV capture.
+    if (out) return;
+    active = enabled ? this : nullptr;
+    changes.clear();
+    current = {};
+    previous.clear();
+    frame.clear();
+    batch = nullptr;
+    nextGroup = 1;
+}
+
 bool EngineTrace::Enter(const CpuContext& cpu, uint32_t target) {
     if (!(GraphicsFifo().Control() & 16)) return false;
     Key key{cpu.gpr[25],7,target,cpu.gpr[3]};

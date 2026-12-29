@@ -9,7 +9,14 @@ struct ID3D11DeviceContext;
 
 namespace key::gx {
 enum class Adapter { Hardware, Warp };
-enum class DlssMode { Off, Quality, Dlaa };
+enum class DlssMode { Off, Quality, Balanced, Performance, Dlaa };
+enum class DlssStatus { Off, Active, Unavailable, Paused, Failed, MotionDebug };
+struct PresentationInfo {
+    DlssStatus status{};
+    DlssMode mode{};
+    unsigned inputWidth{}, inputHeight{}, outputWidth{}, outputHeight{};
+    bool geometry{}, fxaa{}, fsr1{};
+};
 enum class MotionMode { Off, Geometry, Debug };
 // Current to previous UV, origin top left. Group 0 always means unknown.
 struct MotionVertex { float du{}, dv{}, group{}; };
@@ -40,7 +47,7 @@ struct GpuTexture;
 struct DrawProfile;
 struct RendererStats {
     uint64_t draws{}, uploads{}, uploadBytes{};
-    uint64_t dlssFrames{};
+    uint64_t dlssFrames{}, dlaaFrames{}; // DLAA is a subset of successful Streamline frames.
 };
 enum class CullMode : uint32_t { None, Back, Front, All };
 enum class TriangleTopology { List, Strip, Fan };
@@ -102,6 +109,9 @@ public:
     void SetMotionGroups(const MotionGroups& valid);
     std::vector<uint8_t> ReadMotionDebug();
     void AttachWindow(void* hwnd, bool vsync = true, DlssMode mode = DlssMode::Off);
+    // Change between frames. Returns whether the next GX draws need motion data.
+    bool SetDlss(DlssMode mode, bool geometry);
+    PresentationInfo Presentation() const;
     // Window output only. Can be changed between frames without rebuilding the EFB.
     void SetFsr1(bool enabled);
     // Draw over the finished image in the client-sized back buffer. The callback

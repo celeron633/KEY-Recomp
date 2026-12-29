@@ -73,9 +73,11 @@ DX11 各文件共用一个私有的 [D3D11Renderer::Impl](../../gx/src/dx11/rend
 - **游戏读回。** [计算着色器](../../gx/src/dx11/compute_shader.h)在每个原生像素覆盖的区域内逐通道求均值并取整，再执行原有的半尺寸过滤、分块或 YUYV 转换。这样同步和延迟回写的取整顺序一致。供后续绘制直接采样的全屏 RGBA8 纹理另存一份高分辨率快照，避免转场时丢失细节。
 - **窗口呈现。** [窗口输出](../../gx/src/dx11/present.cpp)直接使用合并后的高分辨率颜色。默认按客户区重采样，缩小时在一个输出像素覆盖的范围内分布多个双线性采样点。1 倍且未开启 FXAA、FSR 1、DLSS、DLAA 和菜单时直接复制到原生尺寸后缓冲，由 DXGI 拉伸。最后绘制 OSD。所有窗口处理均不进入游戏读回或纹理复制。
 - **AMD FSR 1。** [计算着色器](../../gx/src/dx11/fsr1_shader.h.in)使用 AMD 的 FP32 EASU 和 RCAS，首次启用时编译并缓存。4∶3 的 EFB 拉伸到宽屏时，两个方向的倍率可能不同。先逐轴用现有重采样将输入尺寸限制在输出的 50%～100%，按设置执行 FXAA，再用 EASU 完成剩余放大。已达到输出尺寸时跳过 EASU。最后用 RCAS 锐化，强度比最大值低一档（1.0 stop），边界采样钳制到最近像素。仅使用当前帧。上游版本、许可和本地适配见 [gx/NOTICE](../../gx/NOTICE)。
-- **DLSS 与 DLAA 实验。** [DX11 接入](../../gx/src/dx11/dlss.cpp)按需验证并加载应用目录下的 Streamline，检查当前适配器，并通过代理工厂创建交换链。DLSS Quality 采用 `eMaxQuality`，DLAA 采用 `eDLAA`，两者均查询 SDK 推荐的输入尺寸。DLAA 仅接受和客户区同宽同高的输入，尺寸不符时回退到常规呈现。Halton 序列在 DLAA 下循环 8 帧，Quality 下循环 18 帧。切换 DX11 上下文状态以隔离计算和 GX 绘制。窗口尺寸变化时重建资源。首次处理、调整尺寸或从小窗口恢复时重置历史。执行失败时同帧回到常规路径。
+- **DLSS 与 DLAA 实验。** [DX11 接入](../../gx/src/dx11/dlss.cpp)按需验证并加载应用目录下的 Streamline，检查当前适配器，并通过代理工厂创建交换链。质量、平衡、性能和 DLAA 分别使用 `eMaxQuality`、`eBalanced`、`eMaxPerformance` 和 `eDLAA`，均查询 SDK 推荐的输入尺寸。DLAA 仅接受和客户区同宽同高的输入，尺寸不符时回退到常规呈现。Halton 序列长度按输出与输入像素数之比乘 8 后取整。切换 DX11 上下文状态以隔离计算和 GX 绘制。窗口尺寸变化时重建资源。首次处理、切换模式或运动来源、调整尺寸或从小窗口恢复时重置历史。执行失败时同帧回到常规路径。
 
 GX 画面由多次绘制和复制组成，没有统一相机或跨帧物体标识。[输入着色器](../../gx/src/dx11/dlss_shader.h)将合并颜色与深度副本按同一 Halton 偏移采样，4x MSAA 深度取最近样本。用未偏移的亮度图按 8 × 8 块搜索上一帧位置，生成以输入像素为单位的运动矢量。搜索范围每轴最多 10 像素。此方法只能估算屏幕运动，采样偏移也仅作用于已渲染的图像。遮挡、透明层、重复纹理和转场可能引起误匹配。没有改动 EFB 投影、游戏读回或 XFB 快照。参考 NVIDIA 的 [DLSS 接入指南](https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/docs/ProgrammingGuideDLSS.md)和[手动接入指南](https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/docs/ProgrammingGuideManualHooking.md)。
+
+[图形页](../usage/settings.md#nvidia-dlss-与-dlaa)在显示复制之间应用预览。以关闭模式启动时不会载入 Streamline。首次在线启用时先检查支持情况，再为原窗口创建代理交换链。关闭后释放重建纹理并保留代理，避免反复创建交换链。几何运动开关只切换着色器、额外目标和顶点流，保留原 EFB。呈现器在绘制菜单前记录当帧实际模式和尺寸，未成功执行时按普通路径显示。
 
 ### 几何运动矢量
 

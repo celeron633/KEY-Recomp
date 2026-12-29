@@ -50,12 +50,19 @@ struct D3D11Renderer::Impl {
     ComPtr<ID3D11ComputeShader> visualize;
     dx11::Surface debugImage;
     void BindTargets();
+    void InitMotion();
+    void SwitchMotion(bool enabled);
     void BindMotionInputs();
     void ResetMotion();
     ID3D11Texture2D* Visualize(UINT w, UINT h);
-    ComPtr<ID3D11PixelShader> pixel;
-    std::array<ComPtr<ID3D11PixelShader>,3> modulate;
-    ComPtr<ID3D11PixelShader> indirectShader;
+    struct DrawShaders {
+        ComPtr<ID3D11VertexShader> vertex;
+        ComPtr<ID3D11InputLayout> layout;
+        ComPtr<ID3D11PixelShader> pixel, indirect;
+        std::array<ComPtr<ID3D11PixelShader>,3> modulate;
+    } shaders[2];
+    DrawShaders* current{};
+    void SelectShaders(bool motion);
     ComPtr<ID3D11Buffer> indirectUniforms;
     ComPtr<ID3D11Buffer> uniforms;
     std::array<ComPtr<ID3D11RasterizerState>,3> rasterizers;
@@ -99,6 +106,11 @@ struct D3D11Renderer::Impl {
     dx11::Surface resized, filtered, upscaled, sharpened;
     struct Dlss;
     std::shared_ptr<Dlss> dlss;
+    DlssMode requested = DlssMode::Off;
+    bool attempted{}, requestedGeometry{};
+    PresentationInfo presentation;
+    void CreateSwap(DlssMode mode);
+    void ChangeDlss(DlssMode mode, bool geometry);
     void InitDlss(IDXGIAdapter* adapter, ComPtr<IDXGIFactory>& factory, DlssMode mode);
     ID3D11Texture2D* EvaluateDlss(UINT w, UINT h);
     ComPtr<IDXGISwapChain> swap;

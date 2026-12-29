@@ -12,7 +12,7 @@ struct Window {
     ~Window();
     void Open(GamepadInput&, Settings&, const Settings&, const std::filesystem::path&, bool loadError);
     bool Pump();
-    void Frame(gx::D3D11Renderer&, AudioOutput&, const Settings&);
+    bool Frame(gx::D3D11Renderer&, AudioOutput&, const Settings&);
 
 private:
     WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};

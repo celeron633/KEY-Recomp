@@ -14,6 +14,7 @@ public:
     EngineTrace(const EngineTrace&) = delete;
     EngineTrace& operator=(const EngineTrace&) = delete;
     static EngineTrace* Active();
+    void SetGeometry(bool enabled);
     bool Enter(const CpuContext& cpu, uint32_t target);
     void Leave();
     void Draw(uint64_t offset, std::span<const uint8_t> packet, const gx::VertexLayout& vat);

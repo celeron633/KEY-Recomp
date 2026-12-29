@@ -55,6 +55,8 @@ Json Encode(const Settings& settings) {
               {"msaa_samples", settings.quality.samples},
               {"fxaa", settings.quality.fxaa},
               {"fsr1", settings.fsr1},
+              {"dlss_mode", DlssNames.at(size_t(settings.dlss))},
+              {"geometry_motion", settings.geometryMotion},
               {"stick_activation", c.stick},
               {"trigger_activation", c.trigger},
               {"motion",
@@ -90,6 +92,8 @@ Settings Decode(const Json& data) {
     Require(s.quality.Valid(), "resolution_scale or msaa_samples");
     s.quality.fxaa = data.value("fxaa", false);
     s.fsr1 = data.value("fsr1", false);
+    Source(data, "dlss_mode", s.dlss, DlssNames);
+    s.geometryMotion = data.value("geometry_motion", false);
 
     auto& c = s.controls;
     Number(data, "stick_activation", c.stick, 5, 95);

@@ -4,7 +4,13 @@
 
 namespace key::gx {
 static const char* ModeName(DlssMode mode) {
-    return mode == DlssMode::Dlaa ? "DLAA" : "DLSS SR Quality";
+    switch (mode) {
+    case DlssMode::Quality: return "DLSS SR Quality";
+    case DlssMode::Balanced: return "DLSS SR Balanced";
+    case DlssMode::Performance: return "DLSS SR Performance";
+    case DlssMode::Dlaa: return "DLAA";
+    default: return "Off";
+    }
 }
 }
 
@@ -53,7 +59,7 @@ struct Isolate {
 
 struct D3D11Renderer::Impl::Dlss {
     explicit Dlss(DlssMode mode) : mode(mode) {}
-    const DlssMode mode;
+    DlssMode mode;
     HMODULE module{};
     bool initialized{}, failed{}, reset = true;
     uint32_t frame{};
@@ -69,7 +75,7 @@ struct D3D11Renderer::Impl::Dlss {
 
     ComPtr<ID3D11DeviceContext1> ctx;
     ComPtr<ID3DDeviceContextState> state;
-    ComPtr<ID3D11ComputeShader> prepare;
+    ComPtr<ID3D11ComputeShader> prepare[2];
     ComPtr<ID3D11Buffer> constants;
     ComPtr<ID3D11Resource> zSource;
     ComPtr<ID3D11Texture2D> zCopy;
@@ -138,38 +144,49 @@ struct D3D11Renderer::Impl::Dlss {
         auto level = device->GetFeatureLevel();
         Check(device->CreateDeviceContextState(0, &level, 1, D3D11_SDK_VERSION, __uuidof(ID3D11Device),
                                                 nullptr, &state), "Create DLSS context state");
-        std::string shader;
-        if (gpu.motionTarget) shader = std::string("#define GEOMETRY_MOTION 1\n") + dx11::motionShader;
-        shader += dx11::dlssShader;
-        gpu.ComputeShader("Prepare", prepare, shader.c_str());
         D3D11_BUFFER_DESC cb{16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER};
         Check(device->CreateBuffer(&cb, nullptr, &constants), "Create DLSS constants");
-
-        // Copy D32 to a typeless resource without changing the original DSV.
-        gpu.depthView->GetResource(&zSource);
-        D3D11_TEXTURE2D_DESC z{};
-        gpu.target->GetDesc(&z);
-        z.Format = DXGI_FORMAT_R32_TYPELESS;
-        z.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        Check(device->CreateTexture2D(&z, nullptr, &zCopy), "Create DLSS depth copy");
-        D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
-        srv.Format = DXGI_FORMAT_R32_FLOAT;
-        srv.ViewDimension = z.SampleDesc.Count == 1 ? D3D11_SRV_DIMENSION_TEXTURE2D : D3D11_SRV_DIMENSION_TEXTURE2DMS;
-        srv.Texture2D.MipLevels = 1;
-        Check(device->CreateShaderResourceView(zCopy.Get(), &srv, &zView), "Create DLSS depth SRV");
 
         // Create the swap chain through the proxy so Present retires SL's frame tags.
         auto* upgrade = Load<PFun_slUpgradeInterface>("slUpgradeInterface");
         Require(upgrade(reinterpret_cast<void**>(factory.GetAddressOf())), "slUpgradeInterface");
     }
 
-    void Resize(Impl& gpu, UINT w, UINT h) {
+    void CreateDepth(Impl& gpu) {
+        // Copy D32 to a typeless resource without changing the original DSV.
+        gpu.depthView->GetResource(&zSource);
+        D3D11_TEXTURE2D_DESC z{};
+        gpu.target->GetDesc(&z);
+        z.Format = DXGI_FORMAT_R32_TYPELESS;
+        z.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        Check(gpu.device->CreateTexture2D(&z, nullptr, &zCopy), "Create DLSS depth copy");
+        D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+        srv.Format = DXGI_FORMAT_R32_FLOAT;
+        srv.ViewDimension = z.SampleDesc.Count == 1 ? D3D11_SRV_DIMENSION_TEXTURE2D : D3D11_SRV_DIMENSION_TEXTURE2DMS;
+        srv.Texture2D.MipLevels = 1;
+        Check(gpu.device->CreateShaderResourceView(zCopy.Get(), &srv, &zView), "Create DLSS depth SRV");
+    }
+
+    void Discard() {
         if (output.texture) {
             Require(release(sl::kFeatureDLSS, viewport), "slFreeResources");
             output = {};
         }
+        color = depth = motion = luma = history = {};
+        reset = true;
+    }
+
+    void Resize(Impl& gpu, UINT w, UINT h) {
+        Discard();
+        if (!zView) CreateDepth(gpu);
         sl::DLSSOptions options{};
-        options.mode = mode == DlssMode::Dlaa ? sl::DLSSMode::eDLAA : sl::DLSSMode::eMaxQuality;
+        switch (mode) {
+        case DlssMode::Quality: options.mode = sl::DLSSMode::eMaxQuality; break;
+        case DlssMode::Balanced: options.mode = sl::DLSSMode::eBalanced; break;
+        case DlssMode::Performance: options.mode = sl::DLSSMode::eMaxPerformance; break;
+        case DlssMode::Dlaa: options.mode = sl::DLSSMode::eDLAA; break;
+        default: throw std::logic_error("No reconstruction mode selected");
+        }
         options.outputWidth = w;
         options.outputHeight = h;
         options.colorBuffersHDR = sl::eFalse;
@@ -192,9 +209,16 @@ struct D3D11Renderer::Impl::Dlss {
 
     ID3D11Texture2D* Run(Impl& gpu, UINT w, UINT h) {
         Isolate isolated(ctx.Get(), state.Get());
+        auto& shader = prepare[bool(gpu.motionTarget)];
+        if (!shader) {
+            std::string source;
+            if (gpu.motionTarget) source = std::string("#define GEOMETRY_MOTION 1\n") + dx11::motionShader;
+            source += dx11::dlssShader;
+            gpu.ComputeShader("Prepare", shader, source.c_str());
+        }
         if (w != output.width || h != output.height) Resize(gpu, w, h);
-        // Eight jitter samples per output pixel area at the input resolution.
-        const unsigned phase = frame % (mode == DlssMode::Dlaa ? 8 : 18) + 1;
+        const auto phases = unsigned(8.0 * w * h / (double(color.width) * color.height) + .5);
+        const unsigned phase = frame % phases + 1;
         struct Params { float x, y; UINT samples, reset; };
         const Params params{Halton(phase, 2), Halton(phase, 3), gpu.quality.samples, reset};
         ctx->UpdateSubresource(constants.Get(), 0, nullptr, &params, 0, 0);
@@ -203,7 +227,7 @@ struct D3D11Renderer::Impl::Dlss {
         inputs[params.samples == 1 ? 1 : 2] = zView.Get();
         ID3D11UnorderedAccessView* outputs[]{color.output.Get(), depth.output.Get(), motion.output.Get(), luma.output.Get()};
         auto* sampler = gpu.Sampler(16);
-        ctx->CSSetShader(prepare.Get(), nullptr, 0);
+        ctx->CSSetShader(shader.Get(), nullptr, 0);
         ctx->CSSetSamplers(0, 1, &sampler);
         ctx->CSSetConstantBuffers(0, 1, constants.GetAddressOf());
         ctx->CSSetShaderResources(0, 4, inputs);
@@ -250,6 +274,8 @@ struct D3D11Renderer::Impl::Dlss {
         reset = false;
         ++frame;
         ++gpu.stats.dlssFrames;
+        if (mode == DlssMode::Dlaa) ++gpu.stats.dlaaFrames;
+        gpu.presentation = {DlssStatus::Active, mode, color.width, color.height, w, h, bool(gpu.motionTarget)};
         std::swap(luma, history);
         return output.texture.Get();
     }
@@ -268,10 +294,30 @@ void D3D11Renderer::Impl::InitDlss(IDXGIAdapter* adapter, ComPtr<IDXGIFactory>& 
     }
 }
 
+void D3D11Renderer::Impl::ChangeDlss(DlssMode mode, bool geometry) {
+    try {
+        if (mode != dlss->mode || dlss->failed) dlss->Discard();
+        dlss->mode = mode;
+        dlss->reset = true;
+        dlss->failed = false;
+        if (mode == DlssMode::Off) {
+            dlss->zCopy.Reset();
+            dlss->zView.Reset();
+            dlss->zSource.Reset();
+        }
+        SwitchMotion(geometry);
+    } catch (const std::exception& e) {
+        dlss->failed = true;
+        std::cerr << "[gx] Cannot change reconstruction mode: " << e.what() << '\n';
+    }
+}
+
 ID3D11Texture2D* D3D11Renderer::Impl::EvaluateDlss(UINT w, UINT h) {
+    presentation.status = DlssStatus::Failed;
     if (dlss->failed) return nullptr;
     if (w < 640 || h < 360 || IsIconic(window)) {
         dlss->reset = true;
+        presentation.status = DlssStatus::Paused;
         return nullptr;
     }
     try {
@@ -289,5 +335,6 @@ void D3D11Renderer::Impl::InitDlss(IDXGIAdapter*, ComPtr<IDXGIFactory>&, DlssMod
     std::cerr << "[gx] " << ModeName(mode) << " unavailable, build with GX_STREAMLINE_SDK. Using standard presentation.\n";
 }
 ID3D11Texture2D* D3D11Renderer::Impl::EvaluateDlss(UINT, UINT) { return nullptr; }
+void D3D11Renderer::Impl::ChangeDlss(DlssMode, bool) {}
 }
 #endif

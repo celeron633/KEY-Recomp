@@ -99,6 +99,8 @@ void Overlay::Save(bool close) {
                 throw std::runtime_error("Invalid or externally modified OSD configuration");
             auto data = draft;
             data.motion = Merge(saved.motion, active.motion, draft.motion);
+            if (draft.dlss == active.dlss) data.dlss = saved.dlss;
+            if (draft.geometryMotion == active.geometryMotion) data.geometryMotion = saved.geometryMotion;
             SaveSettings(file, data);
             saved = data;
             active = draft;
@@ -188,11 +190,20 @@ void Overlay::Change(int direction) {
         if (row == Fullscreen) {
             draft.fullscreen = !draft.fullscreen;
         } else if (row == Fsr1) {
-            draft.fsr1 = !draft.fsr1;
+            if (!NvidiaActive()) draft.fsr1 = !draft.fsr1;
+        } else if (row == Nvidia) {
+            constexpr int count = int(DlssNames.size());
+            if (presentation.status != gx::DlssStatus::MotionDebug)
+                draft.dlss = gx::DlssMode((int(draft.dlss) + step + count) % count);
+        } else if (row == Vectors) {
+            if (draft.dlss != gx::DlssMode::Off && presentation.status != gx::DlssStatus::MotionDebug)
+                draft.geometryMotion = !draft.geometryMotion;
         } else if (row == Resolution) {
             const auto& scales = gx::RenderQuality::scales;
             const auto i = int(std::ranges::find(scales, q.scale) - scales.begin());
             q.scale = scales[std::clamp(i + step, 0, int(scales.size()) - 1)];
+        } else if (NvidiaActive()) {
+            q.samples = q.samples == 4 ? 1 : 4; // Keep the user's FXAA preference for fallback.
         } else {
             const int mode = ((q.samples == 4 ? 2 : 0) + int(q.fxaa) + step + 4) % 4;
             q.samples = mode >= 2 ? 4 : 1;
@@ -423,7 +434,8 @@ void Overlay::Tick() {
     if (open && tab == Motion) Preview(pad, dt);
 }
 
-void Overlay::Draw(ID3D11DeviceContext* context, unsigned w, unsigned h) {
+void Overlay::Draw(ID3D11DeviceContext* context, unsigned w, unsigned h, gx::PresentationInfo info) {
+    presentation = info;
     if (!initialized) {
         ID3D11Device* device = nullptr;
         context->GetDevice(&device);

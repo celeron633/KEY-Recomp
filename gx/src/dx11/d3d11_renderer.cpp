@@ -76,24 +76,6 @@ D3D11Renderer::Impl::Impl(uint32_t w, uint32_t h, Adapter adapter, RenderQuality
         Check(device->CreateRasterizerState(&raster, &rasterizers[i]), "Create rasterizer");
     }
 
-    const bool motion = mode != MotionMode::Off;
-    const auto vs = Compile(dx11::drawShader, "VS","vs_5_0","8",false,motion);
-    const auto ps = Compile(dx11::drawShader, "PS","ps_5_0","8",false,motion);
-    ComPtr<ID3D11VertexShader> vertex;
-    Check(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &vertex), "Create VS");
-    Check(device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &pixel), "Create PS");
-    context->VSSetShader(vertex.Get(), nullptr, 0);
-    // Keep the direct variants small and avoid compiling on the first
-    // in-game draw that uses indirect texture coordinates.
-    constexpr const char* limits[]{"1","2","8"};
-    for (size_t i = 0; i < modulate.size(); ++i) {
-        const auto tex = Compile(dx11::drawShader, "Modulate", "ps_5_0", limits[i],false,motion);
-        Check(device->CreatePixelShader(tex->GetBufferPointer(), tex->GetBufferSize(), nullptr, &modulate[i]),
-              "Create textured PS");
-    }
-    const auto ind=Compile(dx11::drawShader, "Modulate","ps_5_0","8",true,motion);
-    Check(device->CreatePixelShader(ind->GetBufferPointer(),ind->GetBufferSize(),nullptr,&indirectShader),
-          "Create indirect PS");
     D3D11_BUFFER_DESC params{};
     params.ByteWidth = sizeof(TevParameters);
     params.Usage = D3D11_USAGE_DEFAULT;
@@ -103,19 +85,44 @@ D3D11Renderer::Impl::Impl(uint32_t w, uint32_t h, Adapter adapter, RenderQuality
     params.ByteWidth=sizeof(IndirectParameters);
     Check(device->CreateBuffer(&params, nullptr, &indirectUniforms), "Create indirect constants");
     context->PSSetConstantBuffers(1, 1, indirectUniforms.GetAddressOf());
-    D3D11_INPUT_ELEMENT_DESC fields[5 + MaxTevStages]{
-        {"POSITION",0,DXGI_FORMAT_R32G32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
-        {"COLOR",0,DXGI_FORMAT_R8G8B8A8_UNORM,0,8,D3D11_INPUT_PER_VERTEX_DATA,0},
-        {"COLOR",1,DXGI_FORMAT_R8G8B8A8_UNORM,0,offsetof(ScreenVertex,rgba1),D3D11_INPUT_PER_VERTEX_DATA,0},
-        {"DEPTH",0,DXGI_FORMAT_R32_FLOAT,0,12,D3D11_INPUT_PER_VERTEX_DATA,0}
-    };
-    for (unsigned i=0; i<MaxTevStages; ++i)
-        fields[i+4] = {"TEXCOORD",i,DXGI_FORMAT_R32G32B32_FLOAT,0,16+i*12,D3D11_INPUT_PER_VERTEX_DATA,0};
-    fields[4+MaxTevStages] = {"MOTION",0,DXGI_FORMAT_R32G32B32_FLOAT,1,0,D3D11_INPUT_PER_VERTEX_DATA,0};
-    ComPtr<ID3D11InputLayout> input;
-    Check(device->CreateInputLayout(fields, 4+MaxTevStages+motion, vs->GetBufferPointer(), vs->GetBufferSize(), &input), "Create input layout");
-    context->IASetInputLayout(input.Get());
+    SelectShaders(mode != MotionMode::Off);
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+}
+
+void D3D11Renderer::Impl::SelectShaders(bool motion) {
+    auto& cached = shaders[motion];
+    if (!cached.vertex) {
+        const auto vs = Compile(dx11::drawShader, "VS","vs_5_0","8",false,motion);
+        const auto ps = Compile(dx11::drawShader, "PS","ps_5_0","8",false,motion);
+        DrawShaders next;
+        Check(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &next.vertex), "Create VS");
+        Check(device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &next.pixel), "Create PS");
+        // Keep the direct variants small and avoid compiling on the first
+        // in-game draw that uses indirect texture coordinates.
+        constexpr const char* limits[]{"1","2","8"};
+        for (size_t i = 0; i < next.modulate.size(); ++i) {
+            const auto tex = Compile(dx11::drawShader, "Modulate", "ps_5_0", limits[i],false,motion);
+            Check(device->CreatePixelShader(tex->GetBufferPointer(), tex->GetBufferSize(), nullptr, &next.modulate[i]),
+                  "Create textured PS");
+        }
+        const auto ind=Compile(dx11::drawShader, "Modulate","ps_5_0","8",true,motion);
+        Check(device->CreatePixelShader(ind->GetBufferPointer(),ind->GetBufferSize(),nullptr,&next.indirect),
+              "Create indirect PS");
+        D3D11_INPUT_ELEMENT_DESC fields[5 + MaxTevStages]{
+            {"POSITION",0,DXGI_FORMAT_R32G32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
+            {"COLOR",0,DXGI_FORMAT_R8G8B8A8_UNORM,0,8,D3D11_INPUT_PER_VERTEX_DATA,0},
+            {"COLOR",1,DXGI_FORMAT_R8G8B8A8_UNORM,0,offsetof(ScreenVertex,rgba1),D3D11_INPUT_PER_VERTEX_DATA,0},
+            {"DEPTH",0,DXGI_FORMAT_R32_FLOAT,0,12,D3D11_INPUT_PER_VERTEX_DATA,0}
+        };
+        for (unsigned i=0; i<MaxTevStages; ++i)
+            fields[i+4] = {"TEXCOORD",i,DXGI_FORMAT_R32G32B32_FLOAT,0,16+i*12,D3D11_INPUT_PER_VERTEX_DATA,0};
+        fields[4+MaxTevStages] = {"MOTION",0,DXGI_FORMAT_R32G32B32_FLOAT,1,0,D3D11_INPUT_PER_VERTEX_DATA,0};
+        Check(device->CreateInputLayout(fields, 4+MaxTevStages+motion, vs->GetBufferPointer(), vs->GetBufferSize(), &next.layout), "Create input layout");
+        cached = std::move(next);
+    }
+    current = &cached;
+    context->VSSetShader(current->vertex.Get(),nullptr,0);
+    context->IASetInputLayout(current->layout.Get());
 }
 
 D3D11Renderer::D3D11Renderer(uint32_t width, uint32_t height, Adapter adapter, RenderQuality quality, MotionMode motion)

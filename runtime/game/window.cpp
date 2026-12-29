@@ -91,13 +91,13 @@ bool Window::Pump() {
     return true;
 }
 
-void Window::Frame(gx::D3D11Renderer& renderer, AudioOutput& audio, const Settings& active) {
+bool Window::Frame(gx::D3D11Renderer& renderer, AudioOutput& audio, const Settings& active) {
     menu->Tick();
     renderer.SetFsr1(menu->Fsr1Enabled());
     if (visible != menu->Visible()) {
         visible = menu->Visible();
         if (visible)
-            renderer.SetOverlay([this](auto... args) { menu->Draw(args...); });
+            renderer.SetOverlay([this,&renderer](auto... args) { menu->Draw(args...,renderer.Presentation()); });
         else
             renderer.SetOverlay({});
     }
@@ -107,5 +107,6 @@ void Window::Frame(gx::D3D11Renderer& renderer, AudioOutput& audio, const Settin
     }
     escapeExits = std::ranges::find(active.controls.keys, VK_ESCAPE) == active.controls.keys.end();
     Fullscreen(active.fullscreen);
+    return renderer.SetDlss(menu->Dlss(),menu->GeometryMotion());
 }
 }

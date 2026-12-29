@@ -18,7 +18,11 @@ struct Label {
 };
 constexpr Label Tabs[]{{"Basic", "基本"}, {"Graphics", "图形"}, {"Controls", "按键"}, {"Motion", "体感"}};
 constexpr Label GraphicsText[]{{"Fullscreen", "全屏"}, {"Internal resolution", "内部分辨率"},
-                               {"Anti-aliasing", "抗锯齿"}, {"AMD FSR 1", "AMD FSR 1"}};
+                               {"Anti-aliasing", "抗锯齿"}, {"AMD FSR 1", "AMD FSR 1"},
+                               {"NVIDIA DLSS", "NVIDIA DLSS"}, {"Geometry motion", "几何运动矢量"}};
+constexpr Label NvidiaModes[]{{"Off", "关闭"}, {"Quality", "质量"}, {"Balanced", "平衡"},
+                              {"Performance", "性能"}, {"DLAA", "DLAA"}};
+static_assert(std::size(NvidiaModes) == DlssNames.size());
 constexpr Label ActionsText[]{{"Move up", "向上"},
                               {"Move down", "向下"},
                               {"Move left", "向左"},
@@ -223,8 +227,12 @@ void Overlay::Rows() {
     const auto graphicsValue = [&](int i) -> std::string {
         const auto& q = draft.quality;
         if (i == Fullscreen) return on(draft.fullscreen);
-        if (i == Fsr1) return on(draft.fsr1);
+        if (i == Fsr1) return NvidiaActive() ? T("Suspended", "暂停使用") : on(draft.fsr1);
+        if (i == Nvidia) return label(NvidiaModes[int(draft.dlss)]);
+        if (i == Vectors) return draft.dlss == gx::DlssMode::Off ? T("Requires DLSS or DLAA", "需开启 DLSS 或 DLAA")
+                                                               : on(draft.geometryMotion);
         if (i == Resolution) return std::format("{}x  ({} x {})", q.scale, 640 * q.scale, 480 * q.scale);
+        if (NvidiaActive()) return q.samples == 4 ? "4x MSAA" : on(false);
         if (q.samples == 4) return q.fxaa ? "4x MSAA + FXAA" : "4x MSAA";
         return q.fxaa ? "FXAA" : on(false);
     };
@@ -257,6 +265,9 @@ void Overlay::Rows() {
         const bool volume = tab == Basic && !i;
         const bool slider = volume || (tab == Bindings && !binding);
         const bool action = tab == Motion && i >= Calibrate;
+        const bool locked = tab == Graphics && ((i == Fsr1 && NvidiaActive()) ||
+            (i == Vectors && draft.dlss == gx::DlssMode::Off) ||
+            ((i == Nvidia || i == Vectors) && presentation.status == gx::DlssStatus::MotionDebug));
         const auto title = tab == Basic          ? (i ? T("OSD Language", "菜单语言") : T("Master volume", "主音量"))
                            : tab == Graphics     ? label(GraphicsText[i])
                            : tab == Motion       ? label(MotionText[i])
@@ -265,7 +276,7 @@ void Overlay::Rows() {
                                                  : T("Trigger activation", "扳机触发阈值");
         ImGui::PushID(i);
         const ImVec2 pos = ImGui::GetCursorScreenPos();
-        const float h = 48 * u, name = width * (binding ? .37f : .46f);
+        const float h = (tab == Graphics ? 45 : 48) * u, name = width * (binding ? .37f : .46f);
         auto* draw = ImGui::GetWindowDrawList();
         draw->AddRectFilled(pos, {pos.x + width, pos.y + h}, row == i ? Selected : Cell, 6 * u);
         if (row == i) draw->AddRectFilled(pos, {pos.x + 4 * u, pos.y + h}, Accent, 3 * u);
@@ -289,6 +300,10 @@ void Overlay::Rows() {
                                     : tab == Basic    ? (draft.chinese && cjk ? "简体中文" : "English")
                                     : tab == Graphics ? graphicsValue(i)
                                                       : motionValue(i);
+                if (locked) {
+                    TextBox(at, {cell - 7*u,h - 12*u}, value.c_str(), Muted, 17*u, true);
+                    continue;
+                }
                 if (!binding && !action) value = "<   " + value + "   >";
                 if (Button(j ? "key" : "value", value.c_str(), at, {cell - 7 * u, h - 12 * u},
                            row == i && (!binding || column == j))) {
@@ -382,11 +397,65 @@ void Overlay::Help() {
         if (ImGui::Button(T("Reset controls  [R]", "重置按键  [R]"))) Reset();
         return;
     }
-    heading(T("SETTINGS", "设置说明"));
     if (tab == Graphics) {
+        const auto& info = presentation;
+        using S = gx::DlssStatus;
+        const bool live = info.status == S::Active;
+        const bool fallback = info.status == S::Unavailable || info.status == S::Failed || info.status == S::Paused;
+        const auto mode = NvidiaModes[int(info.mode)];
+        const std::string title = live ? (info.mode == gx::DlssMode::Dlaa ? "DLAA" :
+                                          std::format("DLSS  {}", T(mode.en,mode.zh)))
+            : info.status == S::MotionDebug ? T("Motion debug", "运动调试")
+            : info.fsr1 ? "AMD FSR 1" : T("Standard", "常规显示");
+        const auto pos = ImGui::GetCursorScreenPos();
+        const float u = unit, w = ImGui::GetContentRegionAvail().x;
+        const auto tint = fallback ? Warning : live ? IM_COL32(132,223,186,255) : Accent;
+        auto* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(pos,{pos.x+w,pos.y+100*u}, Cell, 8*u);
+        draw->AddCircleFilled({pos.x+13*u,pos.y+17*u},3.5f*u,tint);
+        TextBox({pos.x+23*u,pos.y+3*u},{w*.43f,28*u},T("LIVE OUTPUT","当前输出"),tint,14*u);
+        TextBox({pos.x+w*.47f,pos.y+3*u},{w*.53f,28*u},title.c_str(),Ink,16*u,true);
+        draw->AddLine({pos.x+10*u,pos.y+33*u},{pos.x+w-10*u,pos.y+33*u},Edge);
+        const auto size = [&](float x, const char* name, unsigned width, unsigned height) {
+            TextBox({x,pos.y+36*u},{w*.46f,22*u},name,Muted,14*u,true);
+            const auto value = std::format("{} x {}",width,height);
+            TextBox({x,pos.y+56*u},{w*.46f,35*u},value.c_str(),Ink,19*u,true);
+        };
+        size(pos.x,T("Input","输入"),info.inputWidth,info.inputHeight);
+        size(pos.x+w*.54f,T("Output","输出"),info.outputWidth,info.outputHeight);
+        const float x = pos.x+w*.5f, y = pos.y+74*u;
+        draw->AddLine({x-9*u,y},{x+5*u,y},tint,2*u);
+        draw->AddTriangleFilled({x+9*u,y},{x+2*u,y-5*u},{x+2*u,y+5*u},tint);
+        ImGui::Dummy({w,100*u});
+        if (fallback) {
+            ImGui::PushStyleColor(ImGuiCol_Text, Warning);
+            if (info.status == S::Paused)
+                text(T("NVIDIA paused. Use a window of at least 640 x 360.", "NVIDIA 已暂停。请将窗口调至至少 640 x 360。"));
+            else if (info.status == S::Unavailable)
+                text(T("NVIDIA unavailable. Check the GPU, driver and Streamline files.",
+                       "NVIDIA 不可用，已回退。请检查显卡、驱动和 Streamline 文件。"));
+            else text(T("NVIDIA processing failed. See the log for details.", "NVIDIA 处理失败，已回退。详情见日志。"));
+            ImGui::PopStyleColor();
+        } else if (live) {
+            text(info.geometry ? T("Geometry + image matching", "几何运动矢量与图像匹配")
+                               : T("Image matching only", "仅使用图像匹配"));
+        }
+        ImGui::Spacing();
+        heading(T(GraphicsText[row].en,GraphicsText[row].zh));
         if (row == Fullscreen)
             text(T("Use borderless fullscreen on this monitor. Save to switch immediately.",
                    "在当前显示器上使用无边框全屏。保存后立即切换。"));
+        else if ((row == Nvidia || row == Vectors) && info.status == S::MotionDebug)
+            text(T("Restart without --motion-debug to use NVIDIA modes.", "去掉 --motion-debug 并重启后可使用 NVIDIA 模式。"));
+        else if (row == Nvidia)
+            text(T("Quality, Balanced and Performance progressively reduce input resolution. DLAA uses output resolution. Preview changes live.",
+                   "质量、平衡、性能逐档降低输入分辨率。DLAA 使用输出分辨率。切换后即时预览。"));
+        else if (row == Vectors)
+            text(T("With DLSS or DLAA, use motion from tracked objects. Other pixels use image matching. This uses more GPU memory.",
+                   "开启 DLSS 或 DLAA 后可使用跟踪对象的运动矢量，其余像素用图像匹配。会增加显存开销。"));
+        else if ((row == Fsr1 || row == AntiAliasing) && live)
+            text(T("DLSS and DLAA suspend FSR 1 and FXAA. Turn NVIDIA off to restore them. MSAA changes require a restart.",
+                   "DLSS 和 DLAA 会暂停 FSR 1 与 FXAA，关闭 NVIDIA 后自动恢复。调整 MSAA 需要重启。"));
         else if (row == Fsr1)
             text(T("Preview AMD FSR 1 upscaling and sharpening. At equal or smaller output sizes, only sharpening is applied.",
                    "实时预览 AMD FSR 1 放大和锐化效果。等大或缩小显示时仅使用 FSR 锐化。"));
@@ -396,7 +465,14 @@ void Overlay::Help() {
         else
             text(T("FXAA smooths the final image and may soften fine detail. 4x MSAA smooths polygon edges and uses more GPU memory. You can combine both.",
                    "FXAA 平滑最终画面，细节可能变柔和。4x MSAA 平滑多边形边缘，显存占用更高。两者可同时开启。"));
-    } else if (!row)
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+        text(T("Esc saves and closes. D discards the preview.", "Esc 保存并关闭，D 放弃预览。"));
+        return;
+    }
+    heading(T("SETTINGS", "设置说明"));
+    if (!row)
         text(T("Adjust master volume from 0 to 100%. Use left and right for 1% steps. Set to 0% to mute.",
                "左右键每次调整 1% 音量，也可拖动滑块。设为 0% 时静音。"));
     else
@@ -407,9 +483,6 @@ void Overlay::Help() {
     ImGui::Spacing();
     text(T("Insert / F10 or Back + Start opens this menu. Use Q / E or LB / RB to switch tabs.",
            "Insert / F10 或手柄 Back + Start 打开菜单。Q / E 或 LB / RB 切换页面。"));
-    if (tab == Graphics)
-        text(T("Resolution and anti-aliasing take effect on the next launch.",
-               "内部分辨率和抗锯齿在下次启动游戏时生效。"));
     text(T("Esc saves and closes. Discard cancels unsaved edits.",
            "Esc 保存并关闭，放弃更改可撤销未保存的修改。"));
 }
