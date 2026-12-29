@@ -50,6 +50,39 @@ unsigned Partial(const Pixels& red) {
     return count;
 }
 
+void Dlss(HWND window, Adapter adapter, unsigned samples) {
+    D3D11Renderer renderer(640,480,adapter,{2,samples,false});
+    renderer.AttachWindow(window, false, true);
+    Pixels red;
+    renderer.SetOverlay([&](auto* ctx, unsigned w, unsigned h) { red = ReadRed(ctx, w, h); });
+    GxDrawState state{};
+    state.blend = 0x18;
+    state.depth = 0x13;
+    state.tev.stages[0] = {0x8FFFA,0x8FFD0,0,1};
+    const std::array<uint8_t,4> white{255,255,255,255};
+    unsigned frames = 0;
+    for (auto [w,h] : {std::pair{960,540}, {1920,1080}, {400,300}, {1281,721}}) {
+        SetWindowPos(window, nullptr, 0, 0, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        unsigned firstEdge = 0;
+        for (int i = 0; i < 4; ++i) {
+            renderer.Clear({0,0,0,1});
+            const ScreenVertex triangle[]{{-1,1,white}, {1-.01f*i,1,white}, {-1,-1,white}};
+            renderer.DrawTriangles(triangle, state);
+            auto native = renderer.ReadRgba8();
+            renderer.Present();
+            if (adapter == Adapter::Hardware && w >= 640) ++frames;
+            Check(renderer.Stats().dlssFrames == frames, "Unexpected DLSS activation or fallback");
+            Check(red.size() == w*h && red[(h/4)*w+w/4] > 220 && red[(3*h/4)*w+3*w/4] < 35,
+                  "DLSS output extent or triangle");
+            const auto row = red.begin() + (h/2)*w;
+            const auto edge = std::count_if(row, row+w, [](uint8_t r) { return r > 127; });
+            if (!i) firstEdge = edge;
+            if (i == 3) Check(edge < firstEdge, "Stale frame after moving triangle");
+            Check(native == renderer.ReadRgba8(), "DLSS changed EFB");
+        }
+    }
+}
+
 Pixels Triangle(HWND window, Adapter adapter, RenderQuality quality) {
     constexpr unsigned size = 32;
     D3D11Renderer renderer(size, size, adapter, quality);
@@ -127,12 +160,15 @@ Pixels Triangle(HWND window, Adapter adapter, RenderQuality quality) {
 }
 
 int main(int argc, char** argv) {
-    if (argc > 2 || (argc == 2 && std::string_view(argv[1]) != "--hardware")) return 2;
+    const bool dlss = argc == 2 && std::string_view(argv[1]) == "--dlss";
+    if (argc > 2 || (argc == 2 && !dlss && std::string_view(argv[1]) != "--hardware")) return 2;
     const auto adapter = argc == 2 ? Adapter::Hardware : Adapter::Warp;
     const auto window = CreateWindowW(L"STATIC", L"Quality", WS_POPUP, 0, 0, 32, 32, nullptr, nullptr, nullptr, nullptr);
     if (!window) return 1;
     int result = 0;
     try {
+        if (dlss || adapter == Adapter::Warp) Dlss(window, adapter, 1);
+        if (dlss) Dlss(window, adapter, 4);
         const auto base = Triangle(window, adapter, {});
         Check(base == Triangle(window, adapter, {1,1,true}), "FXAA changed guest pixels");
         Check(base != Triangle(window, adapter, {1,4,false}), "MSAA did not affect coverage");

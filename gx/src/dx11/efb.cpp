@@ -7,7 +7,7 @@ namespace key::gx {
 using dx11::Check;
 using dx11::Surface;
 
-Surface D3D11Renderer::Impl::CreateSurface(UINT w, UINT h) {
+Surface D3D11Renderer::Impl::CreateSurface(UINT w, UINT h, DXGI_FORMAT format) {
     Surface image;
     image.width = w;
     image.height = h;
@@ -15,7 +15,7 @@ Surface D3D11Renderer::Impl::CreateSurface(UINT w, UINT h) {
     desc.Width = w;
     desc.Height = h;
     desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
-    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.Format = format;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
     Check(device->CreateTexture2D(&desc, nullptr, &image.texture), "Create copy texture");
     Check(device->CreateShaderResourceView(image.texture.Get(), nullptr, &image.view), "Bind copy texture");

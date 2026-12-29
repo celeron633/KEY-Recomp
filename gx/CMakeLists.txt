@@ -17,11 +17,22 @@ add_library(gx STATIC
     src/dx11/d3d11_renderer.cpp
     src/dx11/pipeline.cpp
     src/dx11/efb.cpp
+    src/dx11/dlss.cpp
     src/dx11/present.cpp)
 target_link_libraries(gx PRIVATE d3d11 dxgi d3dcompiler)
 target_compile_definitions(gx PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_features(gx PUBLIC cxx_std_20)
 target_include_directories(gx PUBLIC include)
+
+set(GX_STREAMLINE_SDK "" CACHE PATH "Optional NVIDIA Streamline 2.14.16 SDK for DLSS SR")
+if(GX_STREAMLINE_SDK)
+    set_source_files_properties(src/dx11/dlss.cpp PROPERTIES
+        COMPILE_DEFINITIONS "GX_STREAMLINE;_WIN32_WINNT=0x0A00")
+    target_include_directories(gx SYSTEM PRIVATE "${GX_STREAMLINE_SDK}/include")
+    foreach(file IN ITEMS sl.interposer.dll sl.common.dll sl.dlss.dll nvngx_dlss.dll nvngx_dlss.license.txt)
+        configure_file("${GX_STREAMLINE_SDK}/bin/x64/${file}" "${CMAKE_BINARY_DIR}/dlss/${file}" COPYONLY)
+    endforeach()
+endif()
 
 # Embed the upstream HLSL so standalone builds and the game need no shader files at runtime.
 set(fsr1_dir "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/fsr1")

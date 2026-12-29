@@ -6,7 +6,7 @@
 namespace key::gx {
 using dx11::Check;
 
-void D3D11Renderer::AttachWindow(void* hwnd, bool vsync) {
+void D3D11Renderer::AttachWindow(void* hwnd, bool vsync, bool dlss) {
     impl_->ComputeShader("Resample", impl_->resample);
     if (impl_->quality.fxaa) impl_->ComputeShader("Fxaa", impl_->fxaa);
     auto* linearClamp = impl_->Sampler(16);
@@ -17,6 +17,7 @@ void D3D11Renderer::AttachWindow(void* hwnd, bool vsync) {
     Check(impl_->device.As(&device), "Query DXGI device");
     Check(device->GetAdapter(&adapter), "Query DXGI adapter");
     Check(adapter->GetParent(IID_PPV_ARGS(&factory)), "Query DXGI factory");
+    if (dlss) impl_->InitDlss(adapter.Get(), factory);
     DXGI_SWAP_CHAIN_DESC desc{};
     desc.BufferDesc.Width = impl_->width;
     desc.BufferDesc.Height = impl_->height;
@@ -50,7 +51,7 @@ void D3D11Renderer::Present() {
     auto& gpu = *impl_;
     gpu.Resolve();
     UINT w = gpu.width, h = gpu.height;
-    if (gpu.overlay || gpu.quality.scale > 1 || gpu.quality.fxaa || gpu.fsr1) {
+    if (gpu.overlay || gpu.quality.scale > 1 || gpu.quality.fxaa || gpu.fsr1 || gpu.dlss) {
         RECT rect{};
         if (GetClientRect(gpu.window, &rect) && rect.right > 0 && rect.bottom > 0) {
             w = rect.right;
@@ -64,24 +65,27 @@ void D3D11Renderer::Present() {
     }
     ComPtr<ID3D11Texture2D> back;
     Check(gpu.swap->GetBuffer(0, IID_PPV_ARGS(&back)), "Acquire back buffer");
-    auto* pixels = gpu.resolved.Get();
-    auto* input = gpu.source.Get();
-    const auto pass = [&](ID3D11ComputeShader* shader, dx11::Surface& dest, UINT width, UINT height) {
-        if (dest.width != width || dest.height != height) dest = gpu.CreateSurface(width, height);
-        gpu.Dispatch(shader, input, dest);
-        pixels = dest.texture.Get();
-        input = dest.view.Get();
-    };
-    const UINT sw = gpu.width * gpu.quality.scale, sh = gpu.height * gpu.quality.scale;
-    // The 4:3 EFB can shrink on one axis and grow on the other. Keep EASU
-    // within 1x..2x on each axis, and anti-alias before upscaling.
-    const UINT iw = gpu.fsr1 ? std::clamp(sw, (w + 1) / 2, w) : w;
-    const UINT ih = gpu.fsr1 ? std::clamp(sh, (h + 1) / 2, h) : h;
-    if (iw != sw || ih != sh) pass(gpu.resample.Get(), gpu.resized, iw, ih);
-    if (gpu.quality.fxaa) pass(gpu.fxaa.Get(), gpu.filtered, iw, ih);
-    if (gpu.fsr1) {
-        if (iw != w || ih != h) pass(gpu.easu.Get(), gpu.upscaled, w, h);
-        pass(gpu.rcas.Get(), gpu.sharpened, w, h);
+    auto* pixels = gpu.dlss ? gpu.EvaluateDlss(w, h) : nullptr;
+    if (!pixels) {
+        pixels = gpu.resolved.Get();
+        auto* input = gpu.source.Get();
+        const auto pass = [&](ID3D11ComputeShader* shader, dx11::Surface& dest, UINT width, UINT height) {
+            if (dest.width != width || dest.height != height) dest = gpu.CreateSurface(width, height);
+            gpu.Dispatch(shader, input, dest);
+            pixels = dest.texture.Get();
+            input = dest.view.Get();
+        };
+        const UINT sw = gpu.width * gpu.quality.scale, sh = gpu.height * gpu.quality.scale;
+        // The 4:3 EFB can shrink on one axis and grow on the other. Keep EASU
+        // within 1x..2x on each axis, and anti-alias before upscaling.
+        const UINT iw = gpu.fsr1 ? std::clamp(sw, (w + 1) / 2, w) : w;
+        const UINT ih = gpu.fsr1 ? std::clamp(sh, (h + 1) / 2, h) : h;
+        if (iw != sw || ih != sh) pass(gpu.resample.Get(), gpu.resized, iw, ih);
+        if (gpu.quality.fxaa) pass(gpu.fxaa.Get(), gpu.filtered, iw, ih);
+        if (gpu.fsr1) {
+            if (iw != w || ih != h) pass(gpu.easu.Get(), gpu.upscaled, w, h);
+            pass(gpu.rcas.Get(), gpu.sharpened, w, h);
+        }
     }
     gpu.context->CopyResource(back.Get(), pixels);
     if (gpu.overlay) {

@@ -35,6 +35,7 @@ struct GpuTexture;
 struct DrawProfile;
 struct RendererStats {
     uint64_t draws{}, uploads{}, uploadBytes{};
+    uint64_t dlssFrames{};
 };
 enum class CullMode : uint32_t { None, Back, Front, All };
 enum class TriangleTopology { List, Strip, Fan };
@@ -90,7 +91,7 @@ public:
     std::shared_ptr<GpuTexture> Upload(uint32_t width, uint32_t height, std::span<const uint8_t> rgba);
     void DrawTriangles(std::span<const ScreenVertex> vertices, const GxDrawState& state,
                        TriangleTopology topology = TriangleTopology::List);
-    void AttachWindow(void* hwnd, bool vsync = true);
+    void AttachWindow(void* hwnd, bool vsync = true, bool dlss = false);
     // Window output only. Can be changed between frames without rebuilding the EFB.
     void SetFsr1(bool enabled);
     // Draw over the finished image in the client-sized back buffer. The callback

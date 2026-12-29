@@ -74,7 +74,7 @@ struct D3D11Renderer::Impl {
     std::vector<std::shared_ptr<GpuTexture>> snapshots;
 
     void InitEfb();
-    dx11::Surface CreateSurface(UINT w, UINT h);
+    dx11::Surface CreateSurface(UINT w, UINT h, DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM);
     std::shared_ptr<GpuTexture> AcquireSnapshot(UINT w, UINT h, bool scaled);
     void Resolve();
     void Dispatch(ID3D11ComputeShader* shader, ID3D11ShaderResourceView* input, const dx11::Surface& dest,
@@ -85,6 +85,10 @@ struct D3D11Renderer::Impl {
     bool fsr1 = false;
     ComPtr<ID3D11ComputeShader> resample, fxaa, easu, rcas;
     dx11::Surface resized, filtered, upscaled, sharpened;
+    struct Dlss;
+    std::shared_ptr<Dlss> dlss;
+    void InitDlss(IDXGIAdapter* adapter, ComPtr<IDXGIFactory>& factory);
+    ID3D11Texture2D* EvaluateDlss(UINT w, UINT h);
     ComPtr<IDXGISwapChain> swap;
     HWND window{};
     Overlay overlay;

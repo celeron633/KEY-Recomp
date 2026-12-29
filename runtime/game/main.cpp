@@ -144,6 +144,7 @@ struct Options {
     bool loadError{};
     unsigned frames = 0;
     bool mute = false;
+    bool dlss = false;
     bool gxAudit = false;
     bool gxProbe = false;
     bool testProfile = false, frameLog = false, vsync = true, syncCopies = false, gxProfile = false;
@@ -369,11 +370,12 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     if (!limit) {
         gamepad.Open();
         window.Open(gamepad, active, options.disk, options.config, options.loadError);
-        renderer.AttachWindow(window.hwnd, options.vsync);
+        renderer.AttachWindow(window.hwnd, options.vsync, options.dlss);
         renderer.SetFsr1(active.fsr1);
         const auto& q = active.quality;
-        std::cout << std::format("[key] DX11 EFB={}x{} samples={} FXAA={} FSR1={}\n",
-                                 renderer.Width() * q.scale, renderer.Height() * q.scale, q.samples, q.fxaa, active.fsr1);
+        std::cout << std::format("[key] DX11 EFB={}x{} samples={} FXAA={} FSR1={} DLSS requested={}\n",
+                                 renderer.Width() * q.scale, renderer.Height() * q.scale, q.samples, q.fxaa,
+                                 active.fsr1, options.dlss);
         if (!options.mute) audio.Open();
         audio.Volume(active.volume);
     }
@@ -486,6 +488,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
         InvokeIndirectCpu(cpu.pc, &cpu);
         throw std::runtime_error("Unexpected return from __start");
     } catch (const Stop&) {
+        if (options.dlss) std::cout << "[key] DLSS frames=" << renderer.Stats().dlssFrames << '\n';
         std::cout << std::format("[key] XFB copies={} texture copies={} draws={} vertices={} disc reads={} bytes={}\n",
             frames, textureCopies, cp.Stats().draws, cp.Stats().vertices, Ios().Disc()->ReadCount(), Ios().Disc()->BytesRead());
     } catch (const std::exception&) {
@@ -532,6 +535,7 @@ int main(int argc, char** argv) {
         if (arg == "--invert-y") { motion.invertY = true; continue; }
         if (i + 1 < argc && MotionOption(motion, arg, argv[i+1])) { ++i; continue; }
         if (arg == "--mute") { options.mute = true; continue; }
+        if (arg == "--dlss") { options.dlss = true; continue; }
         if (arg == "--test-profile") { options.testProfile = true; continue; }
         if (arg == "--no-vsync") { options.vsync = false; continue; }
         if (arg == "--sync-copies") { options.syncCopies = true; continue; }
@@ -556,10 +560,14 @@ int main(int argc, char** argv) {
         }
         std::cerr << "Usage: key_recomp --stage list\n"
                      "  key_recomp [--stage 0..42 [--stage-pos X Y]] [--test-profile] [--frames count [--gx-probe]]\n"
-                     "  [--mute] [--no-vsync] [--frame-log] [--gx-profile] [--gx-audit] [--sync-copies]\n"
+                     "  [--mute] [--no-vsync] [--dlss] [--frame-log] [--gx-profile] [--gx-audit] [--sync-copies]\n"
                      "  [--tilt auto|sensor|triggers|right_stick_y|right_stick_x|shoulders|keyboard|disabled]\n"
                      "  [--cursor auto|mouse|gyro|right_stick|disabled] [--invert-tilt] [--invert-x] [--invert-y]\n"
                      "  [--tilt-gain 0.25..3] [--cursor-speed 0.1..5] [--stick-deadzone 0..0.9] [--gyro-deadzone 0..0.1]\n";
+        return 2;
+    }
+    if (options.dlss && options.frames) {
+        std::cerr << "--dlss requires window presentation and cannot be combined with --frames\n";
         return 2;
     }
     if ((start && !stageId) || (options.gxProbe && !options.frames)) {
