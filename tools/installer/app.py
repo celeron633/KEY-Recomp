@@ -12,7 +12,7 @@ import traceback
 
 from PyQt6.QtCore import QThread, pyqtSignal
 from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from PyQt6.QtWidgets import QApplication, QFileDialog
 
 import pipeline
 from build_task import BuildTask, Stopped, error_message
@@ -89,8 +89,7 @@ class Window(SetupView):
         self.browse_image.clicked.connect(self.choose_image)
         self.browse_folder.clicked.connect(self.choose_folder)
         self.open.clicked.connect(self.open_folder)
-        self.action.clicked.connect(self.start)
-        self.stop.clicked.connect(self.stop_install)
+        self.action.clicked.connect(self.handle_action)
         self.clean.clicked.connect(self.clean_build_files)
 
     def clean_build_files(self):
@@ -102,11 +101,9 @@ class Window(SetupView):
             if message == msg.NO_BUILD_FILES:
                 self.set_status(message)
             else:
-                QMessageBox.warning(self, self.text(msg.CLEAN_FAILED), self.text(message))
+                self.show_message(msg.CLEAN_FAILED, message)
             return
-        if QMessageBox.question(self, self.text(msg.CLEAN), self.text(msg.CLEAN_CONFIRM.format(path=work)),
-                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+        if not self.show_message(msg.CLEAN, msg.CLEAN_CONFIRM.format(path=work), confirm=msg.DELETE):
             return
         self.cleaner = CleanupWorker(out)
         self.cleaner.finished.connect(self.cleanup_done)
@@ -125,13 +122,13 @@ class Window(SetupView):
         self.set_status(msg.CLEAN_FAILED if error else msg.CLEANED)
         self.append(error or msg.CLEANED)
         if error:
-            QMessageBox.warning(self, self.text(msg.CLEAN_FAILED), self.text(error))
+            self.show_message(msg.CLEAN_FAILED, error)
 
     def open_folder(self):
         try:
             os.startfile(self.worker.out)
         except OSError as error:
-            QMessageBox.warning(self, self.text(msg.OPEN_FAILED), str(error))
+            self.show_message(msg.OPEN_FAILED, str(error))
 
     def choose_image(self):
         patterns = " ".join(f"*{suffix}" for suffix in pipeline.build.IMAGE_HEADERS)
@@ -147,21 +144,24 @@ class Window(SetupView):
         if path:
             self.out.setText(str(Path(path)))
 
-    def start(self):
+    def handle_action(self):
+        if self.current_action == msg.STOP:
+            if self.worker.task.stop():
+                self.action.setEnabled(False)
+                self.set_action(msg.STOPPING)
+                self.set_status(msg.STOPPING)
+            return
         if self.current_action == msg.PLAY:
             out = self.worker.out
             try:
                 subprocess.Popen([out / pipeline.GAME], cwd=out, creationflags=subprocess.CREATE_NO_WINDOW)
                 self.close()
             except OSError as error:
-                QMessageBox.warning(self, self.text(msg.LAUNCH_FAILED), str(error))
+                self.show_message(msg.LAUNCH_FAILED, str(error))
             return
         self.inputs.setEnabled(False)
         self.clean.setEnabled(False)
-        self.action.setEnabled(False)
-        self.stop.setEnabled(True)
-        self.stop.show()
-        self.set_action(msg.INSTALLING)
+        self.set_action(msg.STOP)
         self.set_status(msg.CHECKING)
         self.entries.clear()
         self.log.clear()
@@ -176,14 +176,9 @@ class Window(SetupView):
         self.worker.finished.connect(self.done)
         self.worker.start()
 
-    def stop_install(self):
-        if self.worker and self.worker.task.stop():
-            self.stop.setEnabled(False)
-            self.set_action(msg.STOPPING)
-            self.set_status(msg.STOPPING)
-
     def finalizing(self):
-        self.stop.hide()
+        self.action.setEnabled(False)
+        self.set_action(msg.INSTALLING)
         self.set_status(msg.FINALIZING)
 
     def on_output(self, line):
@@ -195,7 +190,6 @@ class Window(SetupView):
             self.set_status(self.stage_message(msg.COMPILING.format(done=done, total=total)))
 
     def done(self):
-        self.stop.hide()
         self.bar.setRange(0, 100)
         self.clean.setEnabled(True)
         self.action.setEnabled(True)
@@ -212,7 +206,7 @@ class Window(SetupView):
             self.inputs.setEnabled(True)
             if self.log_panel.isHidden():
                 self.toggle_log()
-            QMessageBox.warning(self, self.text(msg.SETUP_FAILED), self.text(self.worker.error)[:500])
+            self.show_message(msg.SETUP_FAILED, self.text(self.worker.error)[:500])
         else:
             self.bar.setValue(100)
             self.show_step(len(self.steps) + 1)
@@ -226,7 +220,7 @@ class Window(SetupView):
             return
         if self.worker and self.worker.isRunning():
             event.ignore()
-            QMessageBox.information(self, self.text(msg.INSTALLING), self.text(msg.WAIT))
+            self.show_message(msg.INSTALLING, msg.WAIT)
 
 
 def icon():

@@ -4,9 +4,10 @@
 from pathlib import Path
 import sys
 
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QVariantAnimation
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
-from PyQt6.QtWidgets import QApplication, QCheckBox, QHBoxLayout, QLabel, QPushButton, QTabBar, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (QApplication, QCheckBox, QHBoxLayout, QLabel, QProgressBar, QPushButton,
+                             QScrollBar, QStyle, QStyleOptionSlider, QTabBar, QVBoxLayout, QWidget)
 
 
 STYLE = """
@@ -26,9 +27,10 @@ QPushButton#detail { background: transparent; color: #98516b; border: none; padd
 QPushButton#detail:hover { text-decoration: underline; }
 QPushButton#detail:disabled { color: #928b80; }
 QCheckBox { font-size: 13px; }
-QProgressBar { border: none; background: #ece8d8; border-radius: 5px; }
-QProgressBar::chunk { background: #bd6385; border-radius: 5px; }
 QPlainTextEdit { font: 13px 'Consolas'; }
+QScrollBar:vertical { width: 16px; margin: 0; background: transparent; }
+QScrollBar::handle:vertical { min-height: 32px; background: transparent; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 """
 
 
@@ -50,6 +52,70 @@ def patch(p, rect, fill, edge, thread, radius):
     if thread:
         p.setPen(seam(thread))
         p.drawRoundedRect(rect.adjusted(5, 5, -5, -5), radius-4, radius-4)
+
+
+def yarn_track(p, track, strand, active=False):
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#eee7d5"))
+    p.drawRoundedRect(track, 6, 6)
+    p.setPen(seam("#cebea1"))
+    p.drawLine(QPointF(track.left() + 5, track.center().y()), QPointF(track.right() - 5, track.center().y()))
+    if strand.isEmpty():
+        return
+    path = QPainterPath()
+    path.addRoundedRect(strand, 6, 6)
+    p.fillPath(path, QColor("#a34769" if active else "#bd597d"))
+    p.setClipPath(path)
+    p.setPen(QPen(QColor("#f6b4c9"), 1.6))
+    for x in range(int(strand.left()) - 6, int(strand.right()), 8):
+        twist = QPainterPath(QPointF(x, strand.top()))
+        twist.quadTo(x + 6, strand.center().y() - 1, x + 6, strand.bottom())
+        p.drawPath(twist)
+
+
+class YarnScrollBar(QScrollBar):
+    def paintEvent(self, event):
+        # Use Qt's hit rectangle so the yarn follows the mouse when dragged.
+        option = QStyleOptionSlider()
+        self.initStyleOption(option)
+        handle = self.style().subControlRect(QStyle.ComplexControl.CC_ScrollBar, option,
+                                             QStyle.SubControl.SC_ScrollBarSlider, self)
+        p = QPainter(self)
+        p.translate(self.width(), 0)
+        p.rotate(90)
+        track = QRectF(0, 2, self.height(), self.width() - 4)
+        strand = QRectF(handle.y(), 2, handle.height(), track.height())
+        yarn_track(p, track, strand, self.isSliderDown() or self.underMouse())
+
+
+class YarnProgressBar(QProgressBar):
+    def __init__(self):
+        super().__init__()
+        self.busy = QVariantAnimation(self)
+        self.busy.setStartValue(0.0)
+        self.busy.setKeyValueAt(.5, 1.0)
+        self.busy.setEndValue(0.0)
+        self.busy.setDuration(2000)
+        self.busy.setLoopCount(-1)
+        self.busy.valueChanged.connect(self.update)
+
+    def setRange(self, minimum, maximum):
+        super().setRange(minimum, maximum)
+        if minimum == maximum == 0:
+            self.busy.start()
+        else:
+            self.busy.stop()
+
+    def paintEvent(self, event):
+        track = QRectF(self.rect())
+        strand = QRectF(track)
+        if self.maximum() == self.minimum():
+            strand.setWidth(track.width() / 3)
+            strand.moveLeft((track.width() - strand.width()) * self.busy.currentValue())
+        else:
+            strand.setWidth(track.width() * (self.value() - self.minimum()) / (self.maximum() - self.minimum()))
+        yarn_track(QPainter(self), track, strand)
 
 
 class Linen(QWidget):
@@ -151,10 +217,32 @@ class Banner(QWidget):
         p.drawRoundedRect(rect.adjusted(6, 6, -6, -6), 14, 14)
 
 
+def yarn_ball(p):
+    # Curved strands around the ball and a short, loose tail.
+    p.setBrush(QColor("#c96286"))
+    p.setPen(QPen(QColor("#a04465"), 1.2))
+    p.drawEllipse(QPointF(0, 0), 10, 10)
+    tail = QPainterPath(QPointF(4, 8))
+    tail.cubicTo(10, 7, 10, 13, 15, 8)
+    p.setPen(QPen(QColor("#b54e72"), 1.7, cap=Qt.PenCapStyle.RoundCap))
+    p.drawPath(tail)
+    p.setPen(QPen(QColor("#ffdae2"), 1.35, cap=Qt.PenCapStyle.RoundCap))
+    for y in (-4, 0, 4):
+        strand = QPainterPath(QPointF(-8, y + 1))
+        strand.quadTo(0, y - 5, 8, y + 1)
+        p.drawPath(strand)
+    p.rotate(-45)
+    p.setPen(QPen(QColor("#af476b"), 5))
+    p.drawLine(-7, 1, 7, 1)
+    p.setPen(QPen(QColor("#ffc4d4"), 1.4, cap=Qt.PenCapStyle.RoundCap))
+    p.drawLine(-8, 0, 8, 0)
+    p.drawLine(-7, 3, 7, 3)
+
+
 class Card(QWidget):
-    def __init__(self, color):
+    def __init__(self, color=None):
         super().__init__()
-        self.color = QColor(color)
+        self.color = QColor(color) if color else None
         self.body = QVBoxLayout(self)
         self.body.setContentsMargins(21, 16, 21, 18)
         self.body.setSpacing(8)
@@ -166,6 +254,9 @@ class Card(QWidget):
         p = QPainter(self)
         patch(p, QRectF(self.rect()).adjusted(1, 1, -1, -4), "#fffdf6", "#dbd2bb", "#e2d9c4", 16)
         p.translate(32, 27)
+        if self.color is None:
+            yarn_ball(p)
+            return
         p.setPen(QPen(self.color.darker(128), 1.3))
         p.setBrush(self.color)
         p.drawEllipse(QPointF(0, 0), 10, 10)
@@ -206,25 +297,7 @@ class StepLabel(QLabel):
 
         center = QPointF(0, 0)
         if self.number == self.active:
-            # Curved strands around the ball and a short, loose tail.
-            p.setBrush(QColor("#c96286"))
-            p.setPen(QPen(QColor("#a04465"), 1.2))
-            p.drawEllipse(center, 10, 10)
-            tail = QPainterPath(QPointF(4, 8))
-            tail.cubicTo(10, 7, 10, 13, 15, 8)
-            p.setPen(QPen(QColor("#b54e72"), 1.7, cap=Qt.PenCapStyle.RoundCap))
-            p.drawPath(tail)
-            p.setPen(QPen(QColor("#ffdae2"), 1.35, cap=Qt.PenCapStyle.RoundCap))
-            for y in (-4, 0, 4):
-                strand = QPainterPath(QPointF(-8, y + 1))
-                strand.quadTo(0, y - 5, 8, y + 1)
-                p.drawPath(strand)
-            p.rotate(-45)
-            p.setPen(QPen(QColor("#af476b"), 5))
-            p.drawLine(-7, 1, 7, 1)
-            p.setPen(QPen(QColor("#ffc4d4"), 1.4, cap=Qt.PenCapStyle.RoundCap))
-            p.drawLine(-8, 0, 8, 0)
-            p.drawLine(-7, 3, 7, 3)
+            yarn_ball(p)
             return
 
         done = self.number < self.active
@@ -285,6 +358,7 @@ class FabricButton(QPushButton):
     def __init__(self, text, primary=False):
         super().__init__(text)
         self.primary = primary
+        self.danger = False
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def sizeHint(self):
@@ -293,12 +367,15 @@ class FabricButton(QPushButton):
 
     def paintEvent(self, event):
         p = QPainter(self)
-        fill, edge, thread, ink = (("#b65779", "#974462", "#f7bdcf", "#ffffff") if self.primary
-                                    else ("#f6eedc", "#c9bda3", "#c8b697", "#424f43"))
+        hover = self.isDown() or self.underMouse()
         if not self.isEnabled():
             fill, edge, thread, ink = "#e9e4da", "#d3c9b5", "#fcfaf1", "#77766e"
-        elif self.isDown() or self.underMouse():
-            fill = "#a34769" if self.primary else "#f7e1dd"
+        elif self.danger:
+            fill, edge, thread, ink = "#aa292d" if hover else "#c4383c", "#902429", "#ffbbb3", "#ffffff"
+        elif self.primary:
+            fill, edge, thread, ink = "#a34769" if hover else "#b65779", "#974462", "#f7bdcf", "#ffffff"
+        else:
+            fill, edge, thread, ink = "#f7e1dd" if hover else "#f6eedc", "#c9bda3", "#c8b697", "#424f43"
         rect = QRectF(self.rect()).adjusted(1, 3 if self.isDown() else 1, -1, -4)
         patch(p, rect, fill, edge, thread, 13)
         if self.hasFocus():

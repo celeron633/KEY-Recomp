@@ -4,12 +4,59 @@
 from collections import deque
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QProgressBar,
-                             QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+                             QPushButton, QSizePolicy, QTextEdit, QVBoxLayout, QWidget)
 
 from pipeline import build
 import setup_messages as msg
-from theme import Banner, Card, FabricButton, FabricCheckBox, Linen, StepLabel, STYLE
+from theme import Banner, Card, FabricButton, FabricCheckBox, Linen, StepLabel, STYLE, YarnProgressBar, YarnScrollBar
+
+
+class MessageDialog(QDialog):
+    def __init__(self, parent, title, message, confirm=None):
+        super().__init__(parent)
+        self.setWindowTitle(parent.windowTitle())
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        linen = Linen()
+        outer.addWidget(linen)
+        layout = QVBoxLayout(linen)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(12)
+        card = Card()
+        card.heading.setText(parent.text(title))
+        card.heading.setIndent(34)
+        layout.addWidget(card)
+
+        # Keep long paths selectable and wrap even when there are no spaces.
+        body = QTextEdit(readOnly=True)
+        card.body.addWidget(body)
+        body.setStyleSheet("QTextEdit { background: transparent; border: none; }")
+        body.setVerticalScrollBar(YarnScrollBar())
+        body.ensurePolished()
+        body.setPlainText(parent.text(message))
+        body.setFixedWidth(420)
+        body.document().setDocumentMargin(0)
+        body.document().setTextWidth(body.width())
+        body.setFixedHeight(min(260, int(body.document().size().height()) + 2))
+
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        accept = FabricButton(parent.text(confirm or msg.OK), primary=True)
+        accept.setFixedSize(112, 46)
+        accept.danger = confirm == msg.DELETE
+        accept.clicked.connect(self.accept)
+        if confirm:
+            cancel = FabricButton(parent.text(msg.CANCEL))
+            cancel.setFixedSize(accept.size())
+            cancel.clicked.connect(self.reject)
+            buttons.addWidget(cancel)
+        buttons.addWidget(accept)
+        layout.addLayout(buttons)
+        default = cancel if confirm else accept
+        default.setDefault(True)
+        default.setFocus()
+        self.setFixedSize(self.sizeHint())
 
 
 class SetupView(Linen):
@@ -73,11 +120,8 @@ class SetupView(Linen):
         self.labels.append((self.open, msg.OPEN_FOLDER))
         self.open.hide()
         row.addWidget(self.open)
-        self.stop = FabricButton("")
-        self.labels.append((self.stop, msg.STOP))
-        self.stop.hide()
-        row.addWidget(self.stop)
         self.action = FabricButton("", primary=True)
+        self.action.setMinimumWidth(144)
         row.addWidget(self.action)
         layout.addLayout(row)
 
@@ -113,7 +157,7 @@ class SetupView(Linen):
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         card.body.addWidget(self.status)
-        self.bar = QProgressBar()
+        self.bar = YarnProgressBar()
         self.bar.setFixedHeight(10)
         self.bar.setTextVisible(False)
         self.bar.setValue(0)
@@ -155,6 +199,7 @@ class SetupView(Linen):
         header.addWidget(self.copy_button)
         layout.addLayout(header)
         self.log = QPlainTextEdit(readOnly=True)
+        self.log.setVerticalScrollBar(YarnScrollBar())
         self.log.setMaximumBlockCount(self.entries.maxlen)
         self.log.setMinimumHeight(76)
         self.log.textChanged.connect(self.log_changed)
@@ -178,6 +223,12 @@ class SetupView(Linen):
 
     def text(self, message):
         return message[self.language.currentIndex()] if isinstance(message, msg.Message) else message
+
+    def show_message(self, title, message, confirm=None):
+        dialog = MessageDialog(self, title, message, confirm)
+        result = dialog.exec()
+        dialog.deleteLater()
+        return result == QDialog.DialogCode.Accepted
 
     def refresh_language(self):
         self.setWindowTitle(self.text(msg.TITLE))
@@ -203,6 +254,7 @@ class SetupView(Linen):
 
     def set_action(self, message):
         self.current_action = message
+        self.action.danger = message == msg.STOP
         self.action.setText(self.text(message))
 
     def update_log_buttons(self):

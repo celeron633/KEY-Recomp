@@ -21,6 +21,9 @@ IMAGE_FILTER = Message("Wii disc images", "Wii 光盘镜像")
 CHOOSE_FOLDER = Message("Choose an install folder", "选择安装位置")
 FOOTER = Message("Setup needs internet access. Close the game before updating.",
                  "安装时需联网下载依赖。更新前请退出游戏。")
+OK = Message("OK", "确定")
+CANCEL = Message("Cancel", "取消")
+DELETE = Message("Delete", "删除")
 
 INSTALL = Message("Install", "开始安装")
 INSTALLING = Message("Installing…", "安装中…")

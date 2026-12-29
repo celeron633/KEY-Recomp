@@ -34,10 +34,12 @@ python tools/installer/freeze.py
 | 维护内容 | 文件 |
 | --- | --- |
 | 窗口操作和后台任务 | [app.py](../../tools/installer/app.py)、[build_task.py](../../tools/installer/build_task.py) |
-| 布局、进度和日志 | [view.py](../../tools/installer/view.py) |
+| 布局、消息弹窗、进度和日志 | [view.py](../../tools/installer/view.py) |
 | 布纹、缝线和纽扣控件 | [theme.py](../../tools/installer/theme.py)，样式参考 [kirby-epic-yarn-recomp](https://github.com/RivierGrullon/kirby-epic-yarn-recomp) |
 | 构建、安装与回滚 | [pipeline.py](../../tools/installer/pipeline.py)，不依赖 Qt |
 | Windows 桌面快捷方式 | [shortcut.py](../../tools/installer/shortcut.py) |
+
+消息提示与清理确认共用 `MessageDialog`，复用主窗口的布纹、缝线卡片和毛线球。镜像和安装目录仍用 Windows 原生选择器。日志和弹窗的滚动条沿用 Qt 的滑块位置与拖动行为，只自绘毛线和缝线。
 
 ## 双语文案
 

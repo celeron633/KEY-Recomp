@@ -6,17 +6,19 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from PyQt6.QtCore import QFile, QStandardPaths, Qt
+from PyQt6.QtCore import QFile, QPoint, QStandardPaths, Qt
 from PyQt6.QtGui import QTextCursor
 from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QDialog, QTextEdit
 
 import app
 import pipeline
 import setup_messages as msg
 import shortcut
 from build_messages import Message
-from theme import Card
+from theme import Card, FabricButton, YarnScrollBar
 from test_installer import slow_build
+from view import MessageDialog
 
 
 class LanguageTests(unittest.TestCase):
@@ -56,7 +58,9 @@ class LanguageTests(unittest.TestCase):
     def test_switch_during_progress(self):
         w = self.window
         w.stage(3)
+        self.assertEqual(w.bar.busy.state(), w.bar.busy.State.Running)
         w.on_output("[42/100] Building CXX")
+        self.assertEqual(w.bar.busy.state(), w.bar.busy.State.Stopped)
         w.toggle_log()
         for language, title, detail in [(1, "编译游戏", "收起日志"), (0, "Compiling", "Hide log")]:
             w.language.setCurrentIndex(language)
@@ -72,15 +76,16 @@ class LanguageTests(unittest.TestCase):
 
     def test_invalid_input_and_retry(self):
         w = self.window
-        with (patch.object(app.QMessageBox, "warning") as warning, patch.object(shortcut, "create") as create):
+        with (patch.object(w, "show_message") as warning, patch.object(shortcut, "create") as create):
             for language, error, button in [(0, "Choose a US", "Try again"), (1, "请选择美版", "重新安装")]:
                 w.language.setCurrentIndex(language)
-                w.start()
+                w.action.click()
                 self.assertTrue(w.worker.wait(5000))
                 self.qt.processEvents()
-                self.assertIn(error, warning.call_args.args[2])
+                self.assertIn(error, warning.call_args.args[1])
                 self.assertIn(error, w.log.toPlainText())
                 self.assertEqual(w.action.text(), button)
+                self.assertFalse(w.action.danger)
                 self.assertTrue(w.inputs.isEnabled())
             create.assert_not_called()
 
@@ -91,26 +96,29 @@ class LanguageTests(unittest.TestCase):
         w.image.setText(str(image))
         with (patch.object(pipeline, "prepare", slow_build),
               patch.object(pipeline, "tool_cache", return_value=self.desktop / "tools/cache"),
-              patch.object(shortcut, "create") as create, patch.object(app.QMessageBox, "warning") as warning):
-            self.assertTrue(w.stop.isHidden())
-            w.action.click()
-            self.assertFalse(w.stop.isHidden())
-            self.assertEqual(w.stop.text(), "Stop")
+              patch.object(shortcut, "create") as create, patch.object(w, "show_message") as warning):
+            action = w.action
+            action.click()
+            self.assertEqual(action.text(), "Stop")
+            self.assertTrue(action.danger)
             w.language.setCurrentIndex(1)
-            self.assertEqual(w.stop.text(), "停止")
+            self.assertEqual(action.text(), "停止")
             for _ in range(100):
                 if w.active == 3:
                     break
                 QTest.qWait(50)
             reached_compile = w.active == 3
-            w.stop.click()
-            self.assertFalse(w.stop.isEnabled())
+            action.click()
+            self.assertFalse(action.isEnabled())
+            self.assertEqual(action.text(), msg.STOPPING.zh)
+            w.on_output("[2/3] Queued progress")
             self.assertEqual(w.status.text(), msg.STOPPING.zh)
             self.assertTrue(w.worker.wait(5000))
             self.qt.processEvents()
             self.assertTrue(reached_compile)
             self.assertFalse((Path(w.out.text()) / ".key-setup").exists())
-            self.assertTrue(w.stop.isHidden())
+            self.assertFalse(action.danger)
+            self.assertTrue(action.isEnabled())
             self.assertEqual(w.status.text(), msg.STOPPED.zh)
             self.assertTrue(w.inputs.isEnabled())
             self.assertEqual(w.action.text(), msg.INSTALL.zh)
@@ -126,6 +134,21 @@ class LanguageTests(unittest.TestCase):
             retry.assert_called_once()
         self.assertEqual(w.action.text(), msg.PLAY.zh)
 
+    def test_finalizing_disables_stop(self):
+        w = self.window
+        with patch.object(app.Worker, "start"):
+            w.action.click()
+            w.worker.task.commit()
+            w.language.setCurrentIndex(1)
+            self.assertFalse(w.action.isEnabled())
+            self.assertFalse(w.action.danger)
+            self.assertEqual(w.action.text(), msg.INSTALLING.zh)
+            self.assertEqual(w.status.text(), msg.FINALIZING.zh)
+            w.action.click()
+            w.done()
+            self.assertTrue(w.action.isEnabled())
+            self.assertEqual(w.action.text(), msg.PLAY.zh)
+
     def test_worker_log_and_completion(self):
         def install(image, out, status, log, *, auto_clean, task):
             self.assertFalse(auto_clean)
@@ -140,7 +163,7 @@ class LanguageTests(unittest.TestCase):
         self.assertTrue(w.desktop_shortcut.isChecked())
         w.auto_clean.setChecked(False)
         with patch.object(pipeline, "install", side_effect=install):
-            w.start()
+            w.action.click()
             self.assertFalse(w.clean.isEnabled())
             self.assertTrue(w.worker.wait(5000))
             self.qt.processEvents()
@@ -192,6 +215,26 @@ class LanguageTests(unittest.TestCase):
         w.showNormal()
         self.assertFalse(w.isMaximized())
 
+    def test_drag_log_scrollbar(self):
+        w = self.window
+        w.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        w.show()
+        self.addCleanup(w.hide)
+        w.detail.click()
+        for i in range(100):
+            w.append(f"Line {i}")
+        self.qt.processEvents()
+        bar = w.log.verticalScrollBar()
+        self.assertIsInstance(bar, YarnScrollBar)
+        self.assertTrue(bar.isVisible())
+        bar.setValue(bar.maximum())
+        x = bar.width() // 2
+        QTest.mousePress(bar, Qt.MouseButton.LeftButton, pos=QPoint(x, bar.height() - 10))
+        self.assertTrue(bar.isSliderDown())
+        QTest.mouseMove(bar, QPoint(x, 1))
+        QTest.mouseRelease(bar, Qt.MouseButton.LeftButton, pos=QPoint(x, 1))
+        self.assertEqual(bar.value(), 0)
+
     def test_copy_visible_log(self):
         w = self.window
         w.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
@@ -235,7 +278,7 @@ class LanguageTests(unittest.TestCase):
         w.language.setCurrentIndex(1)
         self.assertFalse(w.desktop_shortcut.isChecked())
         with patch.object(pipeline, "install"), patch.object(shortcut, "create") as create:
-            w.start()
+            w.action.click()
             self.assertTrue(w.worker.wait(5000))
             self.qt.processEvents()
             create.assert_not_called()
@@ -249,7 +292,7 @@ class LanguageTests(unittest.TestCase):
         link = self.desktop / "KEY.lnk"
         link.write_bytes(b"unrelated")
         with patch.object(pipeline, "install"):
-            w.start()
+            w.action.click()
             self.assertTrue(w.worker.wait(5000))
             self.qt.processEvents()
         self.assertEqual(link.read_bytes(), b"unrelated")
@@ -259,7 +302,7 @@ class LanguageTests(unittest.TestCase):
     def test_shortcut_failure_does_not_fail_installation(self):
         w = self.window
         with patch.object(pipeline, "install"), patch.object(shortcut, "create", side_effect=PermissionError("denied")):
-            w.start()
+            w.action.click()
             self.assertTrue(w.worker.wait(5000))
             self.qt.processEvents()
         self.assertEqual(w.action.text(), msg.PLAY.en)
@@ -286,13 +329,13 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(w.clean.text(), "Clean build files")
         w.language.setCurrentIndex(1)
         self.assertEqual(w.clean.text(), "清理编译文件")
-        answers = [app.QMessageBox.StandardButton.No, app.QMessageBox.StandardButton.Yes]
         with (patch.object(pipeline, "cleanup_target", return_value="D:/Games/KEY/.key-setup"),
-              patch.object(app.QMessageBox, "question", side_effect=answers) as confirm,
+              patch.object(w, "show_message", side_effect=[False, True]) as confirm,
               patch.object(pipeline, "clean_build_files") as clean):
             w.clean.click()
             clean.assert_not_called()
-            self.assertIn(".key-setup", confirm.call_args.args[2])
+            self.assertIn(".key-setup", confirm.call_args.args[1].zh)
+            self.assertEqual(confirm.call_args.kwargs["confirm"], msg.DELETE)
             w.clean.click()
             self.assertTrue(w.cleaner.wait(5000))
             self.qt.processEvents()
@@ -300,6 +343,43 @@ class LanguageTests(unittest.TestCase):
         self.assertTrue(w.inputs.isEnabled())
         self.assertEqual(w.action.text(), "开始安装")
         self.assertEqual(w.status.text(), msg.CLEANED.zh)
+
+    def test_message_dialog(self):
+        w = self.window
+        for language in (0, 1):
+            w.language.setCurrentIndex(language)
+            message = msg.CLEAN_CONFIRM.format(path="D:/Games/KEY/.key-setup")
+            dialog = MessageDialog(w, msg.CLEAN, message, msg.DELETE)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+            dialog.show()
+            self.qt.processEvents()
+            self.assertEqual(dialog.findChild(Card).heading.text(), msg.CLEAN[language])
+            body = dialog.findChild(QTextEdit)
+            self.assertEqual(body.toPlainText(), message[language])
+            self.assertEqual(body.verticalScrollBar().maximum(), 0)
+            cancel, delete = dialog.findChildren(FabricButton)
+            self.assertEqual(cancel.text(), msg.CANCEL[language])
+            self.assertEqual(delete.text(), msg.DELETE[language])
+            self.assertEqual(cancel.size(), delete.size())
+            self.assertTrue(cancel.isDefault())
+            QTest.keyClick(dialog, Qt.Key.Key_Return)
+            self.assertFalse(dialog.isVisible())
+            self.assertEqual(dialog.result(), QDialog.DialogCode.Rejected)
+            dialog.show()
+            delete.click()
+            self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+
+            error = "<b>error</b> " + "x" * 1000
+            warning = MessageDialog(w, msg.SETUP_FAILED, error)
+            warning.grab()
+            body = warning.findChild(QTextEdit)
+            self.assertEqual(body.toPlainText(), error)
+            self.assertIsInstance(body.verticalScrollBar(), YarnScrollBar)
+            self.assertEqual(body.horizontalScrollBar().maximum(), 0)
+            self.assertGreater(body.verticalScrollBar().maximum(), 0)
+            ok = warning.findChild(FabricButton)
+            self.assertEqual(ok.text(), msg.OK[language])
+            self.assertEqual(ok.size(), cancel.size())
 
 
 if __name__ == "__main__":
