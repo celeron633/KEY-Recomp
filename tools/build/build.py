@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""从 RK5E01 Rev 0 的 WBFS 构建 Windows x64 游戏。"""
+"""从美版 RK5E01 Rev 0 的 Wii 光盘镜像构建 Windows x64 游戏。"""
 
 import argparse
 import hashlib
@@ -22,6 +22,12 @@ DOL_HASH = "a73cd2f5b1768268451aa28efa649bcf95461b25a481fc4b6cd053c941cf9079"
 FST_HASH = "bb3820045ddac06b1c84fc356f25e2ea7340bd9ed9f8e3b98608422846fcfeb2"
 MAP_HASH = "501451661f4bdfd9e6056c3efc02944d6ab44df3c3b5cd6e9b554a522d0fc757"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+IMAGE_HEADERS = {
+    ".wbfs": (0, b"WBFS"),
+    ".iso": (0x18, b"\x5d\x1c\x9e\xa3"),
+    ".rvz": (0, b"RVZ\x01"),
+}
+IMAGE_FORMATS = "、".join(IMAGE_HEADERS)
 
 
 def download(name: str, target: Path) -> None:
@@ -137,18 +143,29 @@ def validate_disc(data: Path) -> list[Path]:
     return files
 
 
+def validate_image(image: Path) -> None:
+    """Check the container before downloading tools. validate_disc checks the actual game."""
+    suffix = image.suffix.lower()
+    if suffix not in IMAGE_HEADERS or not image.is_file():
+        raise ValueError(f"请选择美版 RK5E01 Rev 0 光盘镜像（{IMAGE_FORMATS}）：{image}")
+    offset, magic = IMAGE_HEADERS[suffix]
+    with image.open("rb") as stream:
+        stream.seek(offset)
+        if stream.read(len(magic)) != magic:
+            raise ValueError(f"{suffix[1:].upper()} 文件头无效，请检查镜像格式和扩展名。")
+
+
 def prepare_disc(root: Path, image: Path | None, local: Path | None = None) -> None:
     data = root / "disc/DATA"
     if image is None:
         if not data.is_dir():
-            raise ValueError("未找到 disc/DATA，请传入美版 RK5E01 Rev 0 的 .wbfs 文件")
+            raise ValueError(f"未找到 disc/DATA，请传入美版 RK5E01 Rev 0 光盘镜像（{IMAGE_FORMATS}）")
         validate_disc(data)
         return
-    if image.suffix.lower() != ".wbfs" or not image.is_file():
-        raise ValueError(f"请指定存在的 .wbfs 文件：{image}")
     if data.exists():
-        raise ValueError("disc/DATA 已存在。复用时请省略 WBFS 路径，重新解包请先移走该目录")
+        raise ValueError("disc/DATA 已存在。复用时请省略镜像路径，重新解包请先移走该目录")
 
+    validate_image(image)
     dolphin = tool("dolphin", local or root / "local")
     print(f"解包 {image}", flush=True)
     data.parent.mkdir(exist_ok=True)
@@ -184,7 +201,7 @@ def compile_game(root: Path, cmake: Path, env: dict[str, str], log=None) -> Path
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("wbfs", nargs="?", type=Path, help="首次解包的镜像路径，省略时复用 disc/DATA")
+    parser.add_argument("image", nargs="?", type=Path, help=f"首次解包的镜像路径（{IMAGE_FORMATS}），省略时复用 disc/DATA")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--prepare-only", action="store_true", help="只校验随附映射、准备光盘和工具链")
     mode.add_argument("--run", action="store_true", help="构建成功后启动游戏")
@@ -192,7 +209,7 @@ def main() -> None:
     local = ROOT / "local"
     local.mkdir(exist_ok=True)
     validate_map(ROOT)
-    prepare_disc(ROOT, args.wbfs)
+    prepare_disc(ROOT, args.image)
     print("RK5E01 Rev 0 光盘和函数映射检查通过，准备工具链", flush=True)
     cmake, env = build_environment(local)
     if args.prepare_only:

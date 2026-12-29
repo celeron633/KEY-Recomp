@@ -21,6 +21,11 @@ def digest(data):
 FST = (struct.pack(">12I", 0x1000000, 0, 4, 0x1000000, 0, 3, 2, 0, 1, 4, 0, 2)
        + b"a\0b\0c\0")
 MAPPING = b"80004000 first\n800040AC second\n"
+IMAGES = {
+    ".WBFS": b"WBFSsynthetic",
+    ".Iso": b"RK5E01".ljust(24, b"\0") + b"\x5d\x1c\x9e\xa3",
+    ".RVZ": b"RVZ\x01synthetic",
+}
 
 
 def export(data):
@@ -48,7 +53,19 @@ class BuildTests(unittest.TestCase):
         self.mapping.write_bytes(MAPPING)
         self.data = self.root / "disc/DATA"
         self.image = self.root / "测试 game.WBFS"
-        self.image.write_bytes(b"synthetic")
+        self.image.write_bytes(IMAGES[".WBFS"])
+
+    def test_reject_invalid_images_before_downloading(self):
+        with patch.object(build, "tool") as tool:
+            for suffix, data in [(".iso", IMAGES[".WBFS"]), (".iso", b"RK5E01"), (".rvz", b"RVZ\0"),
+                                 (".wbfs", IMAGES[".RVZ"]), (".zip", IMAGES[".WBFS"])]:
+                with self.subTest(suffix=suffix, data=data):
+                    image = self.image.with_suffix(suffix)
+                    image.write_bytes(data)
+                    with self.assertRaises(ValueError):
+                        build.prepare_disc(self.root, image)
+            tool.assert_not_called()
+        self.assertFalse(self.data.exists())
 
     def test_first_build_and_reuse(self):
         def run(command, **kwargs):

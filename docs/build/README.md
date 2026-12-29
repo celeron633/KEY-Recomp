@@ -4,8 +4,8 @@
 
 在 Windows 10 及以上 x64 系统运行 `KEY-Recomp-Setup.exe`。CPU 需支持 SSSE3 和 SSE4.1，显卡需支持 D3D11。安装器自带 Python、PyQt6 和独立的 WiiCompiled 翻译器，无需安装 Git、Python 或 .NET SDK。
 
-1. 选择自己合法导出的美版 RK5E01 Rev 0 `.wbfs`。安装器只在本机读取镜像。选择可写的 NTFS 空目录，默认使用 `%USERPROFILE%\Games\KEY-Recomp`。更新时先退出游戏，选择原安装目录。
-2. 点击“开始安装”。安装器按需下载并校验 DolphinTool、CMake、Ninja 和 LLVM-MinGW。CMake 还会下载 SDL、Dear ImGui 和 nlohmann/json。可展开日志查看具体命令输出。若 DolphinTool 缺少运行库，见[从 WBFS 构建](#从-wbfs-构建)。
+1. 选择自己合法导出的美版 RK5E01 Rev 0 镜像（`.wbfs`、`.iso` 或 `.rvz`）。安装器只在本机读取镜像。选择可写的 NTFS 空目录，默认使用 `%USERPROFILE%\Games\KEY-Recomp`。更新时先退出游戏，选择原安装目录。
+2. 点击“开始安装”。安装器按需下载并校验 DolphinTool、CMake、Ninja 和 LLVM-MinGW。CMake 还会下载 SDL、Dear ImGui 和 nlohmann/json。可展开日志查看具体命令输出。若 DolphinTool 缺少运行库，见[从光盘镜像构建](#从光盘镜像构建)。
 3. 安装完成后点击“启动游戏”，或从安装目录运行 `key_recomp.exe`。请保留同目录的 `disc/DATA/`。更新只替换运行包内的文件，保留 `saves/`、`local/`、`captures/` 和额外文件。存档依赖 NTFS 备用数据流，详见[键盘与存档](#键盘与存档)。
 
 [安装流程](../../tools/installer/pipeline.py)在目标目录下创建独占的 `.key-setup/`，让工作区、备份和安装文件位于同一卷。请为解包数据、编译产物和临时 ZIP 预留空间。构建使用同一个 `game` 预设，[打包脚本](../../tools/build/package.py)从安装器读取提交号。安装器解压并复核运行包，按光盘文件表逐项替换，正常结束或报错时清理工作区。下载的工具缓存在 `%LOCALAPPDATA%\KEY-Recomp\tools\`，关闭安装器后可以删除。
@@ -25,9 +25,9 @@ python tools/installer/freeze.py
 
 [GitHub Actions](../../.github/workflows/installer.yml)在推送到 `main`、手动运行或发布 Release 时生成 `KEY-Recomp-Setup-win64` 构件。发布 Release 时另将 EXE 附到该版本。CI 无需光盘镜像，只上传安装器。
 
-## 从 WBFS 构建
+## 从光盘镜像构建
 
-Windows 10 及以上 x64 主机需支持 SSSE3、SSE4.1 和硬件 D3D11。安装 Python 3.10 或更新版本，无需 pip 包。在仓库根目录运行[构建脚本](../../tools/build/build.py)，把示例路径换成你自己的美版 RK5E01 Rev 0 镜像。
+Windows 10 及以上 x64 主机需支持 SSSE3、SSE4.1 和硬件 D3D11。安装 Python 3.10 或更新版本，无需 pip 包。在仓库根目录运行[构建脚本](../../tools/build/build.py)，把示例路径换成你自己的美版 RK5E01 Rev 0 镜像。支持 WBFS、Wii ISO 和 RVZ，扩展名不区分大小写，无需转换格式。
 
 ```powershell
 python tools/build/build.py "D:\Games\Kirby.wbfs"
@@ -37,7 +37,7 @@ python tools/build/build.py "D:\Games\Kirby.wbfs"
 已有 `disc/DATA/` 时，省略镜像路径，见[增量编译](#增量编译)。首次导入只想准备光盘和工具链时，加 `--prepare-only`。
 
 1. 脚本先校验仓库随附的[函数映射](../../prebuilt/README.md)。缺失或校验失败时，从当前版本的仓库恢复 `prebuilt/RK5E01-functions.txt`。构建不再下载符号表，也不读取 `local/` 中的旧映射。
-2. 首次导入调用 DolphinTool 的 `extract -g`，在 `disc/` 的临时目录中解包。核对版本、`main.dol`、`fst.bin` 和文件表中每个资源的大小后才写入 `disc/DATA/`。已有该目录时显式传入镜像会停止，换盘前请先移走旧目录。
+2. 首次导入先检查扩展名和对应的镜像文件头，再调用 DolphinTool 的 `extract -g`，在 `disc/` 的临时目录中解包。核对版本、`main.dol`、`fst.bin` 和文件表中每个资源的大小后才写入 `disc/DATA/`。已有该目录时显式传入镜像会停止，换盘前请先移走旧目录。
 3. 工具优先使用项目 `local/` 下的版本，再检查 PATH，缺少时从[固定下载地址](../../tools/build/packages.json)获取并核对摘要。CMake、Ninja、LLVM-MinGW、.NET 8 SDK 分别放在 `local/cmake/`、`local/ninja/`、`local/llvm-mingw/`、`local/dotnet/`。仅解包时需要 `DolphinTool.exe`，自动安装到 `local/dolphin/` 时会临时下载 7zr。脚本不修改系统 PATH。如果 DolphinTool 提示缺少 MSVCP 或 VCRUNTIME，请安装 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
 4. 脚本从根目录调用下文的 `game` 工作流。首次构建需联网下载依赖。若 CMake 和 Ninja 仅在 `local/` 中，后续继续使用 Python 入口即可。
 
@@ -116,7 +116,7 @@ python tools/build/package.py
 
 ## 增量编译
 
-首次游戏构建成功后，保留 `disc/DATA/`、`generated/` 和 `build/rk5/`。日常修改 C++ 后，在仓库根目录运行以下命令，**无需再传入 WBFS**。
+首次游戏构建成功后，保留 `disc/DATA/`、`generated/` 和 `build/rk5/`。日常修改 C++ 后，在仓库根目录运行以下命令，**无需再传入镜像**。
 
 ```powershell
 cmake --build --preset game

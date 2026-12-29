@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build from a private WBFS and install only the validated runtime package."""
+"""Build from a private Wii disc image and install only the validated runtime package."""
 
 import hashlib
 import json
@@ -127,11 +127,7 @@ def unpack_source(root: Path) -> str:
 
 
 def install(image: Path, out: Path, status, log) -> None:
-    if image.suffix.lower() != ".wbfs" or not image.is_file():
-        raise ValueError("请选择自己导出的美版 RK5E01 Rev 0 .wbfs 文件。")
-    with image.open("rb") as stream:
-        if stream.read(4) != b"WBFS":
-            raise ValueError("WBFS 文件头无效，请检查镜像。")
+    build.validate_image(image)
     cache = tool_cache()
     # The fixed directory doubles as an exclusive lock. Never clean a previous run's files.
     work = out / ".key-setup"

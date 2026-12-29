@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Windows-only installation and upgrade tests. No WBFS, SDK, Qt or network required."""
+"""Windows-only installation and upgrade tests. No disc image, SDK, Qt or network required."""
 
 from pathlib import Path
 import subprocess
@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 import pipeline
 from pipeline import build, GAME
-from test_build import digest, export, FST, MAPPING
+from test_build import digest, export, FST, IMAGES, MAPPING
 
 
 @patch.multiple(build, DOL_HASH=digest(b"dol"), FST_HASH=digest(FST), MAP_HASH=digest(MAPPING))
@@ -20,7 +20,7 @@ class InstallerTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.image = self.root / "自己的 光盘.WBFS"
-        self.image.write_bytes(b"WBFSsynthetic")
+        self.image.write_bytes(IMAGES[".WBFS"])
         self.out = self.root / "中文 game's folder"
         self.cache = self.root / "cache/tools"
         source = self.root / "source.zip"
@@ -58,6 +58,15 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(stages, [1, 2, 3, 4, 5])
         self.assertFalse((self.out / ".key-setup").exists())
         self.assertFalse((self.out / ".key-backup").exists())
+
+    def test_install_each_image_format(self):
+        for suffix, data in IMAGES.items():
+            with self.subTest(suffix=suffix):
+                self.image = self.image.with_suffix(suffix)
+                self.image.write_bytes(data)
+                self.install(binary=suffix.encode())
+                self.assertEqual((self.out / GAME).read_bytes(), suffix.encode())
+                self.assertEqual(self.image.read_bytes(), data)
 
     def test_install_and_upgrade(self):
         self.install()

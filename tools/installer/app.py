@@ -80,8 +80,8 @@ class Window(Linen):
             fields.addWidget(card)
             return edit
 
-        self.image = field("光盘镜像", "#e5ba67", self.choose_image, "请使用自己合法导出的原版 WBFS 镜像。")
-        self.image.setPlaceholderText("选择 .wbfs 文件")
+        self.image = field("光盘镜像", "#e5ba67", self.choose_image, "请使用自己合法导出的原版 Wii 光盘镜像。")
+        self.image.setPlaceholderText(f"选择镜像（{pipeline.build.IMAGE_FORMATS}）")
         self.out = field("安装位置", "#80b2c9", self.choose_folder, "请选用可写的 NTFS 目录。更新会保留存档和设置。")
         self.out.setText(str(Path.home() / "Games/KEY-Recomp"))
         progress = Card("安装进度", "#97bf89")
@@ -126,7 +126,8 @@ class Window(Linen):
         self.resize(844, self.sizeHint().height())
 
     def choose_image(self):
-        path, _ = QFileDialog.getOpenFileName(self, "选择光盘镜像", "", "Wii WBFS (*.wbfs)")
+        patterns = " ".join(f"*{suffix}" for suffix in pipeline.build.IMAGE_HEADERS)
+        path, _ = QFileDialog.getOpenFileName(self, "选择光盘镜像", "", f"Wii 光盘镜像 ({patterns})")
         if path:
             self.image.setText(str(Path(path)))
 
