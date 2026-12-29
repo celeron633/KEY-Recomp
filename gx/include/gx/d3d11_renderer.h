@@ -9,6 +9,7 @@ struct ID3D11DeviceContext;
 
 namespace key::gx {
 enum class Adapter { Hardware, Warp };
+enum class DlssMode { Off, Quality, Dlaa };
 enum class MotionMode { Off, Geometry, Debug };
 // Current to previous UV, origin top left. Group 0 always means unknown.
 struct MotionVertex { float du{}, dv{}, group{}; };
@@ -100,7 +101,7 @@ public:
     // native-sized, independent of the window, and never feeds GX copies.
     void SetMotionGroups(const MotionGroups& valid);
     std::vector<uint8_t> ReadMotionDebug();
-    void AttachWindow(void* hwnd, bool vsync = true, bool dlss = false);
+    void AttachWindow(void* hwnd, bool vsync = true, DlssMode mode = DlssMode::Off);
     // Window output only. Can be changed between frames without rebuilding the EFB.
     void SetFsr1(bool enabled);
     // Draw over the finished image in the client-sized back buffer. The callback

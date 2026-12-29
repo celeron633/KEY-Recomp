@@ -2,6 +2,12 @@
 #include "renderer_impl.h"
 #include <iostream>
 
+namespace key::gx {
+static const char* ModeName(DlssMode mode) {
+    return mode == DlssMode::Dlaa ? "DLAA" : "DLSS SR Quality";
+}
+}
+
 #ifdef GX_STREAMLINE
 #include "dlss_shader.h"
 #include "motion_shader.h"
@@ -46,6 +52,8 @@ struct Isolate {
 }
 
 struct D3D11Renderer::Impl::Dlss {
+    explicit Dlss(DlssMode mode) : mode(mode) {}
+    const DlssMode mode;
     HMODULE module{};
     bool initialized{}, failed{}, reset = true;
     uint32_t frame{};
@@ -161,7 +169,7 @@ struct D3D11Renderer::Impl::Dlss {
             output = {};
         }
         sl::DLSSOptions options{};
-        options.mode = sl::DLSSMode::eMaxQuality;
+        options.mode = mode == DlssMode::Dlaa ? sl::DLSSMode::eDLAA : sl::DLSSMode::eMaxQuality;
         options.outputWidth = w;
         options.outputHeight = h;
         options.colorBuffersHDR = sl::eFalse;
@@ -169,6 +177,8 @@ struct D3D11Renderer::Impl::Dlss {
         sl::DLSSOptimalSettings settings{};
         Require(optimal(options, settings), "slDLSSGetOptimalSettings");
         const UINT iw = settings.optimalRenderWidth, ih = settings.optimalRenderHeight;
+        if (mode == DlssMode::Dlaa && (iw != w || ih != h))
+            throw std::runtime_error("DLAA requires matching input and output dimensions");
         if (!iw || !ih || iw > w || ih > h) throw std::runtime_error("Invalid DLSS input dimensions");
         Require(configure(viewport, options), "slDLSSSetOptions");
         color = gpu.CreateSurface(iw, ih);
@@ -183,7 +193,8 @@ struct D3D11Renderer::Impl::Dlss {
     ID3D11Texture2D* Run(Impl& gpu, UINT w, UINT h) {
         Isolate isolated(ctx.Get(), state.Get());
         if (w != output.width || h != output.height) Resize(gpu, w, h);
-        unsigned phase = frame % 18 + 1;
+        // Eight jitter samples per output pixel area at the input resolution.
+        const unsigned phase = frame % (mode == DlssMode::Dlaa ? 8 : 18) + 1;
         struct Params { float x, y; UINT samples, reset; };
         const Params params{Halton(phase, 2), Halton(phase, 3), gpu.quality.samples, reset};
         ctx->UpdateSubresource(constants.Get(), 0, nullptr, &params, 0, 0);
@@ -234,8 +245,8 @@ struct D3D11Renderer::Impl::Dlss {
         Require(setTags(*token, viewport, tags, std::size(tags), ctx.Get()), "slSetTagForFrame");
         const sl::BaseStructure* args[]{&viewport};
         Require(evaluate(sl::kFeatureDLSS, *token, args, std::size(args), ctx.Get()), "slEvaluateFeature");
-        if (reset) std::cerr << std::format("[gx] DLSS SR Quality active {}x{} -> {}x{} (experimental)\n",
-                                            color.width, color.height, w, h);
+        if (reset) std::cerr << std::format("[gx] {} active {}x{} -> {}x{} (experimental)\n",
+                                            ModeName(mode), color.width, color.height, w, h);
         reset = false;
         ++frame;
         ++gpu.stats.dlssFrames;
@@ -244,16 +255,16 @@ struct D3D11Renderer::Impl::Dlss {
     }
 };
 
-void D3D11Renderer::Impl::InitDlss(IDXGIAdapter* adapter, ComPtr<IDXGIFactory>& factory) {
+void D3D11Renderer::Impl::InitDlss(IDXGIAdapter* adapter, ComPtr<IDXGIFactory>& factory, DlssMode mode) {
     try {
         DXGI_ADAPTER_DESC desc{};
         Check(adapter->GetDesc(&desc), "Query DLSS adapter");
         if (desc.VendorId != 0x10de) throw std::runtime_error("D3D11 adapter is not NVIDIA");
-        auto session = std::make_shared<Dlss>();
+        auto session = std::make_shared<Dlss>(mode);
         session->Init(*this, desc, factory);
         dlss = std::move(session);
     } catch (const std::exception& e) {
-        std::cerr << "[gx] DLSS unavailable, using standard presentation: " << e.what() << '\n';
+        std::cerr << "[gx] " << ModeName(mode) << " unavailable, using standard presentation: " << e.what() << '\n';
     }
 }
 
@@ -267,15 +278,15 @@ ID3D11Texture2D* D3D11Renderer::Impl::EvaluateDlss(UINT w, UINT h) {
         return dlss->Run(*this, w, h);
     } catch (const std::exception& e) {
         dlss->failed = true;
-        std::cerr << "[gx] DLSS failed, using standard presentation: " << e.what() << '\n';
+        std::cerr << "[gx] " << ModeName(dlss->mode) << " failed, using standard presentation: " << e.what() << '\n';
         return nullptr;
     }
 }
 }
 #else
 namespace key::gx {
-void D3D11Renderer::Impl::InitDlss(IDXGIAdapter*, ComPtr<IDXGIFactory>&) {
-    std::cerr << "[gx] DLSS unavailable, build with GX_STREAMLINE_SDK. Using standard presentation.\n";
+void D3D11Renderer::Impl::InitDlss(IDXGIAdapter*, ComPtr<IDXGIFactory>&, DlssMode mode) {
+    std::cerr << "[gx] " << ModeName(mode) << " unavailable, build with GX_STREAMLINE_SDK. Using standard presentation.\n";
 }
 ID3D11Texture2D* D3D11Renderer::Impl::EvaluateDlss(UINT, UINT) { return nullptr; }
 }

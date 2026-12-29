@@ -6,7 +6,7 @@
 namespace key::gx {
 using dx11::Check;
 
-void D3D11Renderer::AttachWindow(void* hwnd, bool vsync, bool dlss) {
+void D3D11Renderer::AttachWindow(void* hwnd, bool vsync, DlssMode mode) {
     impl_->ComputeShader("Resample", impl_->resample);
     if (impl_->quality.fxaa) impl_->ComputeShader("Fxaa", impl_->fxaa);
     auto* linearClamp = impl_->Sampler(16);
@@ -17,7 +17,7 @@ void D3D11Renderer::AttachWindow(void* hwnd, bool vsync, bool dlss) {
     Check(impl_->device.As(&device), "Query DXGI device");
     Check(device->GetAdapter(&adapter), "Query DXGI adapter");
     Check(adapter->GetParent(IID_PPV_ARGS(&factory)), "Query DXGI factory");
-    if (dlss) impl_->InitDlss(adapter.Get(), factory);
+    if (mode != DlssMode::Off) impl_->InitDlss(adapter.Get(), factory, mode);
     DXGI_SWAP_CHAIN_DESC desc{};
     desc.BufferDesc.Width = impl_->width;
     desc.BufferDesc.Height = impl_->height;

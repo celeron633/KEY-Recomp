@@ -37,9 +37,9 @@ cmake --workflow --preset game
 
 游戏构建通过 [key_recomp.rc](../../runtime/game/key_recomp.rc) 将多尺寸图标 [assets/KEY.ico](../../assets/KEY.ico) 嵌入 `key_recomp.exe`，窗口从资源 ID 1 加载图标，运行时无需另放 ICO。替换图标后执行[增量编译](#增量编译)即可更新游戏图标。
 
-## 可选的 DLSS 超分实验
+## 可选的 DLSS 与 DLAA 实验
 
-默认构建不依赖 NVIDIA SDK。需要试用时，从 [Streamline v2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) 下载 x64 版 `streamline-sdk-v2.14.16.zip`，核对 SHA-256 为 `32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b`，解压到 `local/streamline/`。确认该目录下有 `include/sl.h` 和 `bin/x64/`。已有本地游戏构建时，从根目录运行以下命令。
+DLSS 和 DLAA 共用同一套 Streamline 运行库。默认构建不依赖 NVIDIA SDK。需要试用时，从 [Streamline v2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) 下载 x64 版 `streamline-sdk-v2.14.16.zip`，核对 SHA-256 为 `32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b`，解压到 `local/streamline/`。确认该目录下有 `include/sl.h` 和 `bin/x64/`。已有本地游戏构建时，从根目录运行以下命令。
 
 ```powershell
 cmake --preset game -DGX_STREAMLINE_SDK="$PWD/local/streamline"
@@ -47,7 +47,7 @@ cmake --build --preset game
 .\build\rk5\key_recomp.exe --dlss
 ```
 
-CMake 将发行版的 `sl.interposer.dll`、`sl.common.dll`、`sl.dlss.dll`、`nvngx_dlss.dll` 和 DLSS 许可复制到可执行文件旁的 `dlss/`。SDK 和 DLL 仅用于本地实验，不纳入仓库、安装器或标准 ZIP。CMake 会记住 SDK 路径，清空 `GX_STREAMLINE_SDK` 并重新构建即可去掉支持。运行开关与限制见[启动说明](../usage/launch.md#dlss-超分实验)，硬件测试见[验收步骤](../testing/README.md#dlss-超分实验)。
+CMake 将发行版的 `sl.interposer.dll`、`sl.common.dll`、`sl.dlss.dll`、`nvngx_dlss.dll` 和 DLSS 许可复制到可执行文件旁的 `dlss/`。SDK 和 DLL 仅用于本地实验，不纳入仓库、安装器或标准 ZIP。CMake 会记住 SDK 路径，清空 `GX_STREAMLINE_SDK` 并重新构建即可去掉支持。运行开关与限制见[启动说明](../usage/launch.md#dlss-与-dlaa-实验)，硬件测试见[验收步骤](../testing/README.md#dlss-与-dlaa-实验)。
 
 ## 增量编译
 

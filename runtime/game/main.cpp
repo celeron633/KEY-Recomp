@@ -45,6 +45,7 @@ extern const char* const kGuestMapSymbolNames[];
 
 namespace {
 using namespace key::runtime;
+using key::gx::DlssMode;
 namespace fs = std::filesystem;
 std::array<uint8_t, 128> dspInit;
 std::array<uint8_t, 8192> axCode;
@@ -145,7 +146,7 @@ struct Options {
     bool loadError{};
     unsigned frames = 0;
     bool mute = false;
-    bool dlss = false;
+    DlssMode dlss = DlssMode::Off;
     bool engineTrace = false;
     bool geometryMotion = false, motionDebug = false;
     bool gxAudit = false;
@@ -381,16 +382,18 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     Window window;
     FrameLog log;
     key::gx::D3D11Renderer renderer(640, 480, key::gx::Adapter::Hardware, active.quality, motion);
-    if (geometry) std::cout << "[key] Geometry motion " << (options.motionDebug ? "debug" : "DLSS input") << '\n';
+    const auto feature = options.dlss == DlssMode::Dlaa ? "DLAA" : "DLSS";
+    if (geometry) std::cout << "[key] Geometry motion "
+                            << (options.motionDebug ? "debug" : std::format("{} input", feature)) << '\n';
     if (!limit) {
         gamepad.Open();
         window.Open(gamepad, active, options.disk, options.config, options.loadError);
         renderer.AttachWindow(window.hwnd, options.vsync, options.dlss);
         renderer.SetFsr1(active.fsr1);
         const auto& q = active.quality;
-        std::cout << std::format("[key] DX11 EFB={}x{} samples={} FXAA={} FSR1={} DLSS requested={}\n",
+        std::cout << std::format("[key] DX11 EFB={}x{} samples={} FXAA={} FSR1={} {} requested={}\n",
                                  renderer.Width() * q.scale, renderer.Height() * q.scale, q.samples, q.fxaa,
-                                 active.fsr1, options.dlss);
+                                 active.fsr1, feature, options.dlss != DlssMode::Off);
         if (!options.mute) audio.Open();
         audio.Volume(active.volume);
     }
@@ -511,7 +514,8 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
         InvokeIndirectCpu(cpu.pc, &cpu);
         throw std::runtime_error("Unexpected return from __start");
     } catch (const Stop&) {
-        if (options.dlss) std::cout << "[key] DLSS frames=" << renderer.Stats().dlssFrames << '\n';
+        if (options.dlss != DlssMode::Off)
+            std::cout << "[key] " << feature << " frames=" << renderer.Stats().dlssFrames << '\n';
         std::cout << std::format("[key] XFB copies={} texture copies={} draws={} vertices={} disc reads={} bytes={}\n",
             frames, textureCopies, cp.Stats().draws, cp.Stats().vertices, Ios().Disc()->ReadCount(), Ios().Disc()->BytesRead());
     } catch (const std::exception&) {
@@ -558,7 +562,15 @@ int main(int argc, char** argv) {
         if (arg == "--invert-y") { motion.invertY = true; continue; }
         if (i + 1 < argc && MotionOption(motion, arg, argv[i+1])) { ++i; continue; }
         if (arg == "--mute") { options.mute = true; continue; }
-        if (arg == "--dlss") { options.dlss = true; continue; }
+        if (arg == "--dlss" || arg == "--dlaa") {
+            const auto mode = arg == "--dlaa" ? DlssMode::Dlaa : DlssMode::Quality;
+            if (options.dlss != DlssMode::Off && options.dlss != mode) {
+                std::cerr << "Choose either --dlss or --dlaa\n";
+                return 2;
+            }
+            options.dlss = mode;
+            continue;
+        }
         if (arg == "--geometry-motion") { options.geometryMotion = true; continue; }
         if (arg == "--motion-debug") { options.motionDebug = true; continue; }
         if (arg == "--test-profile") { options.testProfile = true; continue; }
@@ -586,19 +598,20 @@ int main(int argc, char** argv) {
         }
         std::cerr << "Usage: key_recomp --stage list\n"
                      "  key_recomp [--stage 0..42 [--stage-pos X Y]] [--test-profile] [--frames count [--gx-probe]]\n"
-                     "  [--mute] [--no-vsync] [--dlss [--geometry-motion] | --motion-debug] [--engine-trace]\n"
+                     "  [--mute] [--no-vsync] [(--dlss | --dlaa) [--geometry-motion] | --motion-debug] [--engine-trace]\n"
                      "  [--frame-log] [--gx-profile] [--gx-audit] [--sync-copies]\n"
                      "  [--tilt auto|sensor|triggers|right_stick_y|right_stick_x|shoulders|keyboard|disabled]\n"
                      "  [--cursor auto|mouse|gyro|right_stick|disabled] [--invert-tilt] [--invert-x] [--invert-y]\n"
                      "  [--tilt-gain 0.25..3] [--cursor-speed 0.1..5] [--stick-deadzone 0..0.9] [--gyro-deadzone 0..0.1]\n";
         return 2;
     }
-    if ((options.geometryMotion && !options.dlss) || (options.motionDebug && options.dlss)) {
-        std::cerr << "Use --dlss --geometry-motion for reconstruction or --motion-debug for visualization\n";
+    const bool reconstruction = options.dlss != DlssMode::Off;
+    if ((options.geometryMotion && !reconstruction) || (options.motionDebug && reconstruction)) {
+        std::cerr << "Use --geometry-motion with --dlss or --dlaa, or use --motion-debug separately\n";
         return 2;
     }
-    if (options.dlss && options.frames) {
-        std::cerr << "--dlss requires window presentation and cannot be combined with --frames\n";
+    if (reconstruction && options.frames) {
+        std::cerr << "--dlss and --dlaa require window presentation and cannot be combined with --frames\n";
         return 2;
     }
     if ((start && !stageId) || (options.gxProbe && !options.frames)) {

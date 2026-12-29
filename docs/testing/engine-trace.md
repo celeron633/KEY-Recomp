@@ -1,6 +1,6 @@
 # 引擎绘制追踪
 
-[启动参数](../usage/launch.md) · [RK5E01 入口](../architecture/rk5e01.md) · [DLSS 超分实验](README.md#dlss-超分实验)
+[启动参数](../usage/launch.md) · [RK5E01 入口](../architecture/rk5e01.md) · [DLSS 与 DLAA 实验](README.md#dlss-与-dlaa-实验)
 
 在窗口或离屏运行时加 `--engine-trace`，可统计多少 GX 绘制包有引擎对象来源，其中多少能和上一帧按相同布局配对。默认关闭。单独开启追踪只记录数据。启用[几何运动](../usage/launch.md#几何运动矢量)后还会使用通过检查的历史顶点。顶点记录和写文件都会增加耗时，性能测试请关闭。
 
@@ -35,7 +35,7 @@ RTX 3060、DX11 硬件、Checked、原生 640 × 480、单采样、保留 VI 限
 .\build\rk5\key_recomp.exe --stage 22 --frames 1030 --motion-debug --mute
 ```
 
-- [runtime.fifo](../../runtime/tests/gx_fifo_test.cpp) 检查 UV 符号、首帧、未归属包、跳变和重复提交使历史失效。[gx.quality](../../gx/tests/quality_test.cpp) 用合成三角带覆盖单采样与 4x MSAA、深度遮挡、前景覆盖、全透明和部分透明、全屏滤镜、帧末撤销、窗口缩放和快照隔离。WARP 和 RTX 3060 均通过。另在启用 SDK 的构建中运行 [硬件 DLSS 测试](README.md#dlss-超分实验)，分别覆盖单采样的图像估算和 4x MSAA 的几何输入。
+- [runtime.fifo](../../runtime/tests/gx_fifo_test.cpp) 检查 UV 符号、首帧、未归属包、跳变和重复提交使历史失效。[gx.quality](../../gx/tests/quality_test.cpp) 用合成三角带覆盖单采样与 4x MSAA、深度遮挡、前景覆盖、全透明和部分透明、全屏滤镜、帧末撤销、窗口缩放和快照隔离。WARP 和 RTX 3060 均通过。另在启用 SDK 的构建中运行 [硬件 DLSS 测试](README.md#dlss-与-dlaa-实验)，分别覆盖单采样的图像估算和 4x MSAA 的几何输入。
 - 花园沿用上述本地跑跳输入，第 900～1500 次 XFB 每 10 帧在呈现前读取运动图，共 61 张 640 × 480 的图。以 RGB 为 `(8,12,32)` 的深蓝像素统计无效区域，其余像素包括有效静止位置。几何覆盖率平均 **94.14%**，单帧范围 92.62%～96.43%。水下静止第 1030 帧为 91.41%。这衡量的是判定有效的渲染面积，不能推断方向准确率。尤其要检查角色变形边缘、界面叠加及大面积背景的纹理滚动。
 - 开启 `--dlss --geometry-motion` 的隐藏窗口验证使用 960 × 540 输出、临时存档副本和静音。城堡单采样、1 倍内部分辨率，1,267 次显示复制全部完成 DLSS。水下 4x MSAA、2 倍内部分辨率，1,293 次均完成。未进行同帧主观画质或性能对照。
 

@@ -113,9 +113,9 @@ void Motion(HWND window, Adapter adapter, unsigned samples) {
     Check(renderer.ReadMotionDebug()[0] == 8, "Unknown opaque foreground exposed background motion");
 }
 
-void Dlss(HWND window, Adapter adapter, unsigned samples, MotionMode mode = MotionMode::Off) {
+void Dlss(HWND window, Adapter adapter, DlssMode reconstruction, unsigned samples, MotionMode mode = MotionMode::Off) {
     D3D11Renderer renderer(640,480,adapter,{2,samples,false},mode);
-    renderer.AttachWindow(window, false, true);
+    renderer.AttachWindow(window, false, reconstruction);
     Pixels red;
     renderer.SetOverlay([&](auto* ctx, unsigned w, unsigned h) { red = ReadRed(ctx, w, h); });
     GxDrawState state{};
@@ -124,7 +124,9 @@ void Dlss(HWND window, Adapter adapter, unsigned samples, MotionMode mode = Moti
     state.tev.stages[0] = {0x8FFFA,0x8FFD0,0,1};
     const std::array<uint8_t,4> white{255,255,255,255};
     unsigned frames = 0;
-    for (auto [w,h] : {std::pair{960,540}, {1920,1080}, {400,300}, {1281,721}}) {
+    const bool dlaa = reconstruction == DlssMode::Dlaa;
+    for (auto [w,h] : {std::pair{960,540}, dlaa ? std::pair{2560,1440} : std::pair{1920,1080},
+                       std::pair{400,300}, std::pair{1281,721}}) {
         SetWindowPos(window, nullptr, 0, 0, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
         unsigned firstEdge = 0;
         for (int i = 0; i < 4; ++i) {
@@ -227,15 +229,17 @@ Pixels Triangle(HWND window, Adapter adapter, RenderQuality quality) {
 }
 
 int main(int argc, char** argv) {
-    const bool dlss = argc == 2 && std::string_view(argv[1]) == "--dlss";
-    if (argc > 2 || (argc == 2 && !dlss && std::string_view(argv[1]) != "--hardware")) return 2;
+    const std::string_view option = argc == 2 ? argv[1] : "";
+    if (argc > 2 || (argc == 2 && option != "--dlss" && option != "--dlaa" && option != "--hardware")) return 2;
     const auto adapter = argc == 2 ? Adapter::Hardware : Adapter::Warp;
     const auto window = CreateWindowW(L"STATIC", L"Quality", WS_POPUP, 0, 0, 32, 32, nullptr, nullptr, nullptr, nullptr);
     if (!window) return 1;
     int result = 0;
     try {
-        if (dlss || adapter == Adapter::Warp) Dlss(window, adapter, 1);
-        if (dlss) Dlss(window, adapter, 4,MotionMode::Geometry);
+        if (option == "--dlss" || adapter == Adapter::Warp) Dlss(window,adapter,DlssMode::Quality,1);
+        if (option == "--dlaa" || adapter == Adapter::Warp) Dlss(window,adapter,DlssMode::Dlaa,1);
+        if (option == "--dlss") Dlss(window,adapter,DlssMode::Quality,4,MotionMode::Geometry);
+        if (option == "--dlaa") Dlss(window,adapter,DlssMode::Dlaa,4,MotionMode::Geometry);
         Motion(window,adapter,1);
         Motion(window,adapter,4);
         const auto base = Triangle(window, adapter, {});

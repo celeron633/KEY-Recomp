@@ -61,21 +61,24 @@
 - 将三角形放大到 63 × 49，分别在无抗锯齿、FXAA 和 4x MSAA 下切换 FSR 1。开启后边缘应有变化，关闭及重开应逐字节恢复各自的输出，游戏读回与 XFB 快照不变。另用纯色覆盖超过两倍放大、两轴缩放方向相反、等大和缩小，边界和中心的红色通道误差均不得超过 1。
 - [显示复制测试](../../gx/tests/display_test.cpp)同时在默认设置和 3 倍、4x MSAA 下检查 16 × 16 原生尺寸、延迟写回、半尺寸取整与 XFB 转换。
 
-### DLSS 超分实验
+### DLSS 与 DLAA 实验
 
-默认 `verify` 中，`gx.quality` 在 WARP 上请求 DLSS，要求回退并正常显示移动三角形。显卡测试另用[本地 Streamline SDK](../build/game.md#可选的-dlss-超分实验)。在仓库根目录运行以下命令，使用独立构建目录以保留默认验证配置。
+默认 `verify` 中，`gx.quality` 在 WARP 上分别请求 DLSS 和 DLAA，要求回退并正常显示移动三角形。显卡测试另用[本地 Streamline SDK](../build/game.md#可选的-dlss-与-dlaa-实验)。在仓库根目录运行以下命令，使用独立构建目录以保留默认验证配置。
 
 ```powershell
 cmake --preset windows -B build/dlss-test -DGX_STREAMLINE_SDK="$PWD/local/streamline"
 cmake --build build/dlss-test --target gx_quality_test -j 8
 .\build\dlss-test\gx_quality_test.exe --dlss
+.\build\dlss-test\gx_quality_test.exe --dlaa
 ```
 
-[测试](../../gx/tests/quality_test.cpp)在单采样和 4x MSAA 下各运行一轮。每个窗口尺寸绘制四帧，依次使用 960 × 540、1920 × 1080、400 × 300、1281 × 721。检查 OSD 之前的后缓冲尺寸、亮暗区域和移动边缘，核对呈现前后原生 EFB 字节一致。每轮要求 12 帧实际执行 DLSS，400 × 300 的四帧回退，恢复后重新启用。RTX 3060 已通过。
+[测试](../../gx/tests/quality_test.cpp)在单采样和 4x MSAA 下各运行一轮。每个窗口尺寸绘制四帧，依次使用 960 × 540、1920 × 1080（DLAA 用 2560 × 1440）、400 × 300、1281 × 721。检查 OSD 之前的后缓冲尺寸、亮暗区域和移动边缘，核对呈现前后原生 EFB 字节一致。每轮要求 12 帧实际执行指定模式，400 × 300 的四帧回退，恢复后重新启用。RTX 3060 已通过。
 
 游戏验证使用临时存档副本，运行 `.\build\rk5\key_recomp.exe --dlss --stage 22 --mute`。本机 4 倍 EFB、4x MSAA，从 960 × 540 调整到 2560 × 1421 后进入 Deep-Dive Deep，988 次显示复制均完成 DLSS。另将程序单独复制到没有 `dlss/` 的目录，保持仓库根目录为工作目录，提示运行库缺失后进入同一关卡，751 次显示复制中 DLSS 计数为零。两次均正常退出。以上验证覆盖调用和回退，未测量加速幅度或判断游戏运动画质。
 
-几何输入使用 `--dlss --geometry-motion`。运动图、像素覆盖率、失效规则和两处窗口实测见[像素运动矢量](engine-trace.md#像素运动矢量)。
+DLAA 用临时存档和独立全屏配置验证。在 RTX 3060 上运行 `--dlaa --geometry-motion --stage 22 --mute`，4 倍 EFB、4x MSAA，进入 Deep-Dive Deep。日志显示 `DLAA active 2560x1440 -> 2560x1440`，1,126 次显示复制均完成 DLAA，正常退出。与 `--dlss`、`--frames`、`--motion-debug` 混用时应以退出码 2 拒绝。此结果只验证执行和尺寸，未对比画质和帧耗时。
+
+几何输入使用 `--dlss --geometry-motion` 或 `--dlaa --geometry-motion`。运动图、像素覆盖率、失效规则和两处窗口实测见[像素运动矢量](engine-trace.md#像素运动矢量)。
 
 ### FSR 1 水下同帧对照
 

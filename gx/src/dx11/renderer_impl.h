@@ -99,7 +99,7 @@ struct D3D11Renderer::Impl {
     dx11::Surface resized, filtered, upscaled, sharpened;
     struct Dlss;
     std::shared_ptr<Dlss> dlss;
-    void InitDlss(IDXGIAdapter* adapter, ComPtr<IDXGIFactory>& factory);
+    void InitDlss(IDXGIAdapter* adapter, ComPtr<IDXGIFactory>& factory, DlssMode mode);
     ID3D11Texture2D* EvaluateDlss(UINT w, UINT h);
     ComPtr<IDXGISwapChain> swap;
     HWND window{};
