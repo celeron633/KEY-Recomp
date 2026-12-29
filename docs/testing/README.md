@@ -41,6 +41,8 @@
 
 ## 安装器
 
+[Windows 安装器工作流](../../.github/workflows/installer.yml)在整个构建任务中设置 `PYTHONUTF8=1` 和 `PYTHONIOENCODING=utf-8`。Windows 上 Python 3.13 重定向输出时可能使用 CP1252，导致中文日志触发 `UnicodeEncodeError`，掩盖测试原本要检查的异常。验收时确认日志中能直接读到中文镜像路径，且构建、安装和界面测试全部通过。
+
 在 Windows x64 的仓库根目录运行 `python -B tools/installer/test_installer.py -v`。使用 NTFS 临时目录和合成输入，模拟解包和编译，实际生成 ZIP 并安装。检查三种镜像格式及混合大小写扩展名、首次安装、重复安装、文件占用时回滚、打包失败清理、冲突目录、目录联接和异常 ZIP 路径。更新前后存档文件标识、修改时间、内容和备用数据流应一致，设置、截图及额外文件应保留。
 
 同一组测试还检查[双语文案](../development/README.md#windows-安装器)是否齐全、两种语言的具名占位符是否一致，以及组合消息能否原样保留含花括号的路径。
