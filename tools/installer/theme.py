@@ -175,6 +175,73 @@ class Card(QWidget):
         p.drawLine(-3, 3, 3, -3)
 
 
+class StepLabel(QLabel):
+    """A row of the stitched progress list, with the thread running between rows."""
+
+    def __init__(self, number, count):
+        super().__init__(objectName="hint")
+        self.number = number
+        self.count = count
+        self.active = 0
+        self.setIndent(31)
+        self.setFixedHeight(31)
+
+    def set_step(self, active, text):
+        self.active = active
+        self.setText(text)
+        self.setStyleSheet("color: #a2486c; font-weight: bold" if self.number == active else "")
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.translate(12, self.height() / 2)
+        half = self.height() / 2
+        p.setPen(seam("#98b38b" if self.number <= self.active else "#c8b89b", 1.5))
+        if self.number > 1:
+            p.drawLine(QPointF(0, -half), QPointF(0, -8))
+        if self.number < self.count:
+            p.drawLine(QPointF(0, 8), QPointF(0, half))
+
+        center = QPointF(0, 0)
+        if self.number == self.active:
+            # Curved strands around the ball and a short, loose tail.
+            p.setBrush(QColor("#c96286"))
+            p.setPen(QPen(QColor("#a04465"), 1.2))
+            p.drawEllipse(center, 10, 10)
+            tail = QPainterPath(QPointF(4, 8))
+            tail.cubicTo(10, 7, 10, 13, 15, 8)
+            p.setPen(QPen(QColor("#b54e72"), 1.7, cap=Qt.PenCapStyle.RoundCap))
+            p.drawPath(tail)
+            p.setPen(QPen(QColor("#ffdae2"), 1.35, cap=Qt.PenCapStyle.RoundCap))
+            for y in (-4, 0, 4):
+                strand = QPainterPath(QPointF(-8, y + 1))
+                strand.quadTo(0, y - 5, 8, y + 1)
+                p.drawPath(strand)
+            p.rotate(-45)
+            p.setPen(QPen(QColor("#af476b"), 5))
+            p.drawLine(-7, 1, 7, 1)
+            p.setPen(QPen(QColor("#ffc4d4"), 1.4, cap=Qt.PenCapStyle.RoundCap))
+            p.drawLine(-8, 0, 8, 0)
+            p.drawLine(-7, 3, 7, 3)
+            return
+
+        done = self.number < self.active
+        p.setBrush(QColor("#76a37c" if done else "#f5eedc"))
+        p.setPen(QPen(QColor("#588665" if done else "#c6b798"), 1.1))
+        p.drawEllipse(center, 9, 9)
+        p.setPen(seam("#cee6bb" if done else "#bbab8b", 1))
+        p.drawEllipse(center, 6.5, 6.5)
+        if done:
+            tick = QPainterPath(QPointF(-3.5, 0))
+            tick.lineTo(-1, 2.5)
+            tick.lineTo(4, -3)
+            p.setPen(QPen(QColor("#fffdf1"), 2, Qt.PenStyle.SolidLine,
+                          Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.drawPath(tick)
+
+
 class FabricCheckBox(QCheckBox):
     def __init__(self):
         super().__init__()

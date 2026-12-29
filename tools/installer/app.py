@@ -195,7 +195,7 @@ class Window(SetupView):
             self.bar.setValue(0)
             self.inputs.setEnabled(True)
             self.set_action(msg.RETRY)
-            if self.log.isHidden():
+            if self.log_panel.isHidden():
                 self.toggle_log()
             QMessageBox.warning(self, self.text(msg.SETUP_FAILED), self.text(self.worker.error)[:500])
         else:

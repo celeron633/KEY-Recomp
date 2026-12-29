@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from PyQt6.QtCore import QFile, QStandardPaths, Qt
+from PyQt6.QtGui import QTextCursor
 from PyQt6.QtTest import QTest
 
 import app
@@ -14,6 +15,7 @@ import pipeline
 import setup_messages as msg
 import shortcut
 from build_messages import Message
+from theme import Card
 
 
 class LanguageTests(unittest.TestCase):
@@ -61,7 +63,8 @@ class LanguageTests(unittest.TestCase):
             self.assertTrue(w.status.text().startswith(f"3/{len(msg.STEPS)}"))
             self.assertIn("42 / 100", w.status.text())
             self.assertEqual((w.bar.value(), w.bar.maximum()), (42, 100))
-            self.assertTrue(w.steps[2].text().startswith("●"))
+            self.assertEqual(w.steps[2].active, 3)
+            self.assertEqual(w.steps[2].text(), msg.STEPS[2][language])
             self.assertEqual(w.detail.text(), detail)
             self.assertIn(msg.STEPS[2][language], w.log.toPlainText())
             self.assertIn("[42/100] Building CXX", w.log.toPlainText())
@@ -113,9 +116,75 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(w.open.text(), "打开目录")
         self.assertEqual(w.action.text(), "启动游戏")
         self.assertEqual(w.desktop_shortcut.text(), "创建桌面快捷方式")
-        self.assertTrue(all(label.text().startswith("✓") for label in w.steps))
+        self.assertTrue(all(label.active > label.number for label in w.steps))
         self.assertTrue(w.clean.isEnabled())
         self.assertFalse(w.auto_clean.isChecked())
+
+    def test_wide_layout_and_log_toggle(self):
+        w = self.window
+        w.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        w.resize(2560, 1387)
+        w.showMaximized()
+        self.addCleanup(w.hide)
+        self.qt.processEvents()
+        size = w.size()
+        self.assertLess(w.content.width(), w.width())
+        self.assertLess(w.content.height(), w.height())
+        self.assertLessEqual(abs(w.content.geometry().center().x() - w.rect().center().x()), 1)
+        self.assertLessEqual(abs(w.content.geometry().center().y() - w.rect().center().y()), 1)
+        for language in (0, 1):
+            w.language.setCurrentIndex(language)
+            w.stage(3)
+            for visible in (True, False):
+                w.detail.click()
+                self.qt.processEvents()
+                self.assertTrue(w.isMaximized())
+                self.assertEqual(w.size(), size)
+                self.assertEqual(w.log.isVisible(), visible)
+                if visible:
+                    self.assertGreater(w.log.height(), w.inputs.height())
+                for card in w.findChildren(Card):
+                    self.assertLess(abs(card.heading.geometry().center().y() - 27), 4)
+                self.assertLess(w.inputs.height(), 400)
+        w.showNormal()
+        self.assertFalse(w.isMaximized())
+
+    def test_copy_visible_log(self):
+        w = self.window
+        w.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        w.show()
+        self.addCleanup(w.hide)
+        self.qt.processEvents()
+        size = w.size()
+        w.detail.click()
+        self.assertTrue(w.copy_button.isVisible())
+        self.assertFalse(w.copy_button.isEnabled())
+        w.stage(2)
+        for i in range(100):
+            w.append(f"Line {i}: 测试")
+        w.log.moveCursor(QTextCursor.MoveOperation.Start)
+        self.assertTrue(w.log.find("Line 42"))
+        selection = w.log.textCursor().selectedText()
+        self.assertEqual(selection, "Line 42")
+        position = w.log.verticalScrollBar().value()
+        with patch.object(app.QApplication, "clipboard") as clipboard:
+            w.copy_button.click()
+            clipboard.return_value.setText.assert_called_once_with(w.log.toPlainText())
+            self.assertEqual(w.log.textCursor().selectedText(), selection)
+            self.assertEqual(w.log.verticalScrollBar().value(), position)
+            self.assertEqual(w.copy_button.text(), "Copied")
+            w.language.setCurrentIndex(1)
+            self.assertEqual(w.copy_button.text(), "已复制")
+            w.copy_button.click()
+            clipboard.return_value.setText.assert_called_with(w.log.toPlainText())
+            self.assertIn("准备编译工具", w.log.toPlainText())
+        w.log.clear()
+        self.assertFalse(w.copy_button.isEnabled())
+        self.assertEqual(w.copy_button.text(), "复制日志")
+        w.detail.click()
+        self.qt.processEvents()
+        self.assertFalse(w.copy_button.isVisible())
+        self.assertEqual(w.size(), size)
 
     def test_shortcut_opt_out(self):
         w = self.window

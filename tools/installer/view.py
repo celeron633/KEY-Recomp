@@ -3,13 +3,13 @@
 
 from collections import deque
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QProgressBar,
-                             QPushButton, QVBoxLayout, QWidget)
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QProgressBar,
+                             QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from pipeline import build
 import setup_messages as msg
-from theme import Banner, Card, FabricButton, FabricCheckBox, Linen, STYLE
+from theme import Banner, Card, FabricButton, FabricCheckBox, Linen, StepLabel, STYLE
 
 
 class SetupView(Linen):
@@ -23,7 +23,18 @@ class SetupView(Linen):
         self.current_status = msg.READY
         self.current_action = msg.INSTALL
 
-        layout = QVBoxLayout(self)
+        # Center the form at its natural height. Only the open log takes surplus height.
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.content = QWidget()
+        self.content.setMaximumWidth(1080)
+        self.content.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        outer.addStretch()
+        outer.addWidget(self.content, 1)
+        outer.addStretch()
+
+        layout = QVBoxLayout(self.content)
         layout.setContentsMargins(22, 20, 22, 18)
         layout.setSpacing(14)
         banner = Banner()
@@ -49,11 +60,10 @@ class SetupView(Linen):
         columns.addWidget(self.inputs, 5)
         columns.addWidget(self.progress_card(), 3)
 
-        self.log = QPlainTextEdit(readOnly=True)
-        self.log.setMaximumBlockCount(self.entries.maxlen)
-        self.log.setMinimumHeight(135)
-        self.log.hide()
-        layout.addWidget(self.log)
+        self.log_panel = self.make_log_panel()
+        self.log_panel.hide()
+        layout.addWidget(self.log_panel, 1)
+        self.log_growth = 0
         row = QHBoxLayout()
         footer = QLabel(objectName="hint")
         footer.setWordWrap(True)
@@ -88,6 +98,7 @@ class SetupView(Linen):
                 choices.addWidget(option)
             card.body.addLayout(choices)
         self.labels.extend([(card.heading, title), (button, msg.BROWSE), (note, hint)])
+        card.body.addStretch()
         layout.addWidget(card)
         return edit, button
 
@@ -104,9 +115,12 @@ class SetupView(Linen):
         self.bar.setValue(0)
         card.body.addWidget(self.bar)
         card.body.addSpacing(4)
-        self.steps = [QLabel(objectName="hint") for _ in msg.STEPS]
+        steps = QVBoxLayout()
+        steps.setSpacing(0)
+        self.steps = [StepLabel(i, len(msg.STEPS)) for i in range(1, len(msg.STEPS) + 1)]
         for step in self.steps:
-            card.body.addWidget(step)
+            steps.addWidget(step)
+        card.body.addLayout(steps)
         card.body.addStretch()
         self.detail = QPushButton(objectName="detail")
         self.clean = QPushButton(objectName="detail")
@@ -120,6 +134,44 @@ class SetupView(Linen):
         card.body.addLayout(links)
         return card
 
+    def make_log_panel(self):
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        header = QHBoxLayout()
+        title = QLabel(objectName="field")
+        self.labels.append((title, msg.LOG_TITLE))
+        header.addWidget(title)
+        header.addStretch()
+        self.copy_button = FabricButton("")
+        self.copy_button.setFixedHeight(36)
+        self.copy_button.setEnabled(False)
+        self.copy_button.clicked.connect(self.copy_log)
+        header.addWidget(self.copy_button)
+        layout.addLayout(header)
+        self.log = QPlainTextEdit(readOnly=True)
+        self.log.setMaximumBlockCount(self.entries.maxlen)
+        self.log.setMinimumHeight(76)
+        self.log.textChanged.connect(self.log_changed)
+        layout.addWidget(self.log, 1)
+        self.copy_timer = QTimer(self)
+        self.copy_timer.setSingleShot(True)
+        self.copy_timer.timeout.connect(self.update_log_buttons)
+        return panel
+
+    def log_changed(self):
+        empty = self.log.document().isEmpty()
+        self.copy_button.setEnabled(not empty)
+        if empty:
+            self.copy_timer.stop()
+            self.update_log_buttons()
+
+    def copy_log(self):
+        QApplication.clipboard().setText(self.log.toPlainText())
+        self.copy_timer.start(1500)
+        self.update_log_buttons()
+
     def text(self, message):
         return message[self.language.currentIndex()] if isinstance(message, msg.Message) else message
 
@@ -132,7 +184,7 @@ class SetupView(Linen):
         self.show_step(self.active)
         self.set_action(self.current_action)
         self.set_status(self.current_status)
-        self.update_log_button()
+        self.update_log_buttons()
         scroll = self.log.verticalScrollBar()
         position = scroll.value() if scroll.value() < scroll.maximum() else None
         self.log.setPlainText("\n".join(self.text(entry) for entry in self.entries))
@@ -146,20 +198,37 @@ class SetupView(Linen):
         self.current_action = message
         self.action.setText(self.text(message))
 
-    def update_log_button(self):
-        self.detail.setText(self.text(msg.SHOW_LOG if self.log.isHidden() else msg.HIDE_LOG))
+    def update_log_buttons(self):
+        self.detail.setText(self.text(msg.SHOW_LOG if self.log_panel.isHidden() else msg.HIDE_LOG))
+        self.copy_button.setText(self.text(msg.COPIED if self.copy_timer.isActive() else msg.COPY_LOG))
 
     def toggle_log(self):
-        self.log.setVisible(self.log.isHidden())
-        self.update_log_button()
-        self.resize(self.width(), self.sizeHint().height())
+        opening = self.log_panel.isHidden()
+        height = self.height()
+        self.log_panel.setVisible(opening)
+        self.content.setSizePolicy(QSizePolicy.Policy.Expanding,
+                                   QSizePolicy.Policy.Expanding if opening else QSizePolicy.Policy.Maximum)
+        self.update_log_buttons()
+        self.content.layout().activate()
+        self.layout().activate()
+        if self.isMaximized() or self.isFullScreen():
+            self.log_growth = 0
+            return
+        if opening:
+            screen = self.screen().availableGeometry()
+            available = screen.height() - (self.frameGeometry().height() - self.height())
+            self.log_growth = max(0, min(self.sizeHint().height(), available) - height)
+            self.resize(self.width(), height + self.log_growth)
+            if self.isVisible() and self.frameGeometry().bottom() > screen.bottom():
+                self.move(self.x(), max(screen.top(), screen.bottom() + 1 - self.frameGeometry().height()))
+        elif self.log_growth:
+            self.resize(self.width(), max(self.sizeHint().height(), height - self.log_growth))
+            self.log_growth = 0
 
     def show_step(self, active):
         self.active = active
-        for i, (label, step) in enumerate(zip(self.steps, msg.STEPS), 1):
-            prefix = "✓" if i < active else "●" if i == active else "○"
-            label.setText(prefix + "    " + self.text(step))
-            label.setStyleSheet("color: #a2486c; font-weight: bold" if i == active else "")
+        for label, step in zip(self.steps, msg.STEPS):
+            label.set_step(active, self.text(step))
 
     def stage_message(self, step):
         return msg.STAGE.format(number=self.active, count=len(self.steps), step=step)
