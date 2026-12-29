@@ -41,9 +41,11 @@ class SetupView(Linen):
         self.image, self.browse_image = self.path_field(fields, msg.DISC_IMAGE, "#e5ba67", msg.DISC_HINT)
         self.auto_clean = FabricCheckBox()
         self.auto_clean.setChecked(True)
-        self.labels.append((self.auto_clean, msg.AUTO_CLEAN))
+        self.desktop_shortcut = FabricCheckBox()
+        self.desktop_shortcut.setChecked(True)
+        self.labels.extend([(self.auto_clean, msg.AUTO_CLEAN), (self.desktop_shortcut, msg.DESKTOP_SHORTCUT)])
         self.out, self.browse_folder = self.path_field(fields, msg.INSTALL_FOLDER, "#80b2c9", msg.FOLDER_HINT,
-                                                       self.auto_clean)
+                                                       self.auto_clean, self.desktop_shortcut)
         columns.addWidget(self.inputs, 5)
         columns.addWidget(self.progress_card(), 3)
 
@@ -69,7 +71,7 @@ class SetupView(Linen):
         self.refresh_language()
         self.resize(844, self.sizeHint().height())
 
-    def path_field(self, layout, title, color, hint, option=None):
+    def path_field(self, layout, title, color, hint, *options):
         card = Card(color)
         row = QHBoxLayout()
         edit = QLineEdit()
@@ -80,8 +82,11 @@ class SetupView(Linen):
         note = QLabel(objectName="hint")
         note.setWordWrap(True)
         card.body.addWidget(note)
-        if option is not None:
-            card.body.addWidget(option)
+        if options:
+            choices = QHBoxLayout()
+            for option in options:
+                choices.addWidget(option)
+            card.body.addLayout(choices)
         self.labels.extend([(card.heading, title), (button, msg.BROWSE), (note, hint)])
         layout.addWidget(card)
         return edit, button

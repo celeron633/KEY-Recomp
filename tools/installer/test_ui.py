@@ -1,15 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Test the installer UI without displaying windows or running a game build."""
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QFile, QStandardPaths, Qt
 from PyQt6.QtTest import QTest
 
 import app
 import pipeline
 import setup_messages as msg
+import shortcut
 from build_messages import Message
 
 
@@ -20,7 +23,14 @@ class LanguageTests(unittest.TestCase):
         cls.qt.setStyle("Fusion")
 
     def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.desktop = Path(temp.name).resolve()
+        desktop = patch.object(QStandardPaths, "writableLocation", return_value=str(self.desktop))
+        desktop.start()
+        self.addCleanup(desktop.stop)
         self.window = app.Window()
+        self.window.out.setText(str(self.desktop / "游戏目录 KEY's test"))
         self.addCleanup(self.window.deleteLater)
 
     def test_english_default_and_file_picker(self):
@@ -58,7 +68,7 @@ class LanguageTests(unittest.TestCase):
 
     def test_invalid_input_and_retry(self):
         w = self.window
-        with patch.object(app.QMessageBox, "warning") as warning:
+        with (patch.object(app.QMessageBox, "warning") as warning, patch.object(shortcut, "create") as create):
             for language, error, button in [(0, "Choose a US", "Try again"), (1, "请选择美版", "重新安装")]:
                 w.language.setCurrentIndex(language)
                 w.start()
@@ -68,16 +78,20 @@ class LanguageTests(unittest.TestCase):
                 self.assertIn(error, w.log.toPlainText())
                 self.assertEqual(w.action.text(), button)
                 self.assertTrue(w.inputs.isEnabled())
+            create.assert_not_called()
 
     def test_worker_log_and_completion(self):
         def install(image, out, status, log, *, auto_clean):
             self.assertFalse(auto_clean)
+            out.mkdir()
+            (out / pipeline.GAME).write_bytes(b"synthetic game")
             status(2)
             pipeline.build.report(Message("Tool download", "工具下载"), Message("Downloading", "正在下载"))
             log("[5/5] Linking")
 
         w = self.window
         self.assertTrue(w.auto_clean.isChecked())
+        self.assertTrue(w.desktop_shortcut.isChecked())
         w.auto_clean.setChecked(False)
         with patch.object(pipeline, "install", side_effect=install):
             w.start()
@@ -85,15 +99,62 @@ class LanguageTests(unittest.TestCase):
             self.assertTrue(w.worker.wait(5000))
             self.qt.processEvents()
         self.assertEqual(w.action.text(), "Play")
+        link = self.desktop / "KEY.lnk"
+        exe = Path(w.out.text()) / pipeline.GAME
+        self.assertEqual(Path(QFile(link.as_posix()).symLinkTarget()), exe)
+        self.assertIn("KEY.lnk", w.log.toPlainText())
+        before = link.read_bytes()
+        self.assertEqual(shortcut.create(exe), link)
+        self.assertEqual(link.read_bytes(), before)
         self.assertIn("Tool download", w.log.toPlainText())
         w.language.setCurrentIndex(1)
         self.assertIn("工具下载", w.log.toPlainText())
         self.assertNotIn("Tool download", w.log.toPlainText())
         self.assertEqual(w.open.text(), "打开目录")
         self.assertEqual(w.action.text(), "启动游戏")
+        self.assertEqual(w.desktop_shortcut.text(), "创建桌面快捷方式")
         self.assertTrue(all(label.text().startswith("✓") for label in w.steps))
         self.assertTrue(w.clean.isEnabled())
         self.assertFalse(w.auto_clean.isChecked())
+
+    def test_shortcut_opt_out(self):
+        w = self.window
+        w.desktop_shortcut.click()
+        w.language.setCurrentIndex(1)
+        self.assertFalse(w.desktop_shortcut.isChecked())
+        with patch.object(pipeline, "install"), patch.object(shortcut, "create") as create:
+            w.start()
+            self.assertTrue(w.worker.wait(5000))
+            self.qt.processEvents()
+            create.assert_not_called()
+        self.assertEqual(w.action.text(), msg.PLAY.zh)
+
+    def test_unrelated_shortcut_is_preserved(self):
+        w = self.window
+        exe = Path(w.out.text()) / pipeline.GAME
+        exe.parent.mkdir()
+        exe.write_bytes(b"synthetic game")
+        link = self.desktop / "KEY.lnk"
+        link.write_bytes(b"unrelated")
+        with patch.object(pipeline, "install"):
+            w.start()
+            self.assertTrue(w.worker.wait(5000))
+            self.qt.processEvents()
+        self.assertEqual(link.read_bytes(), b"unrelated")
+        self.assertEqual(w.action.text(), msg.PLAY.en)
+        self.assertIn("unchanged", w.status.text())
+
+    def test_shortcut_failure_does_not_fail_installation(self):
+        w = self.window
+        with patch.object(pipeline, "install"), patch.object(shortcut, "create", side_effect=PermissionError("denied")):
+            w.start()
+            self.assertTrue(w.worker.wait(5000))
+            self.qt.processEvents()
+        self.assertEqual(w.action.text(), msg.PLAY.en)
+        self.assertEqual(w.status.text(), msg.SHORTCUT_FAILED.en)
+        w.language.setCurrentIndex(1)
+        self.assertEqual(w.status.text(), msg.SHORTCUT_FAILED.zh)
+        self.assertIn("denied", w.log.toPlainText())
 
     def test_cleanup_checkbox_click_and_keyboard(self):
         w = self.window

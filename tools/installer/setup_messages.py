@@ -30,6 +30,12 @@ OPEN_FOLDER = Message("Open folder", "打开目录")
 SHOW_LOG = Message("Show log", "展开日志")
 HIDE_LOG = Message("Hide log", "收起日志")
 AUTO_CLEAN = Message("Remove build files after setup", "安装结束后清理编译文件")
+DESKTOP_SHORTCUT = Message("Create desktop shortcut", "创建桌面快捷方式")
+SHORTCUT_READY = Message("Desktop shortcut: {path}", "桌面快捷方式：{path}")
+SHORTCUT_CONFLICT = Message("An unrelated desktop item already exists at {path}. It was left unchanged.",
+                            "桌面上已有其他同名项目，已保留原文件：{path}")
+SHORTCUT_FAILED = Message("Game installed. Could not create KEY.lnk. See the log for details.",
+                          "游戏已安装，未能创建 KEY.lnk。请查看日志。")
 CLEAN = Message("Clean build files", "清理编译文件")
 CLEAN_CONFIRM = Message("Delete this temporary folder and its contents, including any local package?\n\n{path}\n\n"
                         "Close any other setup windows first. Your game, saves and tool cache will stay in place.",

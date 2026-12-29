@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 import pipeline
 import setup_messages as msg
+import shortcut
 from theme import Banner
 from view import SetupView
 
@@ -39,10 +40,12 @@ class Worker(QThread):
     line = pyqtSignal(object)
     report = pyqtSignal(object, object)
 
-    def __init__(self, image, out, auto_clean):
+    def __init__(self, image, out, auto_clean, desktop_shortcut):
         super().__init__()
         self.image, self.out = image, out
         self.auto_clean = auto_clean
+        self.desktop_shortcut = desktop_shortcut
+        self.shortcut_warning = None
         self.error = None
 
     def run(self):
@@ -54,6 +57,18 @@ class Worker(QThread):
             if not error.args or not isinstance(error.args[0], msg.Message):
                 self.line.emit(traceback.format_exc())
             self.line.emit(self.error)
+        else:
+            if self.desktop_shortcut:
+                try:
+                    link = shortcut.create(self.out / pipeline.GAME)
+                    self.line.emit(msg.SHORTCUT_READY.format(path=link))
+                except FileExistsError as error:
+                    self.shortcut_warning = msg.SHORTCUT_CONFLICT.format(path=error)
+                    self.line.emit(self.shortcut_warning)
+                except (OSError, ValueError, RuntimeError) as error:
+                    self.shortcut_warning = msg.SHORTCUT_FAILED
+                    self.line.emit(str(error))
+                    self.line.emit(self.shortcut_warning)
         finally:
             pipeline.build.progress_sink.reset(token)
 
@@ -156,7 +171,7 @@ class Window(SetupView):
         self.show_step(0)
         self.bar.setRange(0, 0)
         self.worker = Worker(Path(self.image.text().strip().strip('"')), Path(self.out.text().strip().strip('"')),
-                             self.auto_clean.isChecked())
+                             self.auto_clean.isChecked(), self.desktop_shortcut.isChecked())
         self.worker.status.connect(self.stage)
         self.worker.line.connect(self.on_output)
         self.worker.report.connect(self.append)
@@ -186,7 +201,7 @@ class Window(SetupView):
         else:
             self.bar.setValue(100)
             self.show_step(len(self.steps) + 1)
-            self.set_status(msg.COMPLETE)
+            self.set_status(self.worker.shortcut_warning or msg.COMPLETE)
             self.open.show()
             self.set_action(msg.PLAY)
 

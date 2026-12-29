@@ -10,6 +10,8 @@
 2. 点击“开始安装”。安装器按需下载并校验 DolphinTool、CMake、Ninja 和 LLVM-MinGW。CMake 还会下载 SDL、Dear ImGui 和 nlohmann/json。可展开日志查看具体命令输出。若 DolphinTool 缺少运行库，见[从光盘镜像构建](#从光盘镜像构建)。
 3. 安装完成后点击“启动游戏”，或从安装目录运行 `key_recomp.exe`。请保留同目录的 `disc/DATA/`。更新只替换运行包内的文件，保留 `saves/`、`local/`、`captures/` 和额外文件。存档依赖 NTFS 备用数据流，详见[键盘与存档](#键盘与存档)。
 
+“创建桌面快捷方式”（Create desktop shortcut）默认勾选。安装成功后会在当前用户的桌面创建 `KEY.lnk`，指向安装目录中的 `key_recomp.exe`，起始位置为安装目录。已有同名快捷方式指向该程序时直接保留。若同名文件指向其他目标或桌面不可写，安装器会提示并保留已安装的游戏。取消勾选不会删除已有快捷方式。
+
 [安装流程](../../tools/installer/pipeline.py)在目标目录下创建独占的 `.key-setup/`，让工作区、备份和安装文件位于同一卷。请为解包数据、编译产物和临时 ZIP 预留空间。构建使用同一个 `game` 预设，[打包脚本](../../tools/build/package.py)从安装器读取提交号。安装器解压并复核运行包，按光盘文件表逐项替换。
 
 ### 清理编译文件
