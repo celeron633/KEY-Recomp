@@ -21,6 +21,7 @@ PACKAGES = json.loads(Path(__file__).with_name("packages.json").read_text(encodi
 DOL_HASH = "a73cd2f5b1768268451aa28efa649bcf95461b25a481fc4b6cd053c941cf9079"
 FST_HASH = "bb3820045ddac06b1c84fc356f25e2ea7340bd9ed9f8e3b98608422846fcfeb2"
 MAP_HASH = "501451661f4bdfd9e6056c3efc02944d6ab44df3c3b5cd6e9b554a522d0fc757"
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def download(name: str, target: Path) -> None:
@@ -42,11 +43,11 @@ def usable(name: str, exe: Path) -> bool:
     if name == "llvm-mingw":
         return exe.with_name("x86_64-w64-mingw32-clang++.exe").is_file()
     if name == "cmake":
-        version = subprocess.check_output([exe, "--version"])
+        version = subprocess.check_output([exe, "--version"], creationflags=NO_WINDOW)
         match = re.search(rb"cmake version (\d+)\.(\d+)", version)
         return bool(match and tuple(map(int, match.groups())) >= (3, 25))
     if name == "dotnet":
-        sdks = subprocess.check_output([exe, "--list-sdks"])
+        sdks = subprocess.check_output([exe, "--list-sdks"], creationflags=NO_WINDOW)
         return any(line.startswith(b"8.") for line in sdks.splitlines())
     return True
 
@@ -72,7 +73,7 @@ def tool(name: str, local: Path) -> Path:
         if name == "dolphin":
             sevenzip = stage / "7zr.exe"
             download("sevenzip", sevenzip)
-            subprocess.run([sevenzip, "x", archive, f"-o{unpacked}", "-y"], check=True)
+            subprocess.run([sevenzip, "x", archive, f"-o{unpacked}", "-y"], check=True, creationflags=NO_WINDOW)
         else:
             with ZipFile(archive) as package:
                 package.extractall(unpacked)
@@ -87,11 +88,16 @@ def tool(name: str, local: Path) -> Path:
     return exe
 
 
-def build_environment(local: Path) -> tuple[Path, dict[str, str]]:
-    tools = {name: tool(name, local) for name in ("cmake", "ninja", "llvm-mingw", "dotnet")}
+def build_environment(local: Path, translator: Path | None = None) -> tuple[Path, dict[str, str]]:
+    tools = {name: tool(name, local) for name in ("cmake", "ninja", "llvm-mingw")}
+    if translator is None:
+        tools["dotnet"] = tool("dotnet", local)
     paths = [str(exe.parent) for exe in tools.values()]
-    env = dict(os.environ, PATH=os.pathsep.join([*paths, os.environ["PATH"]]),
-               DOTNET_ROOT=str(tools["dotnet"].parent), DOTNET_CLI_TELEMETRY_OPTOUT="1")
+    env = dict(os.environ, PATH=os.pathsep.join([*paths, os.environ["PATH"]]), DOTNET_CLI_TELEMETRY_OPTOUT="1")
+    if translator is None:
+        env["DOTNET_ROOT"] = str(tools["dotnet"].parent)
+    else:
+        env["KEY_TRANSLATOR"] = translator.as_posix()
     return tools["cmake"], env
 
 
@@ -131,7 +137,7 @@ def validate_disc(data: Path) -> list[Path]:
     return files
 
 
-def prepare_disc(root: Path, image: Path | None) -> None:
+def prepare_disc(root: Path, image: Path | None, local: Path | None = None) -> None:
     data = root / "disc/DATA"
     if image is None:
         if not data.is_dir():
@@ -143,12 +149,12 @@ def prepare_disc(root: Path, image: Path | None) -> None:
     if data.exists():
         raise ValueError("disc/DATA 已存在。复用时请省略 WBFS 路径，重新解包请先移走该目录")
 
-    dolphin = tool("dolphin", root / "local")
+    dolphin = tool("dolphin", local or root / "local")
     print(f"解包 {image}", flush=True)
     data.parent.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=data.parent) as temp:
         subprocess.run([dolphin, "extract", "-i", image.resolve(), "-o", temp, "-g", "-q"],
-                       check=True)
+                       check=True, creationflags=NO_WINDOW)
         exported = Path(temp) / "DATA"
         validate_disc(exported)
         exported.rename(data)
@@ -159,6 +165,21 @@ def validate_map(root: Path) -> None:
     contents = path.read_bytes().replace(b"\r\n", b"\n") if path.is_file() else b""
     if hashlib.sha256(contents).hexdigest() != MAP_HASH:
         raise ValueError(f"函数映射缺失或校验失败，请从仓库恢复 {path}")
+
+
+def compile_game(root: Path, cmake: Path, env: dict[str, str], log=None) -> Path:
+    command = [cmake, "--workflow", "--preset", "game"]
+    if log is None:
+        subprocess.run(command, cwd=root, env=env, check=True)
+    else:
+        with subprocess.Popen(command, cwd=root, env=env, creationflags=NO_WINDOW,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, encoding="utf-8", errors="replace") as process:
+            for line in process.stdout:
+                log(line.rstrip())
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, command)
+    return root / "build/rk5/key_recomp.exe"
 
 
 def main() -> None:
@@ -177,8 +198,7 @@ def main() -> None:
     if args.prepare_only:
         print("准备完成。省略 --prepare-only 和镜像路径即可构建。")
         return
-    subprocess.run([cmake, "--workflow", "--preset", "game"], cwd=ROOT, env=env, check=True)
-    game = ROOT / "build/rk5/key_recomp.exe"
+    game = compile_game(ROOT, cmake, env)
     print(f"构建完成：{game}", flush=True)
     if args.run:
         subprocess.run([game], cwd=ROOT, check=True)

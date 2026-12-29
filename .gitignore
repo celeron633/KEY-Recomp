@@ -1,5 +1,6 @@
 /build*/
 /tools/build/__pycache__/
+/tools/installer/__pycache__/
 /gx/build*/
 /runtime/build*/
 /runtime/tests/translation/bin/

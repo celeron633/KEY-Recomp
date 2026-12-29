@@ -11,13 +11,14 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import build
 
 
-def package(root: Path) -> Path:
+def package(root: Path, revision: str | None = None) -> Path:
     output = root / "build"
     game = output / "rk5/key_recomp.exe"
     if not game.is_file() or not game.stat().st_size:
         raise ValueError(f"缺少可执行文件或文件为空：{game}，请先运行 python tools/build/build.py")
-    commit = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], cwd=root, text=True).strip()
-    target = output / f"key_recomp-{commit[:5]}.zip"
+    if revision is None:
+        revision = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], cwd=root, text=True).strip()
+    target = output / f"key_recomp-{revision[:5]}.zip"
     files = build.validate_disc(root / "disc/DATA")
     print(f"正在打包 {game.name} 和 {len(files)} 个光盘文件到 {target}", flush=True)
     with TemporaryDirectory(dir=output) as temp:

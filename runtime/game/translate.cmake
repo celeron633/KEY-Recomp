@@ -9,7 +9,6 @@ if(NOT digest STREQUAL "a73cd2f5b1768268451aa28efa649bcf95461b25a481fc4b6cd053c9
     message(FATAL_ERROR "Expected RK5E01 Rev 0 main.dol")
 endif()
 
-find_program(DOTNET_EXECUTABLE dotnet HINTS "${PROJECT_SOURCE_DIR}/local/dotnet" REQUIRED)
 set(native "${PROJECT_SOURCE_DIR}/runtime/native")
 set(src "${PROJECT_SOURCE_DIR}/third_party/wiicompiled/translator/src")
 file(GLOB_RECURSE inputs CONFIGURE_DEPENDS "${src}/*.cs" "${src}/*.csproj" "${native}/*.cpp" "${native}/*.h")
@@ -19,11 +18,17 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${inputs} "${dol}
 set(config "${gen}/RK5E01.yml")
 configure_file(rk5e01.yml.in "${config}" @ONLY)
 set(output "${CMAKE_CURRENT_BINARY_DIR}")
-set(dotnet "${CMAKE_COMMAND}" -E env DOTNET_CLI_UI_LANGUAGE=en-US DOTNET_NOLOGO=1 "${DOTNET_EXECUTABLE}")
-execute_process(COMMAND ${dotnet} build "${src}/Translator.Cli/Translator.Cli.csproj"
-    --configuration Release --artifacts-path "${output}/sdk" --output "${output}/cli"
-    "-p:RestoreSources=${output}" --nologo --verbosity quiet COMMAND_ERROR_IS_FATAL ANY)
-set(cli ${dotnet} "${output}/cli/Translator.Cli.dll")
+if(DEFINED ENV{KEY_TRANSLATOR})
+    # The Windows installer supplies a self-contained build from the same checkout.
+    set(cli "$ENV{KEY_TRANSLATOR}")
+else()
+    find_program(DOTNET_EXECUTABLE dotnet HINTS "${PROJECT_SOURCE_DIR}/local/dotnet" REQUIRED)
+    set(dotnet "${CMAKE_COMMAND}" -E env DOTNET_CLI_UI_LANGUAGE=en-US DOTNET_NOLOGO=1 "${DOTNET_EXECUTABLE}")
+    execute_process(COMMAND ${dotnet} build "${src}/Translator.Cli/Translator.Cli.csproj"
+        --configuration Release --artifacts-path "${output}/sdk" --output "${output}/cli"
+        --nologo --verbosity quiet COMMAND_ERROR_IS_FATAL ANY)
+    set(cli ${dotnet} "${output}/cli/Translator.Cli.dll")
+endif()
 set(index "${gen}/native-index.json")
 execute_process(COMMAND ${cli} emit-native-index --project "${config}" --native-source-dir "${native}"
     --out "${index}" COMMAND_ERROR_IS_FATAL ANY)

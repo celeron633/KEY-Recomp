@@ -17,6 +17,7 @@
 
 | 本地改动 | 目的 |
 | --- | --- |
+| [Translator.Cli.csproj](translator/src/Translator.Cli/Translator.Cli.csproj) | 将 YamlDotNet 从 15.1.2 更新至 [18.1.2](https://github.com/YamlDotNet/YamlDotNet/releases/tag/v18.1.2)，修复[递归哈希问题](https://github.com/advisories/GHSA-r5w3-c3gf-w53h)，避免首次还原触发 NU1903。安装器随附[依赖许可](../../tools/installer/NOTICE) |
 | [dispatch.h](runtime/include/guest_abi/dispatch.h) | 关闭上游游戏专用的地址映射、调用参数过滤和原生替换。缺失目标交给主机报告 |
 | [flat_memory.h](runtime/include/guest_abi/flat_memory.h) | 两版的 `RequiresCheckedAccess()` 都返回真，避免进入依赖上游异常处理和回绕镜像的路径 |
 | [memory_access.h](runtime/include/guest_abi/memory_access.h) | 八种常规 D 型写入直接调用对应标量入口。定义 `WIICOMPILED_FASTMEM` 时，标量和栈通过软件权限检查后使用固定基址，含 `FlatWriteRam*` |

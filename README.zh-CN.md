@@ -20,6 +20,8 @@ Kirby’s Epic Yarn（美版 RK5E01）的 Windows x64 原生重编译项目。�
 
 ## 构建与运行
 
+使用 [Windows 安装器](docs/build/README.md#图形安装器)时，运行 `KEY-Recomp-Setup.exe`，选择自己合法导出的美版 RK5E01 Rev 0 `.wbfs` 和安装目录。安装器会联网准备工具，在本机编译并安装游戏。更新时选原目录即可保留存档和设置。
+
 在 Windows x64 上使用 Python 3.10+，从仓库根目录运行[命令行构建脚本](docs/build/README.md#从-wbfs-构建)。首次传入自己的美版 RK5E01 Rev 0 镜像，脚本自动解包并准备工具链。[函数映射](prebuilt/README.md)随仓库提供。
 
 ```powershell

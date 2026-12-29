@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Linen and stitched patches inspired by kirby-epic-yarn-recomp's setup_theme."""
+
+from pathlib import Path
+import sys
+
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
+from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtWidgets import QApplication, QLabel, QPushButton, QVBoxLayout, QWidget
+
+
+STYLE = """
+QWidget { font: 14px 'Microsoft YaHei UI'; color: #35483d; }
+QLabel { background: transparent; }
+QLabel#title { font: bold 35px 'Georgia'; color: #304b40; }
+QLabel#field { font-size: 16px; font-weight: bold; }
+QLabel#hint { color: #667366; font-size: 13px; }
+QLabel#stage { color: #964564; font-weight: bold; }
+QLineEdit, QPlainTextEdit { border: 1px solid #d3c9b1; border-radius: 8px; padding: 8px 11px;
+                          background: #faf8ef; selection-background-color: #b45377; }
+QLineEdit:focus { border: 2px solid #b55a7b; padding: 7px 10px; }
+QLineEdit:disabled { color: #77786c; }
+QLineEdit { placeholder-text-color: #79796f; }
+QPushButton#detail { background: transparent; color: #98516b; border: none; padding: 6px 0; }
+QPushButton#detail:hover { text-decoration: underline; }
+QProgressBar { border: none; background: #ece8d8; border-radius: 5px; }
+QProgressBar::chunk { background: #bd6385; border-radius: 5px; }
+QPlainTextEdit { font: 13px 'Consolas'; }
+"""
+
+
+def seam(color, width=1.3):
+    pen = QPen(QColor(color), width, cap=Qt.PenCapStyle.RoundCap)
+    pen.setDashPattern([3, 3.5])
+    return pen
+
+
+def patch(p, rect, fill, edge, thread, radius):
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(edge))
+    p.drawRoundedRect(rect.translated(0, 2), radius, radius)
+    p.setPen(QPen(QColor(edge), 1))
+    p.setBrush(QColor(fill))
+    p.drawRoundedRect(rect, radius, radius)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    if thread:
+        p.setPen(seam(thread))
+        p.drawRoundedRect(rect.adjusted(5, 5, -5, -5), radius-4, radius-4)
+
+
+class Linen(QWidget):
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor("#f7f1e3"))
+        p.setPen(QColor(151, 116, 64, 16))
+        for x in range(0, self.width(), 6):
+            p.drawLine(x, 0, x, self.height())
+        for y in range(0, self.height(), 6):
+            p.drawLine(0, y, self.width(), y)
+
+
+class Banner(QWidget):
+    def __init__(self):
+        super().__init__()
+        root = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2]
+        self.art = QPixmap(str(root / "assets/Kirbys_Epic_Yarn_Concept-Art.png"))
+        self.setFixedHeight(164)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(32, 20, 0, 36)
+        layout.addStretch()
+        layout.addWidget(QLabel("KEY-Recomp", objectName="title"))
+        layout.addWidget(QLabel("游戏安装     ·     美版 RK5E01 Rev 0     ·     Windows x64"))
+        layout.addStretch()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -4)
+        patch(p, rect, "#deeee0", "#aec6aa", None, 20)
+        path = QPainterPath()
+        path.addRoundedRect(rect, 20, 20)
+        p.setClipPath(path)
+        p.setPen(QPen(QColor(81, 131, 93, 23), 1.4))
+        for x in range(-150, self.width()+150, 30):
+            p.drawLine(x, 0, x+150, 150)
+            p.drawLine(x, 0, x-150, 150)
+        for offset, fill, trim in [(0, "#aecfa8", "#e1f2ca"), (16, "#81b39a", "#d7ecc4")]:
+            hill = QPainterPath(QPointF(0, 132+offset))
+            hill.cubicTo(200, 102+offset*3, self.width()-300, 190-offset*4, self.width(), 93+offset*2)
+            hill.lineTo(self.width(), 170)
+            hill.lineTo(0, 170)
+            p.fillPath(hill, QColor(fill))
+            p.setPen(seam(trim))
+            p.drawPath(hill.translated(0, 5))
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        if self.art.isNull():
+            p.drawPixmap(self.width()-214, 8, 144, 144, QApplication.windowIcon().pixmap(256, 256))
+        else:
+            p.drawPixmap(self.width()-316, -13, 280, 200, self.art)
+        for x, y, r in [(304, 52, 11), (44, 38, 9), (330, 84, 6)]:
+            p.save()
+            p.translate(self.width()-x, y)
+            star = QPainterPath()
+            star.moveTo(0, -r)
+            for x1, y1 in [(r, 0), (0, r), (-r, 0), (0, -r)]:
+                star.quadTo(0, 0, x1, y1)
+            p.fillPath(star, QColor("#d19b40"))
+            p.restore()
+        p.setPen(seam("#92af96"))
+        p.drawRoundedRect(rect.adjusted(6, 6, -6, -6), 14, 14)
+
+
+class Card(QWidget):
+    def __init__(self, title, color):
+        super().__init__()
+        self.color = QColor(color)
+        self.body = QVBoxLayout(self)
+        self.body.setContentsMargins(21, 16, 21, 18)
+        self.body.setSpacing(8)
+        heading = QLabel(title, objectName="field")
+        heading.setIndent(29)
+        self.body.addWidget(heading)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        patch(p, QRectF(self.rect()).adjusted(1, 1, -1, -4), "#fffdf6", "#dbd2bb", "#e2d9c4", 16)
+        p.translate(32, 27)
+        p.setPen(QPen(self.color.darker(128), 1.3))
+        p.setBrush(self.color)
+        p.drawEllipse(QPointF(0, 0), 10, 10)
+        p.drawEllipse(QPointF(0, 0), 7.5, 7.5)
+        p.setPen(QPen(QColor("#fff8eb"), 2, cap=Qt.PenCapStyle.RoundCap))
+        p.drawLine(-3, -3, 3, 3)
+        p.drawLine(-3, 3, 3, -3)
+
+
+class FabricButton(QPushButton):
+    def __init__(self, text, primary=False):
+        super().__init__(text)
+        self.primary = primary
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def sizeHint(self):
+        return QSize(self.fontMetrics().horizontalAdvance(self.text()) + (72 if self.primary else 40),
+                     50 if self.primary else 42)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        fill, edge, thread, ink = (("#b65779", "#974462", "#f7bdcf", "#ffffff") if self.primary
+                                    else ("#f6eedc", "#c9bda3", "#c8b697", "#424f43"))
+        if not self.isEnabled():
+            fill, edge, thread, ink = "#e9e4da", "#d3c9b5", "#fcfaf1", "#77766e"
+        elif self.isDown() or self.underMouse():
+            fill = "#a34769" if self.primary else "#f7e1dd"
+        rect = QRectF(self.rect()).adjusted(1, 3 if self.isDown() else 1, -1, -4)
+        patch(p, rect, fill, edge, thread, 13)
+        if self.hasFocus():
+            p.setPen(QPen(QColor("#873c5c"), 2))
+            p.drawRoundedRect(rect, 13, 13)
+        font = self.font()
+        font.setBold(True)
+        p.setFont(font)
+        p.setPen(QColor(ink))
+        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.text())

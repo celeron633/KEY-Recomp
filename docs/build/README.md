@@ -1,5 +1,30 @@
 # Windows 构建
 
+## 图形安装器
+
+在 Windows 10 及以上 x64 系统运行 `KEY-Recomp-Setup.exe`。CPU 需支持 SSSE3 和 SSE4.1，显卡需支持 D3D11。安装器自带 Python、PyQt6 和独立的 WiiCompiled 翻译器，无需安装 Git、Python 或 .NET SDK。
+
+1. 选择自己合法导出的美版 RK5E01 Rev 0 `.wbfs`。安装器只在本机读取镜像。选择可写的 NTFS 空目录，默认使用 `%USERPROFILE%\Games\KEY-Recomp`。更新时先退出游戏，选择原安装目录。
+2. 点击“开始安装”。安装器按需下载并校验 DolphinTool、CMake、Ninja 和 LLVM-MinGW。CMake 还会下载 SDL、Dear ImGui 和 nlohmann/json。可展开日志查看具体命令输出。若 DolphinTool 缺少运行库，见[从 WBFS 构建](#从-wbfs-构建)。
+3. 安装完成后点击“启动游戏”，或从安装目录运行 `key_recomp.exe`。请保留同目录的 `disc/DATA/`。更新只替换运行包内的文件，保留 `saves/`、`local/`、`captures/` 和额外文件。存档依赖 NTFS 备用数据流，详见[键盘与存档](#键盘与存档)。
+
+[安装流程](../../tools/installer/pipeline.py)在目标目录下创建独占的 `.key-setup/`，让工作区、备份和安装文件位于同一卷。请为解包数据、编译产物和临时 ZIP 预留空间。构建使用同一个 `game` 预设，[打包脚本](../../tools/build/package.py)从安装器读取提交号。安装器解压并复核运行包，按光盘文件表逐项替换，正常结束或报错时清理工作区。下载的工具缓存在 `%LOCALAPPDATA%\KEY-Recomp\tools\`，关闭安装器后可以删除。
+
+替换时若文件被占用，安装器会尝试还原旧文件。如果断电、强制结束或还原失败，重试前请确认没有其他安装任务，先保留 `.key-backup/`，按相对路径检查并恢复其中的旧文件，再移走残留的 `.key-setup/` 和备份目录。工作区和本地运行包可能含有游戏数据，请勿上传。
+
+### 生成安装器
+
+在 Windows x64 的 Git 工作区根目录使用带 pip 的 Python 3.13 或更新版本。生成脚本使用[构建脚本](../../tools/build/build.py)准备 .NET 8 SDK，从 NuGet 还原翻译器依赖。
+
+```powershell
+python -m pip install -r tools/installer/requirements.txt
+python tools/installer/freeze.py
+```
+
+[生成脚本](../../tools/installer/freeze.py)从指定目录收集 Git 跟踪的源码、函数映射和许可文件，发布 win-x64 独立翻译器，并用 PyInstaller 生成单文件程序。[自测](../testing/README.md#安装器)通过后输出到 `build/installer/KEY-Recomp-Setup.exe`。安装界面采用[参考工程](https://github.com/RivierGrullon/kirby-epic-yarn-recomp)的布纹、缝线和纽扣样式。
+
+[GitHub Actions](../../.github/workflows/installer.yml)在推送到 `main`、手动运行或发布 Release 时生成 `KEY-Recomp-Setup-win64` 构件。发布 Release 时另将 EXE 附到该版本。CI 无需光盘镜像，只上传安装器。
+
 ## 从 WBFS 构建
 
 Windows 10 及以上 x64 主机需支持 SSSE3、SSE4.1 和硬件 D3D11。安装 Python 3.10 或更新版本，无需 pip 包。在仓库根目录运行[构建脚本](../../tools/build/build.py)，把示例路径换成你自己的美版 RK5E01 Rev 0 镜像。
@@ -65,7 +90,7 @@ cmake --workflow --preset game
 .\build\rk5\key_recomp.exe
 ```
 
-[配置脚本](../../runtime/game/translate.cmake)核对 DOL SHA-256，编译仓库内的 Translator.Cli，从 `runtime/native/` 生成原生索引，使用同一份索引翻译和分片。`generated/` 保存本地配置、注册表、分片和符号表，翻译日志在 `build/rk5/runtime/game/translate.log`。装载器从已核对的 DOL 逐段复制，游戏目标不链接生成的一次性数据初始化器。
+[配置脚本](../../runtime/game/translate.cmake)核对 DOL SHA-256。源码构建时通过 NuGet 还原 YamlDotNet 和 Tomlyn 并编译仓库内的 Translator.Cli。安装器通过子进程环境变量 `KEY_TRANSLATOR` 指定同版本的独立翻译器。两种方式都从 `runtime/native/` 生成原生索引，使用同一份索引翻译和分片。`generated/` 保存本地配置、注册表、分片和符号表，翻译日志在 `build/rk5/runtime/game/translate.log`。装载器从已核对的 DOL 逐段复制，游戏目标不链接生成的一次性数据初始化器。
 
 游戏构建通过 [key_recomp.rc](../../runtime/game/key_recomp.rc) 将[多尺寸图标](../../runtime/game/key_recomp.ico)嵌入 `key_recomp.exe`。游戏窗口从同一资源加载图标，运行时无需另放 ICO。替换图标后执行[增量编译](#增量编译)，可在资源管理器和游戏窗口标题栏核对效果。
 

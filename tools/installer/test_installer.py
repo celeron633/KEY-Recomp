@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Windows-only installation and upgrade tests. No WBFS, SDK, Qt or network required."""
+
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import pipeline
+from pipeline import build, GAME
+from test_build import digest, export, FST, MAPPING
+
+
+@patch.multiple(build, DOL_HASH=digest(b"dol"), FST_HASH=digest(FST), MAP_HASH=digest(MAPPING))
+class InstallerTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.image = self.root / "自己的 光盘.WBFS"
+        self.image.write_bytes(b"WBFSsynthetic")
+        self.out = self.root / "中文 game's folder"
+        self.cache = self.root / "cache/tools"
+        source = self.root / "source.zip"
+        with ZipFile(source, "w") as archive:
+            archive.comment = b"abcde" * 8
+            archive.writestr("prebuilt/RK5E01-functions.txt", MAPPING)
+            archive.writestr(pipeline.TRANSLATOR, b"translator")
+        for mock in (patch.object(pipeline, "BUNDLE", source),
+                     patch.object(pipeline, "tool_cache", return_value=self.cache),
+                     patch.object(build, "tool", side_effect=self.fake_tool)):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def fake_tool(self, name, local):
+        self.assertEqual(local, self.cache)
+        self.assertIn(name, {"cmake", "ninja", "llvm-mingw", "dolphin"})
+        return local / name
+
+    def install(self, binary=b"game"):
+        def extract(command, **kwargs):
+            self.assertEqual(command[1:4], ["extract", "-i", self.image.resolve()])
+            export(Path(command[5]) / "DATA")
+
+        def compile_game(root, cmake, env, log):
+            self.assertEqual(Path(env["KEY_TRANSLATOR"]).read_bytes(), b"translator")
+            game = root / "build/rk5" / GAME
+            game.parent.mkdir(parents=True)
+            game.write_bytes(binary)
+
+        stages = []
+        with (patch.object(subprocess, "run", side_effect=extract),
+              patch.object(subprocess, "check_output", side_effect=AssertionError("unexpected Git invocation")),
+              patch.object(build, "compile_game", side_effect=compile_game)):
+            pipeline.install(self.image, self.out, stages.append, print)
+        self.assertEqual(stages, [1, 2, 3, 4, 5])
+        self.assertFalse((self.out / ".key-setup").exists())
+        self.assertFalse((self.out / ".key-backup").exists())
+
+    def test_install_and_upgrade(self):
+        self.install()
+        self.assertCountEqual([p.name for p in self.out.iterdir()], [GAME, "disc"])
+        files = ["saves/RK5E01/sram.bin", "saves/RK5E01/sram.bin:meta", "local/settings.json",
+                 "captures/boot.bmp", "disc/DATA/files/a/extra"]
+        for name in files:
+            path = self.out / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"private")
+        save = self.out / files[0]
+        before = save.stat()
+        (self.out / "disc/DATA/files/c").write_bytes(b"old")
+        self.install(b"new game")
+        self.assertEqual((self.out / GAME).read_bytes(), b"new game")
+        self.assertEqual((self.out / "disc/DATA/files/c").read_bytes(), b"cc")
+        self.assertEqual(self.image.read_bytes(), b"WBFSsynthetic")
+        for name in files:
+            self.assertEqual((self.out / name).read_bytes(), b"private")
+        self.assertEqual(save.stat().st_ino, before.st_ino)
+        self.assertEqual(save.stat().st_mtime_ns, before.st_mtime_ns)
+
+    def test_locked_resource_rolls_back_previous_version(self):
+        self.install()
+        original = self.out / "disc/DATA/files/a/b"
+        original.write_bytes(b"old")
+        with (self.out / "disc/DATA/files/c").open("rb"), self.assertRaises(PermissionError):
+            self.install(b"new")
+        self.assertEqual((self.out / GAME).read_bytes(), b"game")
+        self.assertEqual(original.read_bytes(), b"old")
+        self.assertFalse((self.out / ".key-setup").exists())
+        self.assertFalse((self.out / ".key-backup").exists())
+
+    def test_failed_package_does_not_touch_existing_install(self):
+        self.install()
+        with self.assertRaisesRegex(ValueError, GAME):
+            self.install(b"")
+        self.assertEqual((self.out / GAME).read_bytes(), b"game")
+        self.assertFalse((self.out / ".key-setup").exists())
+
+    def test_reject_unrelated_directory_and_interrupted_workspace(self):
+        self.out.mkdir()
+        for name in ("other.txt", ".key-setup", ".key-backup"):
+            path = self.out / name
+            path.write_bytes(b"private")
+            with self.assertRaises(ValueError):
+                self.install()
+            self.assertEqual(path.read_bytes(), b"private")
+            path.unlink()
+        with self.assertRaises(ValueError):
+            pipeline.check_destination(self.cache.parent, self.cache)
+        self.image.write_bytes(b"other")
+        with self.assertRaisesRegex(ValueError, "WBFS"):
+            self.install()
+
+    def test_reject_nested_junction_to_saves(self):
+        self.install()
+        protected = self.out / "saves"
+        protected.mkdir()
+        save = protected / "b"
+        save.write_bytes(b"private")
+        folder = self.out / "disc/DATA/files/a"
+        folder.rename(folder.with_name("original"))
+        subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                        "New-Item -ItemType Junction -Path 'disc/DATA/files/a' -Target (Resolve-Path saves) | Out-Null"],
+                       cwd=self.out, check=True)
+        with self.assertRaisesRegex(ValueError, "链接"):
+            self.install(b"new")
+        self.assertEqual(save.read_bytes(), b"private")
+        self.assertEqual((self.out / GAME).read_bytes(), b"game")
+
+    def test_reject_unexpected_zip_paths(self):
+        for name in ("saves/game", "disc/DATA/../../saves/game", "disc/DATA/a:stream"):
+            archive = self.root / "bad.zip"
+            with ZipFile(archive, "w") as bundle:
+                bundle.writestr(name, b"bad")
+            with self.assertRaisesRegex(ValueError, "意外路径"):
+                pipeline.install_package(archive, self.root / "stage", self.out)
+            self.assertFalse(self.out.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
