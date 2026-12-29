@@ -13,9 +13,13 @@ void Check(bool valid, const char* message) {
 }
 
 void Config(const fs::path& file) {
-    Check(LoadSettings(file) == Settings{} && !fs::exists(file), "Missing file defaults");
+    Check(LoadSettings(file) == Settings{.chinese = false} && !fs::exists(file), "Missing file defaults to English");
     std::ofstream(file) << R"({"version":1,"fullscreen":true})";
-    Check(LoadSettings(file) == Settings{.fullscreen = true}, "Legacy graphics defaults");
+    Check(LoadSettings(file) == Settings{.chinese = false, .fullscreen = true}, "Missing language defaults to English");
+    std::ofstream(file) << R"({"language":"en"})";
+    Check(!LoadSettings(file).chinese, "Explicit English preference");
+    std::ofstream(file) << R"({"language":"zh-CN"})";
+    Check(LoadSettings(file).chinese, "Explicit Chinese preference");
     Settings s{.volume = 34, .chinese = true, .fullscreen = true, .quality = {8, 4, true}};
     s.controls.keys[4] = 'J';
     s.controls.pad[5] = RightTrigger;

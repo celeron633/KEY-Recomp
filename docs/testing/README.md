@@ -110,6 +110,8 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 
 ## 游戏内设置
 
+没有配置文件或配置缺少 `language` 字段时，OSD 默认使用英语。已有 `en` 或 `zh-CN` 时应保留对应的语言偏好。
+
 上方命令中的 [runtime.osd](../../runtime/tests/input/osd_test.cpp) 使用临时 JSON、隐藏窗口、WARP 和虚拟手柄。检查旧配置默认值、画质档位、FSR 1 预览、保存与放弃更改、配置往返、非法值和外部修改保护、音量预览、语言切换、键盘冲突交换、失焦取消、鼠标放弃、手柄组合键和摇杆方向录入。菜单开关前后 EFB 读回应逐字节一致。
 
 另用隔离配置和静音窗口启动 RK5E01。切到中文，选择 3 倍和 4x MSAA + FXAA，保存后退出。重新启动时日志由 `DX11 EFB=640x480 samples=1 FXAA=false` 变为 `DX11 EFB=1920x1440 samples=4 FXAA=true`，客户区仍为 960 × 540，按 F10 可再次打开设置，按 Esc 正常关闭。此项验证启动和菜单交互，高倍率下的关卡画面与持续性能待验证。
