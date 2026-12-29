@@ -2,43 +2,31 @@
 """Windows x64 setup UI. Keep all build and filesystem work off the GUI thread."""
 
 import ctypes
+import multiprocessing
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import traceback
-from urllib.error import URLError
 
 from PyQt6.QtCore import QThread, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 import pipeline
+from build_task import BuildTask, Stopped, error_message
 import setup_messages as msg
 import shortcut
 from theme import Banner
 from view import SetupView
 
 
-def error_message(error):
-    if error.args and isinstance(error.args[0], msg.Message):
-        return error.args[0]
-    if isinstance(error, subprocess.CalledProcessError):
-        if error.returncode == 0xC0000135:
-            return msg.MISSING_DLL
-        return msg.TOOL_FAILED.format(tool=Path(error.cmd[0]).name, code=error.returncode)
-    if isinstance(error, (URLError, TimeoutError, ConnectionError)):
-        return msg.DOWNLOAD_FAILED
-    if isinstance(error, PermissionError):
-        return msg.ACCESS_DENIED
-    return msg.OTHER_ERROR.format(error=error)
-
-
 class Worker(QThread):
     status = pyqtSignal(int)
     line = pyqtSignal(object)
     report = pyqtSignal(object, object)
+    finalizing = pyqtSignal()
 
     def __init__(self, image, out, auto_clean, desktop_shortcut):
         super().__init__()
@@ -47,11 +35,17 @@ class Worker(QThread):
         self.desktop_shortcut = desktop_shortcut
         self.shortcut_warning = None
         self.error = None
+        self.task = BuildTask(self.finalizing.emit)
+        self.stopped = False
 
     def run(self):
         token = pipeline.build.progress_sink.set(self.report.emit)
         try:
-            pipeline.install(self.image, self.out, self.status.emit, self.line.emit, auto_clean=self.auto_clean)
+            pipeline.install(self.image, self.out, self.status.emit, self.line.emit,
+                             auto_clean=self.auto_clean, task=self.task)
+        except Stopped:
+            self.stopped = True
+            self.line.emit(msg.STOPPED)
         except Exception as error:
             self.error = error_message(error)
             if not error.args or not isinstance(error.args[0], msg.Message):
@@ -96,6 +90,7 @@ class Window(SetupView):
         self.browse_folder.clicked.connect(self.choose_folder)
         self.open.clicked.connect(self.open_folder)
         self.action.clicked.connect(self.start)
+        self.stop.clicked.connect(self.stop_install)
         self.clean.clicked.connect(self.clean_build_files)
 
     def clean_build_files(self):
@@ -153,7 +148,7 @@ class Window(SetupView):
             self.out.setText(str(Path(path)))
 
     def start(self):
-        if self.worker and self.worker.error is None:
+        if self.current_action == msg.PLAY:
             out = self.worker.out
             try:
                 subprocess.Popen([out / pipeline.GAME], cwd=out, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -164,6 +159,8 @@ class Window(SetupView):
         self.inputs.setEnabled(False)
         self.clean.setEnabled(False)
         self.action.setEnabled(False)
+        self.stop.setEnabled(True)
+        self.stop.show()
         self.set_action(msg.INSTALLING)
         self.set_status(msg.CHECKING)
         self.entries.clear()
@@ -175,8 +172,19 @@ class Window(SetupView):
         self.worker.status.connect(self.stage)
         self.worker.line.connect(self.on_output)
         self.worker.report.connect(self.append)
+        self.worker.finalizing.connect(self.finalizing)
         self.worker.finished.connect(self.done)
         self.worker.start()
+
+    def stop_install(self):
+        if self.worker and self.worker.task.stop():
+            self.stop.setEnabled(False)
+            self.set_action(msg.STOPPING)
+            self.set_status(msg.STOPPING)
+
+    def finalizing(self):
+        self.stop.hide()
+        self.set_status(msg.FINALIZING)
 
     def on_output(self, line):
         self.append(line)
@@ -187,14 +195,21 @@ class Window(SetupView):
             self.set_status(self.stage_message(msg.COMPILING.format(done=done, total=total)))
 
     def done(self):
+        self.stop.hide()
         self.bar.setRange(0, 100)
         self.clean.setEnabled(True)
         self.action.setEnabled(True)
-        if self.worker.error is not None:
+        if self.worker.stopped:
+            self.set_action(msg.INSTALL)
+            self.set_status(msg.STOPPED)
+            self.show_step(0)
+            self.bar.setValue(0)
+            self.inputs.setEnabled(True)
+        elif self.worker.error is not None:
+            self.set_action(msg.RETRY)
             self.set_status(msg.CHECK_LOG)
             self.bar.setValue(0)
             self.inputs.setEnabled(True)
-            self.set_action(msg.RETRY)
             if self.log_panel.isHidden():
                 self.toggle_log()
             QMessageBox.warning(self, self.text(msg.SETUP_FAILED), self.text(self.worker.error)[:500])
@@ -237,7 +252,10 @@ def main():
                 window.language.setCurrentIndex(index)
                 if window.grab().isNull() or window.action.text() != action:
                     raise ValueError("Could not render the selected language.")
-            pipeline.self_test()
+            stages = []
+            BuildTask().run(pipeline.self_test, (), stages.append, lambda line: None)
+            if stages != [1]:
+                raise ValueError("The setup worker did not report progress.")
         except Exception:
             Path("self-test.log").write_text(traceback.format_exc(), encoding="utf-8")
             return 1
@@ -247,4 +265,5 @@ def main():
 
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()
     sys.exit(main())

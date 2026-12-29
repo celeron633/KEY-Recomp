@@ -67,7 +67,7 @@ def check_destination(out: Path, cache: Path) -> None:
         raise ValueError(msg.FOLDER_NOT_EMPTY)
 
 
-def publish(stage: Path, out: Path, files: list[Path]) -> None:
+def publish(stage: Path, out: Path, files: list[Path], before_publish=None) -> None:
     # Check every parent before moving anything. A junction inside disc could lead into saves.
     directories = sorted({p for name in files for p in name.parents if p != Path(".")}, key=lambda p: len(p.parts))
     for name in directories:
@@ -75,6 +75,8 @@ def publish(stage: Path, out: Path, files: list[Path]) -> None:
     for name in files:
         check_path(out / name, False)
 
+    if before_publish:
+        before_publish()
     backup = out / ".key-backup"
     backup.mkdir()
     changed = []
@@ -116,7 +118,7 @@ def publish(stage: Path, out: Path, files: list[Path]) -> None:
     shutil.rmtree(backup)
 
 
-def install_package(archive: Path, stage: Path, out: Path) -> None:
+def extract_package(archive: Path, stage: Path) -> None:
     with ZipFile(archive) as bundle:
         for name in bundle.namelist():
             if (name != GAME and not name.startswith("disc/DATA/")) or any(
@@ -126,8 +128,6 @@ def install_package(archive: Path, stage: Path, out: Path) -> None:
         bundle.extractall(stage)
     if not (stage / GAME).stat().st_size:
         raise ValueError(msg.MISSING_EXE)
-    files = build.validate_disc(stage / "disc/DATA")
-    publish(stage, out, [Path(GAME), *(p.relative_to(stage) for p in files)])
 
 
 def unpack_source(root: Path) -> str:
@@ -236,17 +236,9 @@ def build_workspace(out: Path, auto_clean: bool, log):
                 log(msg.BUILD_FILES_KEPT.format(path=work))
 
 
-def install(image: Path, out: Path, status, log, *, auto_clean: bool = True) -> None:
-    build.validate_image(image)
-    cache = tool_cache()
-    if os.path.lexists(out / ".key-backup"):
-        raise ValueError(msg.BACKUP_PRESENT)
-    if os.path.lexists(out / WORKSPACE):
-        raise ValueError(msg.WORKSPACE_BUSY)
-    check_destination(out, cache.parent)
-    out.mkdir(parents=True, exist_ok=True)
-    cache.mkdir(parents=True, exist_ok=True)
-    with build_workspace(out, auto_clean, log) as work:
+def prepare(image: Path, work: Path, cache: Path, downloads: Path, status, log) -> None:
+    token = build.download_staging.set(downloads)
+    try:
         status(1)
         revision = unpack_source(work)
         log(f"KEY-Recomp {revision[:8]}   ·   {work}")
@@ -259,14 +251,39 @@ def install(image: Path, out: Path, status, log, *, auto_clean: bool = True) -> 
         archive = package.package(work, revision)
         shutil.rmtree(work / "disc")
         status(5)
-        install_package(archive, work / "stage", out)
+        extract_package(archive, work / "stage")
+    finally:
+        build.download_staging.reset(token)
 
 
-def self_test() -> None:
+def install(image: Path, out: Path, status, log, *, auto_clean: bool = True, task=None) -> None:
+    build.validate_image(image)
+    cache = tool_cache()
+    if os.path.lexists(out / ".key-backup"):
+        raise ValueError(msg.BACKUP_PRESENT)
+    if os.path.lexists(out / WORKSPACE):
+        raise ValueError(msg.WORKSPACE_BUSY)
+    check_destination(out, cache.parent)
+    out.mkdir(parents=True, exist_ok=True)
+    cache.mkdir(parents=True, exist_ok=True)
+    with build_workspace(out, auto_clean, log) as work:
+        with TemporaryDirectory(dir=cache) as downloads:
+            args = (image, work, cache, Path(downloads))
+            if task is None:
+                prepare(*args, status, log)
+            else:
+                task.run(prepare, args, status, log)
+        stage = work / "stage"
+        files = build.validate_disc(stage / "disc/DATA")
+        publish(stage, out, [Path(GAME), *(p.relative_to(stage) for p in files)], task.commit if task else None)
+
+
+def self_test(*, status, log) -> None:
     """Exercise the bundled translator and the actual project template without a disc."""
+    status(1)
     with TemporaryDirectory() as directory:
         root = Path(directory).resolve()
-        unpack_source(root)
+        log(unpack_source(root))
         if (root / ICON).read_bytes() != (BUNDLE.parent / ICON).read_bytes():
             raise ValueError("Game and setup icons do not match.")
         for folder in ("disc", "generated", "build", "local", "saves", "captures"):

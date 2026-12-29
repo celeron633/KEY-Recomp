@@ -36,6 +36,8 @@ IMAGE_FORMATS = Message(", ".join(IMAGE_HEADERS), "、".join(IMAGE_HEADERS))
 
 # The setup worker can forward progress without redirecting stdout for the entire process.
 progress_sink = ContextVar("progress_sink", default=None)
+# Setup owns this directory so cancellation can discard incomplete downloads.
+download_staging = ContextVar("download_staging", default=None)
 
 
 def report(message: Message, status: Message | None = None) -> None:
@@ -87,7 +89,7 @@ def tool(name: str, local: Path) -> Path:
     if system and usable(name, Path(system)):
         return Path(system).resolve()
 
-    with TemporaryDirectory(dir=local) as temp:
+    with TemporaryDirectory(dir=download_staging.get() or local) as temp:
         stage = Path(temp)
         archive = stage / "package"
         download(name, archive)

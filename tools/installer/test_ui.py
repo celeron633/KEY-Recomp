@@ -16,6 +16,7 @@ import setup_messages as msg
 import shortcut
 from build_messages import Message
 from theme import Card
+from test_installer import slow_build
 
 
 class LanguageTests(unittest.TestCase):
@@ -83,8 +84,50 @@ class LanguageTests(unittest.TestCase):
                 self.assertTrue(w.inputs.isEnabled())
             create.assert_not_called()
 
+    def test_stop_and_restart(self):
+        w = self.window
+        image = self.desktop / "fixture.wbfs"
+        image.write_bytes(b"WBFSsynthetic")
+        w.image.setText(str(image))
+        with (patch.object(pipeline, "prepare", slow_build),
+              patch.object(pipeline, "tool_cache", return_value=self.desktop / "tools/cache"),
+              patch.object(shortcut, "create") as create, patch.object(app.QMessageBox, "warning") as warning):
+            self.assertTrue(w.stop.isHidden())
+            w.action.click()
+            self.assertFalse(w.stop.isHidden())
+            self.assertEqual(w.stop.text(), "Stop")
+            w.language.setCurrentIndex(1)
+            self.assertEqual(w.stop.text(), "停止")
+            for _ in range(100):
+                if w.active == 3:
+                    break
+                QTest.qWait(50)
+            reached_compile = w.active == 3
+            w.stop.click()
+            self.assertFalse(w.stop.isEnabled())
+            self.assertEqual(w.status.text(), msg.STOPPING.zh)
+            self.assertTrue(w.worker.wait(5000))
+            self.qt.processEvents()
+            self.assertTrue(reached_compile)
+            self.assertFalse((Path(w.out.text()) / ".key-setup").exists())
+            self.assertTrue(w.stop.isHidden())
+            self.assertEqual(w.status.text(), msg.STOPPED.zh)
+            self.assertTrue(w.inputs.isEnabled())
+            self.assertEqual(w.action.text(), msg.INSTALL.zh)
+            self.assertIn(msg.STOPPED.zh, w.log.toPlainText())
+            create.assert_not_called()
+            warning.assert_not_called()
+
+        w.desktop_shortcut.setChecked(False)
+        with patch.object(pipeline, "install") as retry:
+            w.action.click()
+            self.assertTrue(w.worker.wait(5000))
+            self.qt.processEvents()
+            retry.assert_called_once()
+        self.assertEqual(w.action.text(), msg.PLAY.zh)
+
     def test_worker_log_and_completion(self):
-        def install(image, out, status, log, *, auto_clean):
+        def install(image, out, status, log, *, auto_clean, task):
             self.assertFalse(auto_clean)
             out.mkdir()
             (out / pipeline.GAME).write_bytes(b"synthetic game")

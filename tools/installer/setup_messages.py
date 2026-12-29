@@ -24,6 +24,11 @@ FOOTER = Message("Setup needs internet access. Close the game before updating.",
 
 INSTALL = Message("Install", "开始安装")
 INSTALLING = Message("Installing…", "安装中…")
+STOP = Message("Stop", "停止")
+STOPPING = Message("Stopping…", "正在停止…")
+STOPPED = Message("Installation stopped.", "安装已停止。")
+WORKER_EXITED = Message("The build process exited unexpectedly.", "构建进程意外退出。")
+FINALIZING = Message("Finishing installation…", "正在完成安装…")
 RETRY = Message("Try again", "重新安装")
 PLAY = Message("Play", "启动游戏")
 OPEN_FOLDER = Message("Open folder", "打开目录")

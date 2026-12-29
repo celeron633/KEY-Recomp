@@ -4,6 +4,7 @@
 from pathlib import Path
 from string import Formatter
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -13,7 +14,28 @@ import pipeline
 import build_messages
 import setup_messages
 from pipeline import build, GAME
+from build_task import BuildTask, Stopped
 from test_build import digest, export, FST, IMAGES, MAPPING
+
+
+def slow_build(image, work, cache, downloads, status, log):
+    (downloads / "partial").write_bytes(b"incomplete")
+    # Simulate a silent compiler child holding an output file open.
+    code = "import time; f=open('busy.obj', 'wb'); print('ready', flush=True); time.sleep(20)"
+    with subprocess.Popen([sys.executable, "-c", code], cwd=work, stdout=subprocess.PIPE,
+                          creationflags=build.NO_WINDOW) as child:
+        if child.stdout.readline().strip() != b"ready":
+            raise RuntimeError("Could not start fixture")
+        status(3)
+        child.wait()
+
+
+def staged_build(image, work, cache, downloads, status, log):
+    stage = work / "stage"
+    export(stage / "disc/DATA")
+    (stage / GAME).write_bytes(b"updated")
+    status(5)
+    log("staged")
 
 
 class MessageTests(unittest.TestCase):
@@ -110,6 +132,53 @@ class InstallerTests(unittest.TestCase):
         for path in keep:
             self.assertEqual(path.read_bytes(), b"private")
         self.install(b"updated")
+
+    def test_stop_terminates_compiler_and_allows_retry(self):
+        self.install()
+        save = self.out / "saves/progress"
+        save.parent.mkdir()
+        save.write_bytes(b"private")
+        task = BuildTask()
+        stages = []
+
+        def stop(step):
+            stages.append(step)
+            self.assertTrue(task.stop())
+
+        with patch.object(pipeline, "prepare", slow_build), self.assertRaises(Stopped):
+            pipeline.install(self.image, self.out, stop, print, task=task)
+        self.assertEqual(stages, [3])
+        self.assertFalse((self.out / ".key-setup").exists())
+        self.assertFalse((self.out / ".key-setup.lock").exists())
+        self.assertEqual(list(self.cache.iterdir()), [])
+        self.assertEqual((self.out / GAME).read_bytes(), b"game")
+        self.assertEqual(save.read_bytes(), b"private")
+
+        events = []
+        retry = BuildTask(lambda: events.append(retry.stop()))
+        with patch.object(pipeline, "prepare", staged_build):
+            pipeline.install(self.image, self.out, events.append, events.append, task=retry)
+        self.assertEqual(events, [5, "staged", False])
+        self.assertEqual((self.out / GAME).read_bytes(), b"updated")
+        self.assertEqual(save.read_bytes(), b"private")
+
+    def test_stop_before_publish_keeps_old_files_and_respects_cleanup_option(self):
+        self.install()
+        task = BuildTask()
+        validate = build.validate_disc
+
+        def stop(data):
+            files = validate(data)
+            task.stop()
+            return files
+
+        with (patch.object(pipeline, "prepare", staged_build), patch.object(build, "validate_disc", side_effect=stop),
+              self.assertRaises(Stopped)):
+            pipeline.install(self.image, self.out, print, print, task=task, auto_clean=False)
+        self.assertEqual((self.out / GAME).read_bytes(), b"game")
+        self.assertFalse((self.out / ".key-backup").exists())
+        self.assertTrue((self.out / ".key-setup/stage" / GAME).is_file())
+        pipeline.clean_build_files(self.out)
 
     def test_cleanup_requires_inactive_recognized_workspace(self):
         self.out.mkdir()
@@ -241,7 +310,7 @@ class InstallerTests(unittest.TestCase):
             with ZipFile(archive, "w") as bundle:
                 bundle.writestr(name, b"bad")
             with self.assertRaisesRegex(ValueError, "意外路径"):
-                pipeline.install_package(archive, self.root / "stage", self.out)
+                pipeline.extract_package(archive, self.root / "stage")
             self.assertFalse(self.out.exists())
 
 

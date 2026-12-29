@@ -73,6 +73,10 @@ class SetupView(Linen):
         self.labels.append((self.open, msg.OPEN_FOLDER))
         self.open.hide()
         row.addWidget(self.open)
+        self.stop = FabricButton("")
+        self.labels.append((self.stop, msg.STOP))
+        self.stop.hide()
+        row.addWidget(self.stop)
         self.action = FabricButton("", primary=True)
         row.addWidget(self.action)
         layout.addLayout(row)
@@ -191,6 +195,9 @@ class SetupView(Linen):
         scroll.setValue(scroll.maximum() if position is None else position)
 
     def set_status(self, message):
+        # Queued progress can arrive after the Stop click.
+        if self.current_action == msg.STOPPING:
+            message = msg.STOPPING
         self.current_status = message
         self.status.setText(self.text(message))
 
