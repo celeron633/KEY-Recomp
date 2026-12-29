@@ -23,7 +23,7 @@ python tools/installer/freeze.py
 
 ## 本地安装流程
 
-安装器通过子进程环境变量 `KEY_TRANSLATOR` 指定随附的翻译器，调用与[源码构建](../build/README.md#本地游戏构建)相同的 `game` 预设。[打包脚本](../../tools/build/package.py)从安装器读取提交号，在用户本机生成临时 ZIP。
+安装器通过子进程环境变量 `KEY_TRANSLATOR` 指定随附的翻译器，调用与[源码构建](../build/game.md#本地游戏构建)相同的 `game` 预设。[打包脚本](../../tools/build/package.py)从安装器读取提交号，在用户本机生成临时 ZIP。
 
 [安装流程](../../tools/installer/pipeline.py)在目标目录下独占 `.key-setup/`，让工作区、备份和安装文件位于同一卷。安装器解压并复核运行包，按光盘文件表逐项替换。替换失败时尝试还原旧文件。工作区和回滚备份的处理见[清理编译文件](usage.md#清理编译文件)。
 

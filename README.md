@@ -18,13 +18,13 @@ KEY-Recomp is a native Windows x64 recompilation of *Kirby’s Epic Yarn* (US, R
 
 Keyboard testing covers selecting a save file, skipping the intro, entering the first stage (Patch Castle) from Quilty Square, and throwing upward to break blocks and collect a star.
 
-The game plays [AX stereo audio](docs/architecture/rk5e01.md#ax-混音与播放) by default. Pass `--mute` to turn off sound. The keyboard, mouse, and an SDL3 gamepad can share one emulated Wii Remote held sideways. You can choose separate [input sources for tilt and pointing](docs/build/README.md#倾斜与指针). Gamepad support has passed tests with virtual devices. Physical controllers still need testing.
+The game plays [AX stereo audio](docs/architecture/rk5e01.md#ax-混音与播放) by default. Pass `--mute` to turn off sound. The keyboard, mouse, and an SDL3 gamepad can share one emulated Wii Remote held sideways. You can choose separate [input sources for tilt and pointing](docs/usage/controls.md#倾斜与指针). Gamepad support has passed tests with virtual devices. Physical controllers still need testing.
 
 ## Build and run
 
 To use the [Windows installer](docs/installer/usage.md), open `KEY-Recomp-Setup.exe`, select your own legally dumped US RK5E01 Rev 0 disc image (`.wbfs`, `.iso`, or `.rvz`) and choose a writable NTFS folder. Setup downloads the tools and builds the game locally. Select the same folder for upgrades to keep your saves and settings.
 
-On Windows x64, install Python 3.10 or later and run the [build script](docs/build/README.md#从光盘镜像构建) from the repository root. For the first build, replace the example path with the path to your own US RK5E01 Rev 0 disc image. The script extracts the image and sets up the toolchain automatically. The repository includes the [function map](prebuilt/README.md).
+On Windows x64, install Python 3.10 or later and run the [build script](docs/build/game.md#从光盘镜像构建) from the repository root. For the first build, replace the example path with the path to your own US RK5E01 Rev 0 disc image. The script extracts the image and sets up the toolchain automatically. The repository includes the [function map](prebuilt/README.md).
 
 ```powershell
 python tools/build/build.py "D:\Games\Kirby.wbfs"
@@ -33,11 +33,11 @@ python tools/build/build.py "D:\Games\Kirby.wbfs"
 
 If you already have the extracted files in `disc/DATA/`, omit the image path.
 
-Use the arrow keys to navigate menus, Space to confirm, and Ctrl to go back. Enter maps to the Wii Remote’s + button. Press Insert, F10, or Back + Start on a gamepad to open [in-game settings](docs/build/README.md#游戏内设置). See the [full control list and save locations](docs/build/README.md#键盘与存档) for details. If the game crashes, check `captures/crashes/` for [diagnostic logs and screenshots](docs/testing/README.md#运行时错误报告).
+Use the arrow keys to navigate menus, Space to confirm, and Ctrl to go back. Enter maps to the Wii Remote’s + button. Press Insert, F10, or Back + Start on a gamepad to open [in-game settings](docs/usage/settings.md). See the [controls](docs/usage/controls.md) and [save locations](docs/usage/launch.md#存档与配置) for details. If the game crashes, check `captures/crashes/` for [diagnostic logs and screenshots](docs/testing/README.md#运行时错误报告).
 
 ### Verify the build
 
-Verification requires a CPU with SSSE3 and SSE4.1 support. You can run it without game files or Git submodules. Follow the [build guide](docs/build/README.md) to set up LLVM-MinGW, Ninja, CMake 3.25 or later, and the .NET 8 SDK. Then run the following command from the repository root.
+Verification requires a CPU with SSSE3 and SSE4.1 support. You can run it without game files or Git submodules. Follow the [toolchain guide](docs/build/cmake.md#工具链) to set up LLVM-MinGW, Ninja, CMake 3.25 or later, and the .NET 8 SDK. Then run the following command from the repository root.
 
 ```powershell
 cmake --workflow --preset verify
@@ -55,7 +55,7 @@ The linked guides are in Simplified Chinese.
 | [gx](gx/README.md) | GX commands, vertex processing, image formats, and D3D11 rendering |
 | [tools](tools/gx_audit/) | [GX coverage analysis](docs/testing/gx-audit.md) across the DOL executable, game assets, and runtime draw calls |
 | [third_party/wiicompiled](third_party/wiicompiled/README.md) | Pinned version of the PowerPC translator and guest ABI |
-| [docs](docs/README.md) | [Development guide](docs/development/README.md), [building](docs/build/README.md), [testing](docs/testing/README.md), and [roadmap](docs/roadmap/README.md) |
+| [docs](docs/README.md) | [Development guide](docs/development/README.md), [building](docs/build/README.md), [playing the game](docs/usage/README.md), [testing](docs/testing/README.md), and [roadmap](docs/roadmap/README.md) |
 
 ## Acknowledgments
 

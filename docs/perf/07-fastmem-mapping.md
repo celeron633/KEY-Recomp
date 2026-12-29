@@ -10,7 +10,7 @@
 
 ## 合成 MEM1
 
-2026-12-22，Windows x64，Ryzen 5 9600X，LLVM-MinGW Clang 23 Release。从仓库根目录完成两版[验证构建](../build/README.md#独立访存构建)后运行。
+2026-12-22，Windows x64，Ryzen 5 9600X，LLVM-MinGW Clang 23 Release。从仓库根目录完成两版[验证构建](../build/cmake.md#独立访存构建)后运行。
 
 ```powershell
 cmake --build --preset release --target runtime_mem1_bench

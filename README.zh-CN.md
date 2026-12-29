@@ -16,20 +16,20 @@ Kirby’s Epic Yarn（美版 RK5E01）的 Windows x64 原生重编译项目。�
   <img src="docs/screenshots/star-collected.png" width="49%" alt="卡比击碎砖块并收集星星后的关卡画面">
 </p>
 
-已用键盘验证选档、跳过开场动画、从 Quilty Square 进入第一关 Patch Castle，以及向上投掷击碎砖块并收集星星。窗口默认播放 [AX 立体声](docs/architecture/rk5e01.md#ax-混音与播放)，加 `--mute` 可静音。键鼠和 SDL3 手柄可共用一只横握 Wii Remote，支持分别选择[倾斜与指针来源](docs/build/README.md#倾斜与指针)。手柄已通过虚拟设备测试，实体设备待验证。
+已用键盘验证选档、跳过开场动画、从 Quilty Square 进入第一关 Patch Castle，以及向上投掷击碎砖块并收集星星。窗口默认播放 [AX 立体声](docs/architecture/rk5e01.md#ax-混音与播放)，加 `--mute` 可静音。键鼠和 SDL3 手柄可共用一只横握 Wii Remote，支持分别选择[倾斜与指针来源](docs/usage/controls.md#倾斜与指针)。手柄已通过虚拟设备测试，实体设备待验证。
 
 ## 构建与运行
 
 使用 [Windows 安装器](docs/installer/usage.md)时，运行 `KEY-Recomp-Setup.exe`，选择自己合法导出的美版 RK5E01 Rev 0 镜像（`.wbfs`、`.iso` 或 `.rvz`）和安装目录。安装器会联网准备工具，在本机编译并安装游戏。更新时选原目录即可保留存档和设置。
 
-在 Windows x64 上使用 Python 3.10+，从仓库根目录运行[命令行构建脚本](docs/build/README.md#从光盘镜像构建)。首次传入自己的美版 RK5E01 Rev 0 镜像，脚本自动解包并准备工具链。[函数映射](prebuilt/README.md)随仓库提供。
+在 Windows x64 上使用 Python 3.10+，从仓库根目录运行[命令行构建脚本](docs/build/game.md#从光盘镜像构建)。首次传入自己的美版 RK5E01 Rev 0 镜像，脚本自动解包并准备工具链。[函数映射](prebuilt/README.md)随仓库提供。
 
 ```powershell
 python tools/build/build.py "D:\Games\Kirby.wbfs"
 .\build\rk5\key_recomp.exe
 ```
 
-已有 `disc/DATA/` 时省略镜像路径。只验证项目时，按[构建说明](docs/build/README.md)准备 LLVM-MinGW、Ninja、CMake 3.25+ 和 .NET 8 SDK 后，在仓库根目录运行
+已有 `disc/DATA/` 时省略镜像路径。只验证项目时，按[工具链说明](docs/build/cmake.md#工具链)准备 LLVM-MinGW、Ninja、CMake 3.25+ 和 .NET 8 SDK 后，在仓库根目录运行
 
 ```powershell
 cmake --workflow --preset verify
@@ -37,7 +37,7 @@ cmake --workflow --preset verify
 
 该命令在 `build/llvm/` 构建 `libgx.a`、`libruntime.a` 和 `gx_audit.exe`，并运行 33 项合成测试。CPU 需支持 SSSE3 和 SSE4.1。无需游戏文件或 Git 子模块。
 
-方向键选择，空格确认，Ctrl 返回，Enter 对应 Wii ＋ 键。按 Insert、F10 或手柄 Back + Start 打开[游戏内设置](docs/build/README.md#游戏内设置)。[完整键位与存档位置](docs/build/README.md#键盘与存档)。若运行时报错退出，查看 `captures/crashes/` 下的[诊断日志与截图](docs/testing/README.md#运行时错误报告)。
+方向键选择，空格确认，Ctrl 返回，Enter 对应 Wii ＋ 键。按 Insert、F10 或手柄 Back + Start 打开[游戏内设置](docs/usage/settings.md)。详见[完整键位](docs/usage/controls.md)和[存档位置](docs/usage/launch.md#存档与配置)。若运行时报错退出，查看 `captures/crashes/` 下的[诊断日志与截图](docs/testing/README.md#运行时错误报告)。
 
 ## 项目结构
 
@@ -47,7 +47,7 @@ cmake --workflow --preset verify
 | [gx](gx/README.md) | GX 命令、顶点、图像格式和 D3D11 |
 | [tools](tools/gx_audit/) | [GX 覆盖分析](docs/testing/gx-audit.md)，核对 DOL、资源和运行时绘制 |
 | [third_party/wiicompiled](third_party/wiicompiled/README.md) | 固定版本的翻译器和 guest ABI |
-| [docs](docs/README.md) | [开发指南](docs/development/README.md)、[构建](docs/build/README.md)、[测试](docs/testing/README.md)和[路线图](docs/roadmap/README.md) |
+| [docs](docs/README.md) | [开发指南](docs/development/README.md)、[构建](docs/build/README.md)、[游戏使用指南](docs/usage/README.md)、[测试](docs/testing/README.md)和[路线图](docs/roadmap/README.md) |
 
 ## 致谢
 

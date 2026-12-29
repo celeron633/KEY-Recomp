@@ -1,6 +1,6 @@
 # 性能优化历史
 
-后续计划见[性能路线图](../roadmap/perf.md)。当前默认使用 Checked，Fastmem 使用[独立构建](../build/README.md#独立访存构建)。
+后续计划见[性能路线图](../roadmap/perf.md)。当前默认使用 Checked，Fastmem 使用[独立构建](../build/cmake.md#独立访存构建)。
 
 ## 按提交顺序查找
 

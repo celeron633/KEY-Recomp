@@ -6,7 +6,7 @@
 
 ## 窗口记录
 
-1. 从仓库根目录启动[游戏](../build/README.md#本地游戏构建)。本次使用能到达海滩地图的 1 号存档。默认读取 `saves/RK5E01/`。若隔离存档 `local/test-profile/RK5E01/` 已有对应进度，启动时加 `--test-profile`。
+1. 从仓库根目录启动[游戏](../build/game.md#本地游戏构建)。本次使用能到达海滩地图的 1 号存档。默认读取 `saves/RK5E01/`。若隔离存档 `local/test-profile/RK5E01/` 已有对应进度，启动时加 `--test-profile`。
 2. 在海滩地图找到 Deep-Dive Deep，按 ↑ 进门，空格确认。进入水下后经过水流和水母，游到右侧能看到红色纽扣的位置。分别观察首次进入、来回游动和原地停留约 10 秒的表现。退出前记下卡顿时的画面和动作。
 3. 用 Esc 退出，保存 CSV 后再跑下一组。以相同的存档、路线和垂直同步设置比较两轮。窗口模式的耗时包含呈现。要测默认的垂直同步，两轮都去掉 `--no-vsync`。
 
@@ -56,14 +56,14 @@ $sorted | Select-Object -Last 5 | Format-Table xfb, interval_us, uploads, upload
 
 ## 直接进入关卡
 
-完成[本地游戏构建](../build/README.md#本地游戏构建)后，从仓库根目录运行。第一条列出编号 0～42 的关卡。第二条自动确认启动提示、跳过标题和世界地图，在第 1050 次显示复制后退出。去掉 `--frames 1050` 可在窗口中操作。
+完成[本地游戏构建](../build/game.md#本地游戏构建)后，从仓库根目录运行。第一条列出编号 0～42 的关卡。第二条自动确认启动提示、跳过标题和世界地图，在第 1050 次显示复制后退出。去掉 `--frames 1050` 可在窗口中操作。
 
 ```powershell
 .\build\rk5\key_recomp.exe --stage list
 .\build\rk5\key_recomp.exe --stage 22 --frames 1050 --frame-log
 ```
 
-需要已有进度且未接任务的 1 号档。启动时从 `saves/RK5E01/` 复制 NAND 和 SRAM，加 `--test-profile` 则从 `local/test-profile/RK5E01/` 复制。本次进度只写入 `local/stage/` 下的临时副本，正常退出后清理。窗口配置仍按[游戏内设置](../build/README.md#游戏内设置)保存。
+需要已有进度且未接任务的 1 号档。启动时从 `saves/RK5E01/` 复制 NAND 和 SRAM，加 `--test-profile` 则从 `local/test-profile/RK5E01/` 复制。本次进度只写入 `local/stage/` 下的临时副本，正常退出后清理。窗口配置仍按[游戏内设置](../usage/settings.md)保存。
 
 检查 `[stage]` 日志、`captures/boot.bmp` 和 `captures/frame-times.csv`。下次记录会覆盖输出。下面的离屏样本核对了角色、场地和宝石计数。关卡结算、返回地图和其余关卡待验证。
 

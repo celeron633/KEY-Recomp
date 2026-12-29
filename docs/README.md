@@ -2,7 +2,7 @@
 
 Windows x64 · Kirby’s Epic Yarn（KEY）· 美版 RK5E01
 
-[本地游戏构建](build/README.md#本地游戏构建)已验证 RK5E01 标题菜单、键盘选档、开场转场和[进入 Patch Castle](testing/README.md#进入-patch-castle)。参见[游戏内设置](build/README.md#游戏内设置)和[键盘与存档](build/README.md#键盘与存档)。
+[本地游戏构建](build/game.md#本地游戏构建)已验证 RK5E01 标题菜单、键盘选档、开场转场和[进入 Patch Castle](testing/README.md#进入-patch-castle)。操作和存档位置见[游戏使用指南](usage/README.md)。
 
 | 入口 | 内容 |
 | --- | --- |
@@ -12,7 +12,8 @@ Windows x64 · Kirby’s Epic Yarn（KEY）· 美版 RK5E01
 | [RK5E01 启动](architecture/rk5e01.md) | 启动配置、完整链接、DOL 入口、内存布局和低地址调试钩子 |
 | [技术选型](architecture/stack.md) | 已采用的组件与选择理由 |
 | [Windows 安装器](installer/README.md) | [安装与更新](installer/usage.md)、[开发与发布](installer/development.md)、[测试与验收](installer/testing.md) |
-| [编译](build/README.md) | 工具链、第三方依赖和根目录构建 |
+| [游戏使用指南](usage/README.md) | [启动与存档](usage/launch.md)、[键鼠与手柄](usage/controls.md)、[游戏内设置](usage/settings.md) |
+| [编译](build/README.md) | [源码构建与打包](build/game.md)、[工具链与验证](build/cmake.md) |
 | [WiiCompiled](../third_party/wiicompiled/README.md) | 源码范围、固定版本、FIFO 接口差异和更新步骤 |
 | [测试](testing/README.md) | 自动测试、硬件验证和[运行时错误报告](testing/README.md#运行时错误报告) |
 | [GX 实现进度](roadmap/gx.md) | 按功能查看渲染支持范围、验证证据和剩余缺口 |

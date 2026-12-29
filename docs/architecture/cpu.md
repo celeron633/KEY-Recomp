@@ -2,7 +2,7 @@
 
 手写基线与 WiiCompiled 生成的 C++ 都包含 [guest_abi.h](../../third_party/wiicompiled/runtime/include/guest_abi/guest_abi.h)。LLVM-MinGW 保留 Win64 公开入口和 System V 函数体之间的调用约定。当前已验证启动、绘制和范围访存合成函数及其注册表，并通过[游戏启动配置](rk5e01.md#游戏启动配置)进入 Patch Castle。
 
-[合成样本](../../runtime/tests/translation/Program.cs)按大端序组装 PowerPC 指令，用 `FunctionTranslator` 逐个翻译函数。关闭叶函数内联以保留一次真实的跨函数调用。`TranslatedBuildShardEmitter` 生成函数和注册表。测试从注册表查找入口，绘制函数通过 `bl` 调用顶点函数，最后经间接分发补齐写管道。见[构建方式](../build/README.md)和[通过条件](../testing/README.md)。
+[合成样本](../../runtime/tests/translation/Program.cs)按大端序组装 PowerPC 指令，用 `FunctionTranslator` 逐个翻译函数。关闭叶函数内联以保留一次真实的跨函数调用。`TranslatedBuildShardEmitter` 生成函数和注册表。测试从注册表查找入口，绘制函数通过 `bl` 调用顶点函数，最后经间接分发补齐写管道。见[构建方式](../build/cmake.md#合成指令如何参与构建)和[通过条件](../testing/README.md)。
 
 ## 函数分发
 
@@ -40,7 +40,7 @@
 
 `Memory::Init(256)` 只建立 256 字节 MEM1 的三个窗口。跨页访问必须完整落在同一窗口内。越界、地址回绕和未支持的 MMIO 访问抛出 `Memory::AccessViolation`，包含地址、长度和当前函数入口。`ResolveGuestRam` 仅为 RAM 返回指针，供 FIFO 及采集器使用。返回的指针只供当前操作使用。跨过 guest 执行、GPU 写入或重新初始化后要重新解析。
 
-两个[构建](../build/README.md#独立访存构建)共用[带检查的主机适配](../../third_party/wiicompiled/README.md)。每个 1 MiB 页的末尾另有至少 7 字节连续 RAM 时，才能直接读最长 8 字节的非对齐标量。装入固定 DOL 后，只有位于最后一个代码段之后的完整 MEM1 数据页及 MEM2 数据页才开放快速标量写入。末页、未映射区和 MMIO 保留检查路径。
+两个[构建](../build/cmake.md#独立访存构建)共用[带检查的主机适配](../../third_party/wiicompiled/README.md)。每个 1 MiB 页的末尾另有至少 7 字节连续 RAM 时，才能直接读最长 8 字节的非对齐标量。装入固定 DOL 后，只有位于最后一个代码段之后的完整 MEM1 数据页及 MEM2 数据页才开放快速标量写入。末页、未映射区和 MMIO 保留检查路径。
 
 Checked 通过页偏移定位主机存储。Fastmem 在 [fastmem.cpp](../../runtime/src/fastmem.cpp) 从 16 TiB 处预留 4 GiB，按地址升序切分占位区。每个内存区用一个匿名 Windows 文件映射，三个客机窗口和独立主机视图共享数据。RK5E01 实际配置为 24 MiB MEM1 和 64 MiB MEM2。合成小窗口只在系统映射时向上取整，访问仍以原始长度为界。配置错误保留旧 RAM。重载时先释放旧映射，系统调用失败会释放已创建的视图、占位区和句柄，保持 RAM 未初始化并报告原因。
 

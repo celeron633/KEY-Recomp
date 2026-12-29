@@ -1,6 +1,6 @@
 # 安装和更新游戏
 
-[安装器文档](README.md) · [游戏内设置](../build/README.md#游戏内设置) · [键盘与存档](../build/README.md#键盘与存档)
+[安装器文档](README.md) · [游戏内设置](../usage/settings.md) · [默认按键](../usage/controls.md#默认按键) · [存档位置](../usage/launch.md#存档与配置)
 
 ## 安装前准备
 

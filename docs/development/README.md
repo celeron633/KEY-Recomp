@@ -2,8 +2,8 @@
 
 从仓库根目录工作。修改前用 `git status -sb` 确认工作区状态，查看[项目约定](../../AGENTS.md)和对应模块的说明（[runtime](../../runtime/AGENTS.md)、[gx](../../gx/AGENTS.md)、[docs](../AGENTS.md)）。
 
-- 日常开发用[一键验证](../build/README.md#一键验证)，合成测试无需游戏文件。
-- 需要观察游戏行为时，按[本地游戏构建](../build/README.md#本地游戏构建)准备输入，再按[启动验收](../testing/README.md#本地游戏启动)核对窗口和离屏读回。已验证范围和后续任务见[路线图](../roadmap/README.md)。
+- 日常开发用[一键验证](../build/cmake.md#一键验证)，合成测试无需游戏文件。
+- 需要观察游戏行为时，按[本地游戏构建](../build/game.md#本地游戏构建)准备输入，再按[启动验收](../testing/README.md#本地游戏启动)核对窗口和离屏读回。已验证范围和后续任务见[路线图](../roadmap/README.md)。
 
 ## 代码入口
 

@@ -4,7 +4,7 @@
 
 ## 静态扫描
 
-在仓库根目录执行。第一条命令只需要[构建工具链](../build/README.md#工具链)，第二条还需要[本地游戏输入](../build/README.md#本地游戏构建)。
+在仓库根目录执行。第一条命令只需要[构建工具链](../build/cmake.md#工具链)，第二条还需要[本地游戏输入](../build/game.md#本地游戏构建)。
 
 ```powershell
 cmake --workflow --preset verify
@@ -24,7 +24,7 @@ cmake --workflow --preset verify
 
 ## 运行时统计
 
-用 [game 预设](../build/README.md#本地游戏构建)构建后，窗口或离屏启动时加 `--gx-audit`。下面的命令使用隔离存档，另会覆盖 `captures/boot.bmp`。
+用 [game 预设](../build/game.md#本地游戏构建)构建后，窗口或离屏启动时加 `--gx-audit`。下面的命令使用隔离存档，另会覆盖 `captures/boot.bmp`。
 
 ```powershell
 .\build\rk5\key_recomp.exe --test-profile --frames 120 --gx-audit

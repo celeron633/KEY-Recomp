@@ -4,7 +4,7 @@
 
 ## 记录方法
 
-完成[本地游戏构建](../build/README.md#本地游戏构建)后，在根目录运行 `.\build\rk5\key_recomp.exe --test-profile --frame-log`。从同一存档进入目标关卡，在相同位置停留数秒再退出。日志写入 `captures/frame-times.csv`，下次启用时覆盖。要对照窗口同步的影响，可在下一次运行时加 `--no-vsync`。
+完成[本地游戏构建](../build/game.md#本地游戏构建)后，在根目录运行 `.\build\rk5\key_recomp.exe --test-profile --frame-log`。从同一存档进入目标关卡，在相同位置停留数秒再退出。日志写入 `captures/frame-times.csv`，下次启用时覆盖。要对照窗口同步的影响，可在下一次运行时加 `--no-vsync`。
 
 [记录入口](../../runtime/game/main.cpp)使用主机单调时钟。首个 XFB 没有前一帧可比较，日志从第二次显示复制开始。只在启用记录时对复制命令单独计时。
 

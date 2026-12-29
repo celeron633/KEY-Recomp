@@ -1,6 +1,6 @@
 # 测试
 
-先运行[一键构建](../build/README.md)。自动测试使用合成数据，33 项均应通过。游戏性能另见 [Deep-Dive Deep 记录与复测](../perf/91-deep-dive-deep.md)及[性能优化历史](../perf/README.md)。
+先运行[一键验证](../build/cmake.md#一键验证)。自动测试使用合成数据，33 项均应通过。游戏性能另见 [Deep-Dive Deep 记录与复测](../perf/91-deep-dive-deep.md)及[性能优化历史](../perf/README.md)。
 
 | CTest | 检查内容 |
 | --- | --- |
@@ -33,7 +33,7 @@
 
 在仓库根目录运行 `python -B tools/build/test_build.py -v`。这组[独立测试](../../tools/build/test_build.py)使用合成光盘、函数映射、压缩包和模拟的外部命令，不联网。检查首次导入和复用、文件头与扩展名不符时在下载前拒绝导入、错误修订与文件损坏、部分导出清理、已有文件保护、下载摘要和工具复用。随附映射缺失或损坏时应报错，即使 `local/` 中存在旧映射也不能替代。保留独立入口，让 `verify` 无需 Python。
 
-真实镜像验收在全新源码目录中进行，起初没有 `disc/`、`local/`、`generated/` 和 `build/`。按[从光盘镜像构建](../build/README.md#从光盘镜像构建)传入美版 RK5E01 Rev 0 镜像。已验证含中文、空格和单引号的路径，脚本复用 PATH 中的 CMake 和 Ninja，自动下载 DolphinTool、LLVM-MinGW 和 .NET 8 SDK。导出的 2,815 个文件与已有解包数据逐个比对 SHA-256，全部一致。
+真实镜像验收在全新源码目录中进行，起初没有 `disc/`、`local/`、`generated/` 和 `build/`。按[从光盘镜像构建](../build/game.md#从光盘镜像构建)传入美版 RK5E01 Rev 0 镜像。已验证含中文、空格和单引号的路径，脚本复用 PATH 中的 CMake 和 Ninja，自动下载 DolphinTool、LLVM-MinGW 和 .NET 8 SDK。导出的 2,815 个文件与已有解包数据逐个比对 SHA-256，全部一致。
 
 格式兼容性验收使用同一份本地 WBFS 制作的临时 Wii ISO 和 RVZ。分别在没有 `disc/DATA/` 的目录执行 `build.py` 的 `--prepare-only`，两种格式都通过校验，解包的 2,815 个文件与 WBFS 的相对路径及 SHA-256 全部一致。完整编译、打包和启动验收使用 WBFS。
 
@@ -45,7 +45,7 @@
 
 上面的 Python 测试也检查 ZIP 名称、目录结构和逐文件内容。额外放入光盘目录的文件、存档、设置和抓帧均应排除。缺少输入或写入失败时，原有同名 ZIP 应保持不变，临时目录应清理。
 
-本机验收时按[打包运行](../build/README.md#打包运行)生成 ZIP，核对文件名后缀与 `git rev-parse HEAD` 输出的前五位一致。完整解压到仓库外的新目录，从该目录执行 `.\key_recomp.exe --frames 120 --test-profile`，按[本地游戏启动](#本地游戏启动)检查入口、截图和退出码。
+本机验收时按[打包游戏](../build/game.md#打包游戏)生成 ZIP，核对文件名后缀与 `git rev-parse HEAD` 输出的前五位一致。完整解压到仓库外的新目录，从该目录执行 `.\key_recomp.exe --frames 120 --test-profile`，按[本地游戏启动](#本地游戏启动)检查入口、截图和退出码。
 
 ## 显示列表内的纹理校验
 
@@ -71,7 +71,7 @@ Deep-Dive Deep（关卡 22），RTX 3060，DX11 硬件设备，2 倍内部分辨
 
 ## 本地游戏启动
 
-这是单独的本机验证。完成[本地游戏构建](../build/README.md#本地游戏构建)后，从仓库根目录运行以下命令。它会覆盖 `captures/boot.bmp`。
+这是单独的本机验证。完成[本地游戏构建](../build/game.md#本地游戏构建)后，从仓库根目录运行以下命令。它会覆盖 `captures/boot.bmp`。
 
 ```powershell
 .\build\rk5\key_recomp.exe --frames 120
@@ -94,7 +94,7 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 
 `runtime.gamepad` 注入左摇杆、右摇杆、扳机、肩键、面键、加速度计和陀螺仪样本，检查方向、量程及传感器数据，验证改绑、自动来源避让、阈值、校准匹配和预览设备切换，移除设备后应读到空状态。本机通过上述测试。使用隔离存档、静音、扳机倾斜和右摇杆指针启动窗口版，完成 224 次显示复制后正常退出。该检查只覆盖启动和退出。
 
-实体设备待验证。按[倾斜与指针](../build/README.md#倾斜与指针)启动，进入需要倾斜的场景。分别按 LT、RT 应向相反方向转动，等量按下应回正。按 Q 或 E 应暂时覆盖手柄，松开恢复。进入启用红外的菜单，核对鼠标位置、左键确认、陀螺仪方向和右摇杆回中。拔掉手柄应能继续用键鼠，失焦期间不应产生操作。
+实体设备待验证。按[倾斜与指针](../usage/controls.md#倾斜与指针)启动，进入需要倾斜的场景。分别按 LT、RT 应向相反方向转动，等量按下应回正。按 Q 或 E 应暂时覆盖手柄，松开恢复。进入启用红外的菜单，核对鼠标位置、左键确认、陀螺仪方向和右摇杆回中。拔掉手柄应能继续用键鼠，失焦期间不应产生操作。
 
 ## 游戏内设置
 
@@ -126,7 +126,7 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 
 ## 标题与跳过开场动画
 
-从仓库根目录运行 `.\build\rk5\key_recomp.exe --test-profile`。此参数将测试 NAND 与 SRAM 隔离在 `local/test-profile/RK5E01/`。再次运行会读回同一份测试存档。按键见[键盘与存档](../build/README.md#键盘与存档)。
+从仓库根目录运行 `.\build\rk5\key_recomp.exe --test-profile`。此参数将测试 NAND 与 SRAM 隔离在 `local/test-profile/RK5E01/`。再次运行会读回同一份测试存档。按键见[默认按键](../usage/controls.md#默认按键)。
 
 1. 经过腕带和横握说明。首次进入时确认创建存档，等游戏写入完成。实测生成 `FLF.bin`、30 份 `GF_*.jpg` 和 `banner.bin`。首次查询文件时 `-106` 表示文件不存在，重复创建目录时 `-105` 表示目录已存在。检查随后的文件创建和重命名结果。
 2. 在标题按 ↓ 选中 TWO PLAYERS，按 ↑ 回到 ONE PLAYER。空格进入选档，Ctrl 返回标题。重新进入，选择标有 New Game 的空档并确认。
