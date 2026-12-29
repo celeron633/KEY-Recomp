@@ -29,6 +29,22 @@ PLAY = Message("Play", "启动游戏")
 OPEN_FOLDER = Message("Open folder", "打开目录")
 SHOW_LOG = Message("Show log", "展开日志")
 HIDE_LOG = Message("Hide log", "收起日志")
+AUTO_CLEAN = Message("Remove build files after setup", "安装结束后清理编译文件")
+CLEAN = Message("Clean build files", "清理编译文件")
+CLEAN_CONFIRM = Message("Delete this temporary folder and its contents, including any local package?\n\n{path}\n\n"
+                        "Close any other setup windows first. Your game, saves and tool cache will stay in place.",
+                        "确定删除以下临时目录及其内容（包括本地运行包）吗？\n\n{path}\n\n"
+                        "请先关闭其他安装器。已安装的游戏、存档和工具缓存会保留。")
+CLEANING = Message("Cleaning build files…", "正在清理编译文件…")
+CLEANED = Message("Build files removed.", "编译文件已清理。")
+CLEAN_FAILED = Message("Could not clean build files", "无法清理编译文件")
+NO_BUILD_FILES = Message("No build files found in the selected folder.", "所选安装目录中没有待清理的编译文件。")
+BUILD_FILES_KEPT = Message("Build files kept in {path}. Clean them before reinstalling.",
+                           "编译文件已保留在 {path}，重新安装前请先清理。")
+UNKNOWN_WORKSPACE = Message("This folder contains unrecognized files. Nothing was deleted. Check {path}.",
+                            "无法确认目录内容，未删除任何文件。请检查 {path}。")
+BACKUP_PRESENT = Message("An installation backup exists. Check .key-backup and recover your files first.",
+                         "检测到安装备份，请先检查 .key-backup 并恢复文件。")
 
 PROGRESS = Message("Installation progress", "安装进度")
 READY = Message("Ready to install", "等待安装")
@@ -71,5 +87,5 @@ RESTORE_FAILED = Message("Could not restore {file}. Keep the backup and check {b
                          "还原失败，请保留备份并检查 {backup}（{file}）")
 UNEXPECTED_PATH = Message("Unexpected path in the package: {name}", "运行包包含意外路径：{name}")
 MISSING_EXE = Message("The game executable is missing from the package.", "运行包缺少游戏程序。")
-WORKSPACE_BUSY = Message("Setup is running or was interrupted. Check the .key-setup and .key-backup folders.",
-                         "安装正在进行或上次安装中断，请检查 .key-setup 和 .key-backup 目录。")
+WORKSPACE_BUSY = Message("Setup is running or build files remain. When setup stops, choose Clean build files.",
+                         "安装正在进行或存在上次的编译文件。请在安装结束后点击“清理编译文件”。")

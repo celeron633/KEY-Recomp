@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Build from a private Wii disc image and install only the validated runtime package."""
 
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -21,6 +22,9 @@ import setup_messages as msg
 GAME = "key_recomp.exe"
 TRANSLATOR = "translator/Translator.Cli.exe"
 BUNDLE = Path(__file__).with_name("source.zip")
+WORKSPACE = ".key-setup"
+MARKER = ".key-recomp-workspace"
+MARKER_CONTENT = b"KEY-Recomp"
 
 
 def tool_cache() -> Path:
@@ -38,12 +42,19 @@ def check_path(path: Path, directory: bool) -> None:
         raise ValueError(msg.INVALID_PATH.format(path=path))
 
 
-def check_destination(out: Path, cache: Path) -> None:
-    if not out.is_absolute() or out == Path(out.anchor):
+def check_root(out: Path, cache: Path) -> None:
+    if not out.is_absolute():
         raise ValueError(msg.INVALID_FOLDER)
     check_path(out, True)
-    if out.resolve().is_relative_to(cache.resolve()) or cache.resolve().is_relative_to(out.resolve()):
+    root, tools = out.resolve(), cache.resolve()
+    if root == Path(root.anchor):
+        raise ValueError(msg.INVALID_FOLDER)
+    if root.is_relative_to(tools) or tools.is_relative_to(root):
         raise ValueError(msg.CACHE_OVERLAP)
+
+
+def check_destination(out: Path, cache: Path) -> None:
+    check_root(out, cache)
     if not out.exists():
         return
     check_path(out / GAME, False)
@@ -126,18 +137,115 @@ def unpack_source(root: Path) -> str:
     return revision
 
 
-def install(image: Path, out: Path, status, log) -> None:
+@contextmanager
+def workspace_lock(out: Path):
+    # Windows releases the lock on process exit, including an interrupted setup.
+    lock = out / ".key-setup.lock"
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_TEMPORARY)
+    except (FileExistsError, PermissionError) as error:
+        if not os.path.lexists(lock):
+            raise
+        raise ValueError(msg.WORKSPACE_BUSY) from error
+    try:
+        yield
+    finally:
+        os.close(fd)
+
+
+def cleanup_target(out: Path) -> Path:
+    check_root(out, tool_cache().parent)
+    work = out / WORKSPACE
+    check_path(work, True)
+    if not work.exists():
+        raise ValueError(msg.NO_BUILD_FILES)
+    if os.path.lexists(out / ".key-backup"):
+        raise ValueError(msg.BACKUP_PRESENT)
+    if work.resolve(strict=True) != out.resolve(strict=True) / WORKSPACE:
+        raise ValueError(msg.INVALID_PATH.format(path=work))
+    return work
+
+
+def inspect_tree(folder: Path) -> None:
+    # Reject links and user images before deleting any files.
+    with os.scandir(folder) as entries:
+        for item in entries:
+            if item.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise ValueError(msg.INVALID_PATH.format(path=item.path))
+            if item.is_dir(follow_symlinks=False):
+                inspect_tree(Path(item.path))
+            elif Path(item.name).suffix.lower() in build.IMAGE_HEADERS:
+                raise ValueError(msg.UNKNOWN_WORKSPACE.format(path=item.path))
+
+
+def remove_workspace(work: Path) -> None:
+    # Keep the marker until the last file so a cleanup blocked by a lock can be retried.
+    check_path(work, True)
+    if work.name != WORKSPACE or work.resolve(strict=True) != work.parent.resolve(strict=True) / WORKSPACE:
+        raise ValueError(msg.INVALID_PATH.format(path=work))
+    for path in list(work.iterdir()):
+        if path.name == MARKER:
+            continue
+        if path.is_dir():
+            check_path(path, True)
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    (work / MARKER).unlink(missing_ok=True)
+    work.rmdir()
+
+
+def clean_build_files(out: Path) -> None:
+    """Remove only a recognized, idle setup workspace, never the install folder."""
+    check_root(out, tool_cache().parent)
+    with workspace_lock(out):
+        work = cleanup_target(out)
+        with ZipFile(BUNDLE) as source:
+            allowed = {name.split("/", 1)[0] for name in source.namelist()}
+        allowed.update({MARKER, "build", "generated", "disc", "stage"})
+        if any(p.name not in allowed for p in work.iterdir()):
+            raise ValueError(msg.UNKNOWN_WORKSPACE.format(path=work))
+        inspect_tree(work)
+        marker = work / MARKER
+        if marker.exists():
+            if (not marker.is_file() or marker.stat().st_size != len(MARKER_CONTENT)
+                    or marker.read_bytes() != MARKER_CONTENT):
+                raise ValueError(msg.UNKNOWN_WORKSPACE.format(path=work))
+        else:
+            # Earlier installers had no marker. Match their translator and verified map.
+            if not (work / TRANSLATOR).is_file() or not (work / "CMakePresets.json").is_file():
+                raise ValueError(msg.UNKNOWN_WORKSPACE.format(path=work))
+            build.validate_map(work)
+            marker.write_bytes(MARKER_CONTENT)
+        remove_workspace(work)
+
+
+@contextmanager
+def build_workspace(out: Path, auto_clean: bool, log):
+    with workspace_lock(out):
+        work = out / WORKSPACE
+        work.mkdir()
+        try:
+            (work / MARKER).write_bytes(MARKER_CONTENT)
+            yield work
+        finally:
+            if auto_clean:
+                remove_workspace(work)
+            else:
+                log(msg.BUILD_FILES_KEPT.format(path=work))
+
+
+def install(image: Path, out: Path, status, log, *, auto_clean: bool = True) -> None:
     build.validate_image(image)
     cache = tool_cache()
-    # The fixed directory doubles as an exclusive lock. Never clean a previous run's files.
-    work = out / ".key-setup"
-    if (out / ".key-backup").exists() or work.exists():
+    if os.path.lexists(out / ".key-backup"):
+        raise ValueError(msg.BACKUP_PRESENT)
+    if os.path.lexists(out / WORKSPACE):
         raise ValueError(msg.WORKSPACE_BUSY)
     check_destination(out, cache.parent)
     out.mkdir(parents=True, exist_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
-    work.mkdir()
-    try:
+    with build_workspace(out, auto_clean, log) as work:
         status(1)
         revision = unpack_source(work)
         log(f"KEY-Recomp {revision[:8]}   ·   {work}")
@@ -151,8 +259,6 @@ def install(image: Path, out: Path, status, log) -> None:
         shutil.rmtree(work / "disc")
         status(5)
         install_package(archive, work / "stage", out)
-    finally:
-        shutil.rmtree(work)
 
 
 def self_test() -> None:

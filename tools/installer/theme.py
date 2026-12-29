@@ -6,7 +6,7 @@ import sys
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
-from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QTabBar, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QCheckBox, QHBoxLayout, QLabel, QPushButton, QTabBar, QVBoxLayout, QWidget
 
 
 STYLE = """
@@ -24,6 +24,8 @@ QLineEdit:disabled { color: #77786c; }
 QLineEdit { placeholder-text-color: #79796f; }
 QPushButton#detail { background: transparent; color: #98516b; border: none; padding: 6px 0; }
 QPushButton#detail:hover { text-decoration: underline; }
+QPushButton#detail:disabled { color: #928b80; }
+QCheckBox { font-size: 13px; }
 QProgressBar { border: none; background: #ece8d8; border-radius: 5px; }
 QProgressBar::chunk { background: #bd6385; border-radius: 5px; }
 QPlainTextEdit { font: 13px 'Consolas'; }
@@ -171,6 +173,45 @@ class Card(QWidget):
         p.setPen(QPen(QColor("#fff8eb"), 2, cap=Qt.PenCapStyle.RoundCap))
         p.drawLine(-3, -3, 3, 3)
         p.drawLine(-3, 3, 3, -3)
+
+
+class FabricCheckBox(QCheckBox):
+    def __init__(self):
+        super().__init__()
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def sizeHint(self):
+        return QSize(35 + self.fontMetrics().horizontalAdvance(self.text()), max(28, self.fontMetrics().height()))
+
+    def hitButton(self, point):
+        return self.rect().contains(point)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not self.isEnabled():
+            p.setOpacity(.55)
+        checked = self.isChecked()
+        hover = self.isEnabled() and self.underMouse()
+        box = QRectF(1, (self.height() - 24) / 2 + int(self.isDown()), 22, 22)
+        fill = ("#a44768" if hover else "#b65779") if checked else ("#f7e1dd" if hover else "#f6eedc")
+        edge = "#974462" if checked or hover else "#c9bda3"
+        patch(p, box, fill, edge, None, 7)
+        p.setPen(seam("#f5c2d2" if checked else "#bdae8e", 1))
+        p.drawRoundedRect(box.adjusted(3, 3, -3, -3), 4, 4)
+        if checked:
+            tick = QPainterPath()
+            tick.moveTo(6.5, 11)
+            tick.lineTo(10, 14.5)
+            tick.lineTo(16, 7.5)
+            p.setPen(QPen(QColor("#fffaf0"), 2.5, Qt.PenStyle.SolidLine,
+                          Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.drawPath(tick.translated(box.topLeft()))
+        if self.hasFocus():
+            p.setPen(QPen(QColor("#753651"), 1.5))
+            p.drawRoundedRect(box, 7, 7)
+        p.setPen(QColor("#8d3e5c" if hover else "#4b594a"))
+        p.drawText(self.rect().adjusted(32, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, self.text())
 
 
 class FabricButton(QPushButton):

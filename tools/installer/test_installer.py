@@ -57,6 +57,7 @@ class InstallerTests(unittest.TestCase):
         source = self.root / "source.zip"
         with ZipFile(source, "w") as archive:
             archive.comment = b"abcde" * 8
+            archive.writestr("CMakePresets.json", b"{}")
             archive.writestr("prebuilt/RK5E01-functions.txt", MAPPING)
             archive.writestr(pipeline.TRANSLATOR, b"translator")
         for mock in (patch.object(pipeline, "BUNDLE", source),
@@ -70,7 +71,7 @@ class InstallerTests(unittest.TestCase):
         self.assertIn(name, {"cmake", "ninja", "llvm-mingw", "dolphin"})
         return local / name
 
-    def install(self, binary=b"game"):
+    def install(self, binary=b"game", *, auto_clean=True):
         def extract(command, **kwargs):
             self.assertEqual(command[1:4], ["extract", "-i", self.image.resolve()])
             export(Path(command[5]) / "DATA")
@@ -85,10 +86,75 @@ class InstallerTests(unittest.TestCase):
         with (patch.object(subprocess, "run", side_effect=extract),
               patch.object(subprocess, "check_output", side_effect=AssertionError("unexpected Git invocation")),
               patch.object(build, "compile_game", side_effect=compile_game)):
-            pipeline.install(self.image, self.out, stages.append, print)
+            pipeline.install(self.image, self.out, stages.append, print, auto_clean=auto_clean)
         self.assertEqual(stages, [1, 2, 3, 4, 5])
-        self.assertFalse((self.out / ".key-setup").exists())
+        self.assertEqual((self.out / ".key-setup").exists(), not auto_clean)
+        self.assertFalse((self.out / ".key-setup.lock").exists())
         self.assertFalse((self.out / ".key-backup").exists())
+
+    def test_keep_and_clean_build_files(self):
+        self.install(auto_clean=False)
+        work = self.out / ".key-setup"
+        self.assertTrue((work / "build/key_recomp-abcde.zip").is_file())
+        keep = [self.out / "saves/RK5E01/game.bin", self.out / "local/settings.json",
+                self.out / "captures/frame.bmp", self.cache / "tool.exe"]
+        for path in keep:
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(b"private")
+        with self.assertRaises(ValueError):
+            self.install()
+        pipeline.clean_build_files(self.out)
+        self.assertFalse(work.exists())
+        self.assertEqual((self.out / GAME).read_bytes(), b"game")
+        build.validate_disc(self.out / "disc/DATA")
+        for path in keep:
+            self.assertEqual(path.read_bytes(), b"private")
+        self.install(b"updated")
+
+    def test_cleanup_requires_inactive_recognized_workspace(self):
+        self.out.mkdir()
+        work = self.out / ".key-setup"
+        with pipeline.build_workspace(self.out, False, print):
+            with self.assertRaisesRegex(ValueError, "安装正在进行"):
+                pipeline.clean_build_files(self.out)
+            self.assertTrue(work.is_dir())
+        for path in (self.out / ".key-backup", work / "personal.txt", work / "build/user.iso"):
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"private")
+            with self.assertRaises(ValueError):
+                pipeline.clean_build_files(self.out)
+            self.assertEqual(path.read_bytes(), b"private")
+            path.unlink()
+        (work / pipeline.MARKER).unlink()
+        with self.assertRaises(ValueError):
+            pipeline.clean_build_files(self.out)
+        pipeline.unpack_source(work)
+        pipeline.clean_build_files(self.out)
+        self.assertFalse(work.exists())
+
+    def test_cleanup_after_failure_and_locked_file(self):
+        with self.assertRaisesRegex(ValueError, GAME):
+            self.install(b"", auto_clean=False)
+        work = self.out / ".key-setup"
+        with (work / "build/rk5" / GAME).open("rb"), self.assertRaises(PermissionError):
+            pipeline.clean_build_files(self.out)
+        self.assertTrue((work / pipeline.MARKER).exists())
+        pipeline.clean_build_files(self.out)
+        self.assertFalse(work.exists())
+        self.install()
+
+    def test_cleanup_refuses_junctions(self):
+        self.install(auto_clean=False)
+        save = self.out / "saves/game.bin"
+        save.parent.mkdir()
+        save.write_bytes(b"private")
+        subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                        "New-Item -ItemType Junction -Path '.key-setup/build/link' -Target (Resolve-Path saves) | Out-Null"],
+                       cwd=self.out, check=True)
+        with self.assertRaisesRegex(ValueError, "链接"):
+            pipeline.clean_build_files(self.out)
+        self.assertEqual(save.read_bytes(), b"private")
+        self.assertTrue((self.out / ".key-setup/build/rk5" / GAME).is_file())
 
     def test_install_each_image_format(self):
         for suffix, data in IMAGES.items():

@@ -39,15 +39,16 @@ class Worker(QThread):
     line = pyqtSignal(object)
     report = pyqtSignal(object, object)
 
-    def __init__(self, image, out):
+    def __init__(self, image, out, auto_clean):
         super().__init__()
         self.image, self.out = image, out
+        self.auto_clean = auto_clean
         self.error = None
 
     def run(self):
         token = pipeline.build.progress_sink.set(self.report.emit)
         try:
-            pipeline.install(self.image, self.out, self.status.emit, self.line.emit)
+            pipeline.install(self.image, self.out, self.status.emit, self.line.emit, auto_clean=self.auto_clean)
         except Exception as error:
             self.error = error_message(error)
             if not error.args or not isinstance(error.args[0], msg.Message):
@@ -57,15 +58,64 @@ class Worker(QThread):
             pipeline.build.progress_sink.reset(token)
 
 
+class CleanupWorker(QThread):
+    def __init__(self, out):
+        super().__init__()
+        self.out = out
+        self.error = None
+
+    def run(self):
+        try:
+            pipeline.clean_build_files(self.out)
+        except Exception as error:
+            self.error = error_message(error)
+
+
 class Window(SetupView):
     def __init__(self):
         super().__init__()
         self.worker = None
+        self.cleaner = None
         self.out.setText(str(Path.home() / "Games/KEY-Recomp"))
         self.browse_image.clicked.connect(self.choose_image)
         self.browse_folder.clicked.connect(self.choose_folder)
         self.open.clicked.connect(self.open_folder)
         self.action.clicked.connect(self.start)
+        self.clean.clicked.connect(self.clean_build_files)
+
+    def clean_build_files(self):
+        out = Path(self.out.text().strip().strip('"'))
+        try:
+            work = pipeline.cleanup_target(out)
+        except (ValueError, OSError) as error:
+            message = error_message(error)
+            if message == msg.NO_BUILD_FILES:
+                self.set_status(message)
+            else:
+                QMessageBox.warning(self, self.text(msg.CLEAN_FAILED), self.text(message))
+            return
+        if QMessageBox.question(self, self.text(msg.CLEAN), self.text(msg.CLEAN_CONFIRM.format(path=work)),
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        self.cleaner = CleanupWorker(out)
+        self.cleaner.finished.connect(self.cleanup_done)
+        self.clean.setEnabled(False)
+        self.inputs.setEnabled(False)
+        self.action.setEnabled(False)
+        self.set_status(msg.CLEANING)
+        self.cleaner.start()
+
+    def cleanup_done(self):
+        error = self.cleaner.error
+        self.cleaner = None
+        self.clean.setEnabled(True)
+        self.inputs.setEnabled(self.current_action != msg.PLAY)
+        self.action.setEnabled(True)
+        self.set_status(msg.CLEAN_FAILED if error else msg.CLEANED)
+        self.append(error or msg.CLEANED)
+        if error:
+            QMessageBox.warning(self, self.text(msg.CLEAN_FAILED), self.text(error))
 
     def open_folder(self):
         try:
@@ -97,6 +147,7 @@ class Window(SetupView):
                 QMessageBox.warning(self, self.text(msg.LAUNCH_FAILED), str(error))
             return
         self.inputs.setEnabled(False)
+        self.clean.setEnabled(False)
         self.action.setEnabled(False)
         self.set_action(msg.INSTALLING)
         self.set_status(msg.CHECKING)
@@ -104,7 +155,8 @@ class Window(SetupView):
         self.log.clear()
         self.show_step(0)
         self.bar.setRange(0, 0)
-        self.worker = Worker(Path(self.image.text().strip().strip('"')), Path(self.out.text().strip().strip('"')))
+        self.worker = Worker(Path(self.image.text().strip().strip('"')), Path(self.out.text().strip().strip('"')),
+                             self.auto_clean.isChecked())
         self.worker.status.connect(self.stage)
         self.worker.line.connect(self.on_output)
         self.worker.report.connect(self.append)
@@ -121,6 +173,7 @@ class Window(SetupView):
 
     def done(self):
         self.bar.setRange(0, 100)
+        self.clean.setEnabled(True)
         self.action.setEnabled(True)
         if self.worker.error is not None:
             self.set_status(msg.CHECK_LOG)
@@ -138,6 +191,9 @@ class Window(SetupView):
             self.set_action(msg.PLAY)
 
     def closeEvent(self, event):
+        if self.cleaner:
+            event.ignore()
+            return
         if self.worker and self.worker.isRunning():
             event.ignore()
             QMessageBox.information(self, self.text(msg.INSTALLING), self.text(msg.WAIT))

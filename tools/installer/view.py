@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPr
 
 from pipeline import build
 import setup_messages as msg
-from theme import Banner, Card, FabricButton, Linen, STYLE
+from theme import Banner, Card, FabricButton, FabricCheckBox, Linen, STYLE
 
 
 class SetupView(Linen):
@@ -39,7 +39,11 @@ class SetupView(Linen):
         fields.setContentsMargins(0, 0, 0, 0)
         fields.setSpacing(10)
         self.image, self.browse_image = self.path_field(fields, msg.DISC_IMAGE, "#e5ba67", msg.DISC_HINT)
-        self.out, self.browse_folder = self.path_field(fields, msg.INSTALL_FOLDER, "#80b2c9", msg.FOLDER_HINT)
+        self.auto_clean = FabricCheckBox()
+        self.auto_clean.setChecked(True)
+        self.labels.append((self.auto_clean, msg.AUTO_CLEAN))
+        self.out, self.browse_folder = self.path_field(fields, msg.INSTALL_FOLDER, "#80b2c9", msg.FOLDER_HINT,
+                                                       self.auto_clean)
         columns.addWidget(self.inputs, 5)
         columns.addWidget(self.progress_card(), 3)
 
@@ -65,7 +69,7 @@ class SetupView(Linen):
         self.refresh_language()
         self.resize(844, self.sizeHint().height())
 
-    def path_field(self, layout, title, color, hint):
+    def path_field(self, layout, title, color, hint, option=None):
         card = Card(color)
         row = QHBoxLayout()
         edit = QLineEdit()
@@ -76,6 +80,8 @@ class SetupView(Linen):
         note = QLabel(objectName="hint")
         note.setWordWrap(True)
         card.body.addWidget(note)
+        if option is not None:
+            card.body.addWidget(option)
         self.labels.extend([(card.heading, title), (button, msg.BROWSE), (note, hint)])
         layout.addWidget(card)
         return edit, button
@@ -98,9 +104,15 @@ class SetupView(Linen):
             card.body.addWidget(step)
         card.body.addStretch()
         self.detail = QPushButton(objectName="detail")
-        self.detail.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clean = QPushButton(objectName="detail")
+        self.labels.append((self.clean, msg.CLEAN))
+        links = QHBoxLayout()
+        for button in (self.detail, self.clean):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            links.addWidget(button)
+        links.insertStretch(1)
         self.detail.clicked.connect(self.toggle_log)
-        card.body.addWidget(self.detail, alignment=Qt.AlignmentFlag.AlignLeft)
+        card.body.addLayout(links)
         return card
 
     def text(self, message):
