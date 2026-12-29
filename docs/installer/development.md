@@ -1,0 +1,44 @@
+# 安装器开发与发布
+
+[安装器文档](README.md) · [测试与验收](testing.md)
+
+## 生成安装器
+
+在 Windows x64 的 Git 工作区根目录使用带 pip 的 Python 3.13 或更新版本。生成安装器无需光盘镜像。
+
+```powershell
+python -m pip install -r tools/installer/requirements.txt
+python tools/installer/freeze.py
+```
+
+[生成脚本](../../tools/installer/freeze.py)复用[构建脚本](../../tools/build/build.py)准备 .NET 8 SDK，从 NuGet 还原依赖，发布 win-x64 独立翻译器。脚本从指定目录收集 Git 跟踪的源码、[函数映射](../../prebuilt/README.md)、图标和许可文件，并用 PyInstaller 生成单文件程序。[自测](testing.md#单文件自测)通过后输出到 `build/installer/KEY-Recomp-Setup.exe`。
+
+安装器和游戏共用 [assets/KEY.ico](../../assets/KEY.ico)。替换图标后重新生成安装器，更新安装器自身和内置游戏源码中的图标。
+
+## GitHub Actions
+
+[Windows installer 工作流](../../.github/workflows/installer.yml)在推送到 `main`、手动运行或发布 Release 时生成 `KEY-Recomp-Setup-win64` 构件。CI 只上传安装器。发布 Release 时，`publish` 任务还会把 EXE 附到该版本。
+
+构建任务设置 `PYTHONUTF8=1` 和 `PYTHONIOENCODING=utf-8`。Windows 上 Python 3.13 重定向输出时可能使用 CP1252，导致中文日志触发 `UnicodeEncodeError`，掩盖测试原本要检查的异常。
+
+## 本地安装流程
+
+安装器通过子进程环境变量 `KEY_TRANSLATOR` 指定随附的翻译器，调用与[源码构建](../build/README.md#本地游戏构建)相同的 `game` 预设。[打包脚本](../../tools/build/package.py)从安装器读取提交号，在用户本机生成临时 ZIP。
+
+[安装流程](../../tools/installer/pipeline.py)在目标目录下独占 `.key-setup/`，让工作区、备份和安装文件位于同一卷。安装器解压并复核运行包，按光盘文件表逐项替换。替换失败时尝试还原旧文件。工作区和回滚备份的处理见[清理编译文件](usage.md#清理编译文件)。
+
+## 代码入口
+
+| 维护内容 | 文件 |
+| --- | --- |
+| 窗口操作和后台任务 | [app.py](../../tools/installer/app.py)、[build_task.py](../../tools/installer/build_task.py) |
+| 布局、进度和日志 | [view.py](../../tools/installer/view.py) |
+| 布纹、缝线和纽扣控件 | [theme.py](../../tools/installer/theme.py)，样式参考 [kirby-epic-yarn-recomp](https://github.com/RivierGrullon/kirby-epic-yarn-recomp) |
+| 构建、安装与回滚 | [pipeline.py](../../tools/installer/pipeline.py)，不依赖 Qt |
+| Windows 桌面快捷方式 | [shortcut.py](../../tools/installer/shortcut.py) |
+
+## 双语文案
+
+界面、安装步骤和安装错误在 [setup_messages.py](../../tools/installer/setup_messages.py) 中维护。命令行与安装器共用的构建、打包提示在 [build_messages.py](../../tools/build/build_messages.py) 中维护。
+
+每条消息把英文和简体中文放在一起，动态参数使用同名占位符，例如 `{path}`。调用方只传一次参数，界面切换语言时重新显示对应文本。两份文案随 Python 模块打包，无需单独编译翻译文件。

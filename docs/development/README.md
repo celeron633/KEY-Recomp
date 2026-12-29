@@ -7,11 +7,7 @@
 
 ## 代码入口
 
-### Windows 安装器
-
-[app.py](../../tools/installer/app.py) 连接窗口操作和后台任务，[view.py](../../tools/installer/view.py) 管理布局、进度与日志显示，[theme.py](../../tools/installer/theme.py) 绘制布纹和控件。[pipeline.py](../../tools/installer/pipeline.py) 负责构建与安装，不依赖 Qt。
-
-修改界面、安装步骤和安装错误时，编辑 [setup_messages.py](../../tools/installer/setup_messages.py)。命令行与安装器共用的构建、打包提示在 [build_messages.py](../../tools/build/build_messages.py)。每条消息把英文和简体中文放在一起，动态参数使用同名占位符，例如 `{path}`。调用方只传一次参数，界面切换语言时重新显示对应文本，外部工具日志保持原文。两份文案随 Python 模块打包，无需单独编译翻译文件。修改后运行[安装器测试](../testing/README.md#安装器)。
+修改 Windows 安装器时，参阅[代码入口与双语文案](../installer/development.md#代码入口)和[测试与验收](../installer/testing.md)。
 
 ### 游戏运行时
 

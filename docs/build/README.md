@@ -1,41 +1,6 @@
 # Windows 构建
 
-## 图形安装器
-
-在 Windows 10 及以上 x64 系统运行 `KEY-Recomp-Setup.exe`。CPU 需支持 SSSE3 和 SSE4.1，显卡需支持 D3D11。安装器自带 Python、PyQt6 和独立的 WiiCompiled 翻译器，无需安装 Git、Python 或 .NET SDK。
-
-安装器每次启动默认使用英语。点击右上角的“简体中文”或“English”可随时切换界面和安装器日志的语言，已选路径和安装进度保持不变。Windows 系统消息和外部工具输出保留原文，语言选择不影响游戏设置。
-
-1. 选择自己合法导出的美版 RK5E01 Rev 0 镜像（`.wbfs`、`.iso` 或 `.rvz`）。安装器只在本机读取镜像。选择可写的 NTFS 空目录，默认使用 `%USERPROFILE%\Games\KEY-Recomp`。更新时先退出游戏，选择原安装目录。
-2. 点击“开始安装”。安装器按需下载并校验 DolphinTool、CMake、Ninja 和 LLVM-MinGW。CMake 还会下载 SDL、Dear ImGui 和 nlohmann/json。可展开日志查看具体命令输出。若 DolphinTool 缺少运行库，见[从光盘镜像构建](#从光盘镜像构建)。
-3. 安装完成后点击“启动游戏”，或从安装目录运行 `key_recomp.exe`。请保留同目录的 `disc/DATA/`。更新只替换运行包内的文件，保留 `saves/`、`local/`、`captures/` 和额外文件。存档依赖 NTFS 备用数据流，详见[键盘与存档](#键盘与存档)。
-
-进度列表中的粉色毛线球表示当前步骤，绿色勾表示已完成，米色纽扣表示尚未开始。点击“展开日志”，再点右上角的“复制日志”，可复制日志框中保留的全部文本（最多 3,000 行）。对外分享前请检查日志中的本地路径和用户名。
-
-“创建桌面快捷方式”（Create desktop shortcut）默认勾选。安装成功后会在当前用户的桌面创建 `KEY.lnk`，指向安装目录中的 `key_recomp.exe`，起始位置为安装目录。已有同名快捷方式指向该程序时直接保留。若同名文件指向其他目标或桌面不可写，安装器会提示并保留已安装的游戏。取消勾选不会删除已有快捷方式。
-
-[安装流程](../../tools/installer/pipeline.py)在目标目录下创建独占的 `.key-setup/`，让工作区、备份和安装文件位于同一卷。请为解包数据、编译产物和临时 ZIP 预留空间。构建使用同一个 `game` 预设，[打包脚本](../../tools/build/package.py)从安装器读取提交号。安装器解压并复核运行包，按光盘文件表逐项替换。
-
-### 清理编译文件
-
-“安装结束后清理编译文件”（Remove build files after setup）默认勾选，安装成功或报错后都会清理本次工作区。取消勾选可保留编译产物、翻译日志和已生成的本地 ZIP 供排查。工作区可能含有游戏数据，请勿上传。
-
-如果保留了工作区或上次安装意外中断，请先确认其他安装任务已停止。选择原安装目录，点击“清理编译文件”（Clean build files），核对弹窗路径后确认。无需选择镜像。清理会删除整个 `.key-setup/`，包括其中的 ZIP。下次安装会重新构建。已安装的游戏、存档、设置和 `%LOCALAPPDATA%\KEY-Recomp\tools\` 下的工具缓存均保留。
-
-替换时若文件被占用，安装器会尝试还原旧文件。如果存在 `.key-backup/`，请先按相对路径检查并恢复其中的旧文件，再移走备份目录。安装器拒绝清理正在使用、无法识别或包含链接、光盘镜像的工作区。遇到文件占用时，关闭占用程序后重试。
-
-### 生成安装器
-
-在 Windows x64 的 Git 工作区根目录使用带 pip 的 Python 3.13 或更新版本。生成脚本使用[构建脚本](../../tools/build/build.py)准备 .NET 8 SDK，从 NuGet 还原翻译器依赖。
-
-```powershell
-python -m pip install -r tools/installer/requirements.txt
-python tools/installer/freeze.py
-```
-
-[生成脚本](../../tools/installer/freeze.py)从指定目录收集 Git 跟踪的源码、函数映射和许可文件，发布 win-x64 独立翻译器，并用 PyInstaller 生成单文件程序。[自测](../testing/README.md#安装器)通过后输出到 `build/installer/KEY-Recomp-Setup.exe`。安装界面采用[参考工程](https://github.com/RivierGrullon/kirby-epic-yarn-recomp)的布纹、缝线和纽扣样式。
-
-[GitHub Actions](../../.github/workflows/installer.yml)在推送到 `main`、手动运行或发布 Release 时生成 `KEY-Recomp-Setup-win64` 构件。发布 Release 时另将 EXE 附到该版本。CI 无需光盘镜像，只上传安装器。
+使用图形界面安装或更新游戏，请参阅 [Windows 安装器文档](../installer/README.md)。下文介绍从源码构建和运行游戏。
 
 ## 从光盘镜像构建
 
@@ -102,9 +67,9 @@ cmake --workflow --preset game
 .\build\rk5\key_recomp.exe
 ```
 
-[配置脚本](../../runtime/game/translate.cmake)核对 DOL SHA-256。源码构建时通过 NuGet 还原 YamlDotNet 和 Tomlyn 并编译仓库内的 Translator.Cli。安装器通过子进程环境变量 `KEY_TRANSLATOR` 指定同版本的独立翻译器。两种方式都从 `runtime/native/` 生成原生索引，使用同一份索引翻译和分片。`generated/` 保存本地配置、注册表、分片和符号表，翻译日志在 `build/rk5/runtime/game/translate.log`。装载器从已核对的 DOL 逐段复制，游戏目标不链接生成的一次性数据初始化器。
+[配置脚本](../../runtime/game/translate.cmake)核对 DOL SHA-256 后，通过 NuGet 还原 YamlDotNet 和 Tomlyn，编译仓库内的 Translator.Cli。翻译器从 `runtime/native/` 生成原生索引，使用同一份索引翻译和分片。`generated/` 保存本地配置、注册表、分片和符号表，翻译日志在 `build/rk5/runtime/game/translate.log`。装载器从已核对的 DOL 逐段复制，游戏目标不链接生成的一次性数据初始化器。
 
-游戏和安装器共用 [assets/KEY.ico](../../assets/KEY.ico)。游戏构建通过 [key_recomp.rc](../../runtime/game/key_recomp.rc) 将多尺寸图标嵌入 `key_recomp.exe`，窗口从资源 ID 1 加载图标，运行时无需另放 ICO。替换图标后执行[增量编译](#增量编译)即可更新游戏图标。重新[生成安装器](#生成安装器)可同步更新安装器图标和内置游戏源码中的图标。
+游戏构建通过 [key_recomp.rc](../../runtime/game/key_recomp.rc) 将多尺寸图标 [assets/KEY.ico](../../assets/KEY.ico) 嵌入 `key_recomp.exe`，窗口从资源 ID 1 加载图标，运行时无需另放 ICO。替换图标后执行[增量编译](#增量编译)即可更新游戏图标。
 
 性能测试可用 `--stage list` 查看关卡编号，或加 `--stage 22` 直接进入 Deep-Dive Deep。选关使用已有 1 号档的临时副本，进度不会写回。见[直接进入关卡](../perf/91-deep-dive-deep.md#直接进入关卡)。
 

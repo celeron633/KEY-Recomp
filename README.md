@@ -22,7 +22,7 @@ The game plays [AX stereo audio](docs/architecture/rk5e01.md#ax-混音与播放)
 
 ## Build and run
 
-To use the [Windows installer](docs/build/README.md#图形安装器), open `KEY-Recomp-Setup.exe`, select your own legally dumped US RK5E01 Rev 0 disc image (`.wbfs`, `.iso`, or `.rvz`) and choose a writable NTFS folder. Setup downloads the tools and builds the game locally. Select the same folder for upgrades to keep your saves and settings.
+To use the [Windows installer](docs/installer/usage.md), open `KEY-Recomp-Setup.exe`, select your own legally dumped US RK5E01 Rev 0 disc image (`.wbfs`, `.iso`, or `.rvz`) and choose a writable NTFS folder. Setup downloads the tools and builds the game locally. Select the same folder for upgrades to keep your saves and settings.
 
 On Windows x64, install Python 3.10 or later and run the [build script](docs/build/README.md#从光盘镜像构建) from the repository root. For the first build, replace the example path with the path to your own US RK5E01 Rev 0 disc image. The script extracts the image and sets up the toolchain automatically. The repository includes the [function map](prebuilt/README.md).
 
