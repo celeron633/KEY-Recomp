@@ -11,7 +11,7 @@
 
 ## 首次安装
 
-从 [Releases](https://github.com/celeron633/KEY-Recomp/releases) 的版本附件下载 `KEY-Recomp-Setup.exe`。使用 [GitHub Actions](https://github.com/celeron633/KEY-Recomp/actions/workflows/installer.yml) 构建时，下载成功运行的 `KEY-Recomp-Setup-win64` 构件，先解压再运行。
+从 [Releases](https://github.com/celeron633/KEY-Recomp/releases) 的版本附件下载 `KEY-Recomp-xxxxx-Setup-win64.zip`，解压得到 `KEY-Recomp-Setup.exe`。文件名中的 `xxxxx` 是该版本提交号的前 5 位。
 
 1. 运行 `KEY-Recomp-Setup.exe`。界面默认使用英语，点击右上角的“简体中文”即可切换，已选路径和进度保持不变。安装器语言与游戏内菜单语言相互独立。
 2. 在“光盘镜像”中选择镜像，在“安装位置”中选择空目录，默认路径为 `%USERPROFILE%\Games\KEY-Recomp`。镜像只在本机读取。

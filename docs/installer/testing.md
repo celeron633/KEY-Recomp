@@ -4,11 +4,12 @@
 
 ## 自动测试
 
-在 Windows x64 的仓库根目录运行。前两组测试使用合成数据，界面测试需先安装[生成安装器](development.md#生成安装器)所列的 Python 依赖。
+在 Windows x64 的仓库根目录运行。前两组测试使用合成数据，界面测试只需要安装 Qt 相关依赖。
 
 ```powershell
 python -B tools/build/test_build.py -v
 python -B tools/installer/test_installer.py -v
+python -m pip install -r tools/installer/requirements-ui.txt
 python -B tools/installer/test_ui.py -v
 ```
 
@@ -33,7 +34,12 @@ python -B tools/installer/test_ui.py -v
 
 [生成脚本](../../tools/installer/freeze.py)从临时目录运行最终 EXE 的 `--self-test`。自测检查英语默认值和两种语言的窗口渲染，解开内置源码，核对游戏构建所用的 `assets/KEY.ico` 与安装器窗口图标文件逐字节一致，再检查函数映射并用合成输入调用随附翻译器。原生索引应有 29 项效果记录。自测不读取工作区的游戏数据。
 
-在 [CI](development.md#github-actions) 中还需确认日志能直接显示中文镜像路径，构建、安装和界面测试全部通过，且已上传安装器构件。
+## GitHub Actions 验收
+
+检查 [CI](development.md#github-actions) 日志能否直接显示中文镜像路径，确认构建、安装和界面测试全部通过。
+
+- 推送到 `main` 或手动运行时，应跳过单文件构建、构件上传和发布任务。
+- 发布 Release 时，单文件自测通过后才上传构件。核对 Actions 和 Release 的 ZIP 文件名都包含发布提交的前 5 位，两个 ZIP 根目录下都应只有 `KEY-Recomp-Setup.exe`。
 
 ## 真实镜像验收
 
