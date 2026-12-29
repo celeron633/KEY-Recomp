@@ -14,9 +14,11 @@ import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from typing import NamedTuple
 from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile
+
+import build_messages as msg
+from build_messages import Message
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGES = json.loads(Path(__file__).with_name("packages.json").read_text(encoding="utf-8"))
@@ -29,16 +31,7 @@ IMAGE_HEADERS = {
     ".iso": (0x18, b"\x5d\x1c\x9e\xa3"),
     ".rvz": (0, b"RVZ\x01"),
 }
-IMAGE_FORMATS = "、".join(IMAGE_HEADERS)
-
-
-class Message(NamedTuple):
-    en: str
-    zh: str
-
-    def __str__(self):
-        # The command line stays in Chinese. Setup renders both variants on the GUI thread.
-        return self.zh
+IMAGE_FORMATS = Message(", ".join(IMAGE_HEADERS), "、".join(IMAGE_HEADERS))
 
 
 # The setup worker can forward progress without redirecting stdout for the entire process.
@@ -57,14 +50,13 @@ def download(name: str, target: Path) -> None:
     package = PACKAGES[name]
     url = package["url"]
     digest = hashlib.sha512() if "sha512" in package else hashlib.sha256()
-    report(Message(f"Downloading {url}", f"下载 {url}"), Message(f"Downloading {name}…", f"正在下载 {name}…"))
+    report(msg.DOWNLOAD.format(url=url), msg.DOWNLOADING.format(name=name))
     with urlopen(url, timeout=90) as response, target.open("xb") as output:
         while block := response.read(1024 * 1024):
             digest.update(block)
             output.write(block)
     if digest.hexdigest() != package[digest.name]:
-        raise ValueError(Message(f"Checksum verification failed for {name}. Please try again.",
-                                 f"{name} 下载校验失败，请重新运行"))
+        raise ValueError(msg.CHECKSUM_FAILED.format(name=name))
 
 
 def usable(name: str, exe: Path) -> bool:
@@ -90,8 +82,7 @@ def tool(name: str, local: Path) -> Path:
     if usable(name, exe):
         return exe
     if directory.exists():
-        raise ValueError(Message(f"{name} is incomplete or incompatible. Move this folder and retry: {directory}",
-                                 f"{directory} 中的 {name} 不完整或版本不符，请先移走该目录"))
+        raise ValueError(msg.INVALID_TOOL.format(name=name, directory=directory))
     system = shutil.which(entry.name)
     if system and usable(name, Path(system)):
         return Path(system).resolve()
@@ -114,8 +105,7 @@ def tool(name: str, local: Path) -> Path:
             if len(children) == 1:
                 unpacked = children[0]
         if not usable(name, unpacked / entry):
-            raise ValueError(Message(f"Could not find a working {entry} after extracting {name}.",
-                                     f"{name} 解压后未找到可用的 {entry}"))
+            raise ValueError(msg.MISSING_TOOL.format(name=name, entry=entry))
         unpacked.rename(directory)
     return exe
 
@@ -140,19 +130,18 @@ def validate_disc(data: Path) -> list[Path]:
                  "sys/fst.bin", "ticket.bin", "tmd.bin"):
         path = data / name
         if not path.is_file() or not path.stat().st_size:
-            raise ValueError(Message(f"Missing or empty disc file: {path}", f"光盘文件缺失或为空：{path}"))
+            raise ValueError(msg.MISSING_DISC_FILE.format(path=path))
         files.append(path)
     boot = (data / "sys/boot.bin").read_bytes()
     if len(boot) != 0x440 or boot[:8] != b"RK5E01\0\0":
-        raise ValueError(Message("Please use an unmodified US disc image (RK5E01 Rev 0).",
-                                 "需要未修改的美版 RK5E01 Rev 0，请检查光盘版本"))
+        raise ValueError(msg.WRONG_REVISION)
     if hashlib.sha256((data / "sys/main.dol").read_bytes()).hexdigest() != DOL_HASH:
-        raise ValueError(Message("main.dol does not match RK5E01 Rev 0.", "main.dol 与 RK5E01 Rev 0 不匹配"))
+        raise ValueError(msg.WRONG_FILE.format(name="main.dol"))
 
     # Dolphin can leave a partial export. Walk only the known Rev 0 file table.
     fst = (data / "sys/fst.bin").read_bytes()
     if hashlib.sha256(fst).hexdigest() != FST_HASH:
-        raise ValueError(Message("fst.bin does not match RK5E01 Rev 0.", "fst.bin 与 RK5E01 Rev 0 不匹配"))
+        raise ValueError(msg.WRONG_FILE.format(name="fst.bin"))
     count = struct.unpack_from(">I", fst, 8)[0]
     directories = [(count, data / "files")]
     for index in range(1, count):
@@ -165,7 +154,7 @@ def validate_disc(data: Path) -> list[Path]:
             directories.append((size, path))
             continue
         if not path.is_file() or path.stat().st_size != size:
-            raise ValueError(Message(f"Missing or incorrectly sized game file: {path}", f"游戏资源缺失或大小错误：{path}"))
+            raise ValueError(msg.INVALID_RESOURCE.format(path=path))
         files.append(path)
     return files
 
@@ -174,16 +163,13 @@ def validate_image(image: Path) -> None:
     """Check the container before downloading tools. validate_disc checks the actual game."""
     suffix = image.suffix.lower()
     if suffix not in IMAGE_HEADERS or not image.is_file():
-        formats = ", ".join(IMAGE_HEADERS)
-        raise ValueError(Message(f"Choose a US RK5E01 Rev 0 disc image ({formats}).",
-                                 f"请选择美版 RK5E01 Rev 0 光盘镜像（{IMAGE_FORMATS}）。"))
+        raise ValueError(msg.CHOOSE_IMAGE.format(formats=IMAGE_FORMATS))
     offset, magic = IMAGE_HEADERS[suffix]
     with image.open("rb") as stream:
         stream.seek(offset)
         if stream.read(len(magic)) != magic:
             kind = suffix[1:].upper()
-            raise ValueError(Message(f"Invalid {kind} header. Check the image format and file extension.",
-                                     f"{kind} 文件头无效，请检查镜像格式和扩展名。"))
+            raise ValueError(msg.INVALID_HEADER.format(kind=kind))
 
 
 def prepare_disc(root: Path, image: Path | None, local: Path | None = None) -> None:
@@ -194,13 +180,11 @@ def prepare_disc(root: Path, image: Path | None, local: Path | None = None) -> N
         validate_disc(data)
         return
     if data.exists():
-        raise ValueError(Message("disc/DATA already exists. Omit the image path to reuse it or move it before extracting.",
-                                 "disc/DATA 已存在。复用时请省略镜像路径，重新解包请先移走该目录"))
+        raise ValueError(msg.DISC_EXISTS)
 
     validate_image(image)
     dolphin = tool("dolphin", local or root / "local")
-    report(Message(f"Extracting {image}", f"解包 {image}"),
-           Message("Extracting and verifying the disc…", "正在解包并校验光盘…"))
+    report(msg.EXTRACT.format(image=image), msg.EXTRACTING)
     data.parent.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=data.parent) as temp:
         subprocess.run([dolphin, "extract", "-i", image.resolve(), "-o", temp, "-g", "-q"],
@@ -214,7 +198,7 @@ def validate_map(root: Path) -> None:
     path = root / "prebuilt/RK5E01-functions.txt"
     contents = path.read_bytes().replace(b"\r\n", b"\n") if path.is_file() else b""
     if hashlib.sha256(contents).hexdigest() != MAP_HASH:
-        raise ValueError(Message(f"Missing or invalid function map: {path}", f"函数映射缺失或校验失败，请从仓库恢复 {path}"))
+        raise ValueError(msg.INVALID_MAP.format(path=path))
 
 
 def compile_game(root: Path, cmake: Path, env: dict[str, str], log=None) -> Path:

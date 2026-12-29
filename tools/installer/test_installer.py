@@ -2,6 +2,7 @@
 """Windows-only installation and upgrade tests. No disc image, SDK, Qt or network required."""
 
 from pathlib import Path
+from string import Formatter
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -9,8 +10,38 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import pipeline
+import build_messages
+import setup_messages
 from pipeline import build, GAME
 from test_build import digest, export, FST, IMAGES, MAPPING
+
+
+class MessageTests(unittest.TestCase):
+    def test_translations_have_matching_named_fields(self):
+        def fields(text):
+            return {name for _, name, _, _ in Formatter().parse(text) if name is not None}
+
+        for catalog in (build_messages, setup_messages):
+            for name, value in vars(catalog).items():
+                if not name.isupper():
+                    continue
+                messages = (value,) if isinstance(value, build_messages.Message) else value
+                for message in messages:
+                    with self.subTest(catalog=catalog.__name__, name=name, message=message):
+                        self.assertIsInstance(message, build_messages.Message)
+                        self.assertTrue(message.en.strip() and message.zh.strip())
+                        keys = fields(message.en)
+                        self.assertEqual(keys, fields(message.zh))
+                        self.assertTrue(all(key.isidentifier() for key in keys))
+                        message.format(**dict.fromkeys(keys, "test"))
+
+    def test_nested_messages_keep_each_language_and_literal_paths(self):
+        image = Path("游戏 {demo}.iso")
+        step = build_messages.EXTRACT.format(image=image)
+        stage = setup_messages.STAGE.format(number=1, count=5, step=step)
+        self.assertEqual(stage.en, f"1/5   Extracting {image}")
+        self.assertEqual(stage.zh, f"1/5   解包 {image}")
+        self.assertEqual(str(stage), stage.zh)
 
 
 @patch.multiple(build, DOL_HASH=digest(b"dol"), FST_HASH=digest(FST), MAP_HASH=digest(MAPPING))

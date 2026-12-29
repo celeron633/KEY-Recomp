@@ -7,6 +7,14 @@
 
 ## 代码入口
 
+### Windows 安装器
+
+[app.py](../../tools/installer/app.py) 连接窗口操作和后台任务，[view.py](../../tools/installer/view.py) 管理布局、进度与日志显示，[theme.py](../../tools/installer/theme.py) 绘制布纹和控件。[pipeline.py](../../tools/installer/pipeline.py) 负责构建与安装，不依赖 Qt。
+
+修改界面、安装步骤和安装错误时，编辑 [setup_messages.py](../../tools/installer/setup_messages.py)。命令行与安装器共用的构建、打包提示在 [build_messages.py](../../tools/build/build_messages.py)。每条消息把英文和简体中文放在一起，动态参数使用同名占位符，例如 `{path}`。调用方只传一次参数，界面切换语言时重新显示对应文本，外部工具日志保持原文。两份文案随 Python 模块打包，无需单独编译翻译文件。修改后运行[安装器测试](../testing/README.md#安装器)。
+
+### 游戏运行时
+
 沿游戏启动路径阅读时，从 [`Run`](../../runtime/game/main.cpp) 开始。它在装载 DOL 和配置设备后，将 FIFO 消费端接到 `gx::CommandProcessor`，再调用游戏入口。只想跟踪一次绘制时，可以从[合成绘制测试](../../runtime/tests/dx11_fifo_test.cpp)的 `Run` 开始。它用 256 字节模拟内存串起 CPU、FIFO 和渲染器。
 
 | 想查什么 | 从哪里读 |

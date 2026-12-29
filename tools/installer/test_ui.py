@@ -4,11 +4,13 @@
 import unittest
 from unittest.mock import patch
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 
 import app
 import pipeline
-from pipeline import Message
+import setup_messages as msg
+from build_messages import Message
 
 
 class LanguageTests(unittest.TestCase):
@@ -30,7 +32,7 @@ class LanguageTests(unittest.TestCase):
             self.assertEqual(pick.call_args.args[1], "Choose a disc image")
             self.assertIn("*.wbfs *.iso *.rvz", pick.call_args.args[3])
         paths = w.image.text(), w.out.text()
-        QTest.mouseClick(w.language, app.Qt.MouseButton.LeftButton, pos=w.language.tabRect(1).center())
+        QTest.mouseClick(w.language, Qt.MouseButton.LeftButton, pos=w.language.tabRect(1).center())
         self.assertEqual(w.windowTitle(), "KEY-Recomp 安装程序")
         self.assertEqual(w.action.text(), "开始安装")
         self.assertEqual((w.image.text(), w.out.text()), paths)
@@ -41,16 +43,17 @@ class LanguageTests(unittest.TestCase):
     def test_switch_during_progress(self):
         w = self.window
         w.stage(3)
-        w.append("[42/100] Building CXX")
+        w.on_output("[42/100] Building CXX")
         w.toggle_log()
         for language, title, detail in [(1, "编译游戏", "收起日志"), (0, "Compiling", "Hide log")]:
             w.language.setCurrentIndex(language)
             self.assertIn(title, w.status.text())
+            self.assertTrue(w.status.text().startswith(f"3/{len(msg.STEPS)}"))
             self.assertIn("42 / 100", w.status.text())
             self.assertEqual((w.bar.value(), w.bar.maximum()), (42, 100))
             self.assertTrue(w.steps[2].text().startswith("●"))
             self.assertEqual(w.detail.text(), detail)
-            self.assertIn(pipeline.STEPS[2][language], w.log.toPlainText())
+            self.assertIn(msg.STEPS[2][language], w.log.toPlainText())
             self.assertIn("[42/100] Building CXX", w.log.toPlainText())
 
     def test_invalid_input_and_retry(self):
