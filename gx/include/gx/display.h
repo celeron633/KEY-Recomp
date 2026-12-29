@@ -28,6 +28,7 @@ public:
         std::function<uint64_t()> textureEpoch;
         // Transformed packet before DX11 batching. The span expires on return.
         std::function<void(const Display&, unsigned, std::span<const ScreenVertex>, unsigned)> observeDraw;
+        std::function<std::span<const MotionVertex>(std::span<const ScreenVertex>)> motion;
     };
     Display(D3D11Renderer& renderer, Callbacks callbacks);
     Display(const Display&) = delete;

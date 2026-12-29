@@ -65,8 +65,13 @@ void TestEngineTrace() {
         key::gx::GxStream stream([&](auto packet) {
             if (!trace || packet[0] != 0x90) return;
             trace->Draw(stream.FifoOffset(),packet,{});
-            const key::gx::ScreenVertex v{frame * .01f,0};
-            trace->Vertices({&v,1});
+            const bool jump = frame == 3 && packet[3] == 3;
+            const key::gx::ScreenVertex v{jump ? .5f : frame * .01f,frame * -.02f};
+            const auto motion = trace->Vertices({&v,1});
+            if (frame == 1 || packet[3] == 4) Check(motion.empty(), "Missing history emitted motion");
+            if (frame == 2 && packet[3] == 2)
+                Check(motion.size() == 1 && motion[0].group == 3 && motion[0].du == -.005f &&
+                      motion[0].dv == -.01f, "Current-to-previous UV");
         }, [](auto) { return 1u; }, [&](auto,auto) { return std::span(list); });
         fifo.Configure(Resolve,[&](auto burst) {
             bytes.insert(bytes.end(),burst.begin(),burst.end());
@@ -101,13 +106,17 @@ void TestEngineTrace() {
             fifo.Gather(std::span(padding).first(frame == 3 ? 4 : 8));
             Check(fifo.LinkedWriteOffset() == frame*64, "Queued trace offset");
             fifo.Write16(0xCC000002,17);
-            if (trace) trace->Frame(frame);
+            if (trace) {
+                const auto& valid = trace->Frame(frame);
+                Check(!valid[0] && valid[1] == (frame > 1) && valid[2] == (frame == 2) &&
+                      valid[3] == (frame == 2), "First frame, jump or duplicate key motion");
+            }
         }
         return bytes;
     };
     const auto reference = run(nullptr);
     {
-        EngineTrace trace(csv);
+        EngineTrace trace(&csv,true);
         Check(reference.size() == 192 && run(&trace) == reference, "Tracing changed FIFO");
     }
     Check(!EngineTrace::Active(), "Leaked trace");

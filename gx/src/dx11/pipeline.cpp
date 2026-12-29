@@ -33,7 +33,15 @@ void D3D11Renderer::Impl::Bind(const GxDrawState& state) {
         profile->indirectBinds += bool(state.indirect);
     }
     const auto b = state.blend;
-    auto& blend = blends[b & 0xFFF];
+    // The six-stage screen filter samples one EFB copy at four offsets,
+    // then composites two masks. The quad itself is stationary.
+    const auto& stages = state.tev.stages;
+    const bool filter = motionTarget && stages[5][3] && !stages[6][3] &&
+        stages[0][0] == 0x08FFF8 && stages[1][0] == 0x0808EF && stages[2][0] == 0x0808EF &&
+        stages[3][0] == 0x0808EF && stages[4][0] == 0x08FFF0 && stages[5][0] == 0x08F80F &&
+        state.images[0] && state.images[0] == state.images[1] && state.images[0] == state.images[2] &&
+        state.images[0] == state.images[3];
+    auto& blend = blends[(b & 0xFFF) | (filter << 12)];
     if (!blend) {
         const D3D11_BLEND factors[]{D3D11_BLEND_ZERO,D3D11_BLEND_ONE,D3D11_BLEND_SRC_COLOR,
             D3D11_BLEND_INV_SRC_COLOR,D3D11_BLEND_SRC_ALPHA,D3D11_BLEND_INV_SRC_ALPHA,
@@ -49,6 +57,15 @@ void D3D11Renderer::Impl::Bind(const GxDrawState& state) {
         rt.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
         rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
         rt.RenderTargetWriteMask = ((b & 8) ? 7 : 0) | ((b & 16) ? 8 : 0);
+        if (motionTarget) {
+            desc.IndependentBlendEnable = TRUE;
+            auto& mv = desc.RenderTarget[1];
+            mv = rt;
+            // Fragment alpha selects either the new motion or the previous
+            // layer. Never blend two group IDs together.
+            mv.BlendEnable = rt.BlendEnable && src == 4 && dst == 5;
+            mv.RenderTargetWriteMask = (b & 8) && !filter ? D3D11_COLOR_WRITE_ENABLE_ALL : 0;
+        }
         Check(device->CreateBlendState(&desc, &blend), "Create blend state");
     }
     auto& depth = depths[state.depth & 31];
@@ -78,7 +95,6 @@ void D3D11Renderer::Impl::Bind(const GxDrawState& state) {
             filters[MaxTevStages+i]=Sampler(ind->modes[i]);
         }
     } else {
-        const auto& stages=state.tev.stages;
         const auto variant = !stages[1][3] ? 0 : !stages[2][3] ? 1 : 2;
         context->PSSetShader(modulate[variant].Get(), nullptr, 0);
     }
@@ -107,7 +123,7 @@ UINT D3D11Renderer::Impl::Stream(StreamBuffer& stream, std::span<const T> data, 
             context->IASetIndexBuffer(buffer.Get(), DXGI_FORMAT_R16_UINT, 0);
         } else {
             const UINT stride = sizeof(T), offset = 0;
-            context->IASetVertexBuffers(0, 1, buffer.GetAddressOf(), &stride, &offset);
+            context->IASetVertexBuffers(&stream == &motionStream ? 1 : 0, 1, buffer.GetAddressOf(), &stride, &offset);
         }
     }
     // Only append to unused storage. At wrap, DISCARD allows the driver
@@ -127,6 +143,15 @@ void D3D11Renderer::Impl::Draw(std::span<const ScreenVertex> vertices, std::span
     detail::ProfileTimer timer(profile, &DrawProfile::submit);
     if (vertices.empty()) return;
     const auto base = Stream(vertexStream, vertices, D3D11_BIND_VERTEX_BUFFER);
+    if (motionTarget) {
+        // Identical allocation sizes and wrap points keep both IA slots
+        // aligned even across indexed batches and oversized packets.
+        if (motionBatch.empty()) motionBatch.resize(vertices.size()); // Direct Submit has no history.
+        if (motionBatch.size() != vertices.size()) throw std::logic_error("Mismatched GX motion batch");
+        const auto start = Stream(motionStream, std::span<const MotionVertex>(motionBatch), D3D11_BIND_VERTEX_BUFFER);
+        if (start != base) throw std::logic_error("Misaligned GX motion stream");
+        motionBatch.clear();
+    }
     if (elements.empty()) {
         context->Draw(vertices.size(), base);
     } else {
@@ -189,7 +214,7 @@ void AppendIndices(std::vector<uint16_t>& indices, unsigned base, unsigned count
 }
 
 void D3D11Renderer::Impl::Append(std::span<const ScreenVertex> vertices, const GxDrawState& state,
-                                TriangleTopology topology) {
+                                TriangleTopology topology, std::span<const MotionVertex> motion) {
     if (vertices.empty() || state.cull == CullMode::All) return;
     if (topology == TriangleTopology::List) {
         if (vertices.size() % 3) throw std::invalid_argument("Incomplete GX triangle");
@@ -202,6 +227,20 @@ void D3D11Renderer::Impl::Append(std::span<const ScreenVertex> vertices, const G
     constexpr size_t limit = 8192;
     static_assert(limit <= UINT16_MAX);
     if (!batch.empty() && (batch.size() + vertices.size() > limit || !Matches(state))) Flush();
+    if (motionTarget) {
+        const auto blend = state.blend;
+        const unsigned src = (blend >> 8) & 7, dst = (blend >> 5) & 7;
+        const bool opaque = !(blend & 1) || (src == 1 && dst == 0);
+        const bool alpha = src == 4 && dst == 5;
+        if (motion.empty() || (!opaque && !alpha)) {
+            motionBatch.resize(motionBatch.size() + vertices.size());
+        } else {
+            for (auto m : motion) {
+                if (!opaque) m.group = -m.group;
+                motionBatch.push_back(m);
+            }
+        }
+    }
     if (batch.empty()) {
         detail::ProfileTimer timer(profile, &DrawProfile::bind, &DrawProfile::batch);
         // Bind while the originating FIFO command still owns diagnostics.
@@ -277,12 +316,14 @@ std::shared_ptr<GpuTexture> D3D11Renderer::Upload(uint32_t w, uint32_t h, std::s
 }
 
 void D3D11Renderer::DrawTriangles(std::span<const ScreenVertex> vertices, const GxDrawState& state,
-                                 TriangleTopology topology) {
+                                 TriangleTopology topology, std::span<const MotionVertex> motion) {
+    if (!motion.empty() && motion.size() != vertices.size())
+        throw std::invalid_argument("GX motion vertex count mismatch");
     auto* profile = impl_->profile;
     detail::ProfileTimer timer(profile, &DrawProfile::batch);
     // Draw also runs outside Append, e.g. the last flush before an EFB copy.
     const auto submitted = profile ? profile->submit : DrawProfile::Duration{};
-    impl_->Append(vertices, state, topology);
+    impl_->Append(vertices, state, topology, motion);
     if (profile) profile->batch -= profile->submit - submitted;
 }
 }

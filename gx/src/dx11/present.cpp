@@ -45,13 +45,14 @@ void D3D11Renderer::Present() {
         // Headless playback has no DXGI Present to submit the command
         // buffer. Submit once per XFB before the next vertex map stalls.
         impl_->Flush();
+        if (impl_->motionTarget) impl_->ResetMotion();
         impl_->context->Flush();
         return;
     }
     auto& gpu = *impl_;
     gpu.Resolve();
     UINT w = gpu.width, h = gpu.height;
-    if (gpu.overlay || gpu.quality.scale > 1 || gpu.quality.fxaa || gpu.fsr1 || gpu.dlss) {
+    if (gpu.overlay || gpu.quality.scale > 1 || gpu.quality.fxaa || gpu.fsr1 || gpu.dlss || gpu.motionTarget) {
         RECT rect{};
         if (GetClientRect(gpu.window, &rect) && rect.right > 0 && rect.bottom > 0) {
             w = rect.right;
@@ -65,7 +66,8 @@ void D3D11Renderer::Present() {
     }
     ComPtr<ID3D11Texture2D> back;
     Check(gpu.swap->GetBuffer(0, IID_PPV_ARGS(&back)), "Acquire back buffer");
-    auto* pixels = gpu.dlss ? gpu.EvaluateDlss(w, h) : nullptr;
+    auto* pixels = gpu.motionMode == MotionMode::Debug ? gpu.Visualize(w,h) :
+                   gpu.dlss ? gpu.EvaluateDlss(w, h) : nullptr;
     if (!pixels) {
         pixels = gpu.resolved.Get();
         auto* input = gpu.source.Get();
@@ -93,8 +95,9 @@ void D3D11Renderer::Present() {
         Check(gpu.device->CreateRenderTargetView(back.Get(), nullptr, &view), "Create overlay target");
         gpu.context->OMSetRenderTargets(1, view.GetAddressOf(), nullptr);
         gpu.overlay(gpu.context.Get(), w, h);
-        gpu.context->OMSetRenderTargets(1, gpu.view.GetAddressOf(), gpu.depthView.Get());
+        gpu.BindTargets();
     }
+    if (gpu.motionTarget) gpu.ResetMotion();
     Check(impl_->swap->Present(impl_->syncInterval, 0), "Present GX display copy");
 }
 }

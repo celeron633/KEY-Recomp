@@ -75,6 +75,8 @@ cmake --build build/dlss-test --target gx_quality_test -j 8
 
 游戏验证使用临时存档副本，运行 `.\build\rk5\key_recomp.exe --dlss --stage 22 --mute`。本机 4 倍 EFB、4x MSAA，从 960 × 540 调整到 2560 × 1421 后进入 Deep-Dive Deep，988 次显示复制均完成 DLSS。另将程序单独复制到没有 `dlss/` 的目录，保持仓库根目录为工作目录，提示运行库缺失后进入同一关卡，751 次显示复制中 DLSS 计数为零。两次均正常退出。以上验证覆盖调用和回退，未测量加速幅度或判断游戏运动画质。
 
+几何输入使用 `--dlss --geometry-motion`。运动图、像素覆盖率、失效规则和两处窗口实测见[像素运动矢量](engine-trace.md#像素运动矢量)。
+
 ### FSR 1 水下同帧对照
 
 Deep-Dive Deep（关卡 22），RTX 3060，DX11 硬件设备，2 倍内部分辨率 1280 × 960，隐藏窗口 2560 × 1440，关闭 MSAA、FXAA、垂直同步和声音输出，保留 VI 限速。用临时存档副本按[水下游动路线](../perf/11-gx-profile.md#复测方法)回放 2,450 次显示复制。普通 `--frames` 跳过窗口处理，故在本地测试入口附加交换链，在 OSD 回调中读取后缓冲。

@@ -9,6 +9,10 @@ struct ID3D11DeviceContext;
 
 namespace key::gx {
 enum class Adapter { Hardware, Warp };
+enum class MotionMode { Off, Geometry, Debug };
+// Current to previous UV, origin top left. Group 0 always means unknown.
+struct MotionVertex { float du{}, dv{}, group{}; };
+using MotionGroups = std::array<uint8_t,2048>;
 struct RenderQuality {
     static constexpr std::array scales{1u, 2u, 3u, 4u, 5u, 6u, 8u};
     unsigned scale = 1, samples = 1;
@@ -77,7 +81,8 @@ struct GxDrawState {
 // target. AttachWindow adds an optional DXGI presentation surface.
 class D3D11Renderer {
 public:
-    D3D11Renderer(uint32_t width, uint32_t height, Adapter adapter = Adapter::Hardware, RenderQuality quality = {});
+    D3D11Renderer(uint32_t width, uint32_t height, Adapter adapter = Adapter::Hardware,
+                  RenderQuality quality = {}, MotionMode motion = MotionMode::Off);
     ~D3D11Renderer();
     // GX coordinates and CPU readback always use native dimensions.
     uint32_t Width() const;
@@ -90,7 +95,11 @@ public:
     void Submit(std::span<const uint8_t> packet, const VertexLayout& layout);
     std::shared_ptr<GpuTexture> Upload(uint32_t width, uint32_t height, std::span<const uint8_t> rgba);
     void DrawTriangles(std::span<const ScreenVertex> vertices, const GxDrawState& state,
-                       TriangleTopology topology = TriangleTopology::List);
+                       TriangleTopology topology = TriangleTopology::List, std::span<const MotionVertex> motion = {});
+    // Publish the completed XFB's matches before Present. Debug readback is
+    // native-sized, independent of the window, and never feeds GX copies.
+    void SetMotionGroups(const MotionGroups& valid);
+    std::vector<uint8_t> ReadMotionDebug();
     void AttachWindow(void* hwnd, bool vsync = true, bool dlss = false);
     // Window output only. Can be changed between frames without rebuilding the EFB.
     void SetFsr1(bool enabled);

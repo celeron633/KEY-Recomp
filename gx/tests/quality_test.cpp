@@ -50,8 +50,71 @@ unsigned Partial(const Pixels& red) {
     return count;
 }
 
-void Dlss(HWND window, Adapter adapter, unsigned samples) {
-    D3D11Renderer renderer(640,480,adapter,{2,samples,false});
+void Motion(HWND window, Adapter adapter, unsigned samples) {
+    D3D11Renderer renderer(32,32,adapter,{2,samples,false},MotionMode::Debug);
+    SetWindowPos(window,nullptr,0,0,63,49,SWP_NOZORDER | SWP_NOACTIVATE);
+    renderer.AttachWindow(window,false);
+    Pixels red;
+    renderer.SetOverlay([&](auto* ctx,unsigned w,unsigned h) { red = ReadRed(ctx,w,h); });
+    GxDrawState state{};
+    state.blend = 0x18;
+    state.depth = 0x13;
+    state.tev.stages[0] = {0x8FFFA,0x8FFD0,0,1};
+    const std::array<uint8_t,4> white{255,255,255,255};
+    ScreenVertex strip[]{{-1,1,white,.25f},{1,1,white,.25f},{-1,-1,white,.25f},{1,-1,white,.25f}};
+    std::array<MotionVertex,4> motion;
+    motion.fill({-2.f/32,2.f/32,1});
+    renderer.Clear({0,0,0,1});
+    renderer.DrawTriangles(strip,state,TriangleTopology::Strip,motion);
+    for (auto& v : strip) v.z = .75f;
+    renderer.DrawTriangles(strip,state,TriangleTopology::Strip);
+    const auto native = renderer.ReadRgba8();
+    const auto snapshot = renderer.Snapshot(false,false);
+    Check(renderer.ReadMotionDebug()[0] == 8, "Motion before validation");
+    MotionGroups groups{};
+    groups[1] = 1;
+    renderer.SetMotionGroups(groups);
+    auto pixels = renderer.ReadMotionDebug();
+    Check(pixels[0] == 191 && pixels[1] == 64 && pixels[2] >= 127 && pixels[2] <= 128,
+          "Motion scale, sign or depth");
+    renderer.SetMotionGroups({});
+    Check(renderer.ReadMotionDebug()[0] == 8, "Late motion rejection");
+    renderer.SetMotionGroups(groups);
+    renderer.Present();
+    Check(red.size() == 63*49 && red.front() == 191, "Motion debug presentation");
+    Check(renderer.ReadMotionDebug()[0] == 8 && renderer.ReadRgba8() == native &&
+          D3D11Renderer::ReadSnapshot(*snapshot) == native, "Stale motion or GX side effects");
+    renderer.Clear({0,0,0,1});
+    motion.fill({0,0,1});
+    renderer.DrawTriangles(strip,state,TriangleTopology::Strip,motion);
+    renderer.SetMotionGroups(groups);
+    const auto stationary = renderer.ReadMotionDebug();
+    Check(stationary[0] >= 127 && stationary[0] <= 128, "Valid stationary motion");
+    state.depth = 0;
+    state.blend = 0x4B9;
+    auto filter = state;
+    const auto image = renderer.Upload(1,1,white);
+    const unsigned colors[]{0x08FFF8,0x0808EF,0x0808EF,0x0808EF,0x08FFF0,0x08F80F};
+    for (unsigned i = 0; i < 6; ++i) {
+        filter.tev.stages[i] = {colors[i],0x8FFD0,i,1};
+        filter.images[i] = image;
+    }
+    renderer.DrawTriangles(strip,filter,TriangleTopology::Strip);
+    Check(renderer.ReadMotionDebug() == stationary, "EFB filter replaced underlying motion");
+    for (auto& v : strip) v.rgba[3] = 0;
+    renderer.DrawTriangles(strip,state,TriangleTopology::Strip);
+    Check(renderer.ReadMotionDebug() == stationary, "Invisible layer erased motion");
+    for (auto& v : strip) v.rgba[3] = 100;
+    renderer.DrawTriangles(strip,state,TriangleTopology::Strip,motion);
+    Check(renderer.ReadMotionDebug()[0] == 8, "Mixed transparency accepted");
+    state.blend = 0x18;
+    renderer.DrawTriangles(strip,state,TriangleTopology::Strip,motion);
+    renderer.DrawTriangles(strip,state,TriangleTopology::Strip);
+    Check(renderer.ReadMotionDebug()[0] == 8, "Unknown opaque foreground exposed background motion");
+}
+
+void Dlss(HWND window, Adapter adapter, unsigned samples, MotionMode mode = MotionMode::Off) {
+    D3D11Renderer renderer(640,480,adapter,{2,samples,false},mode);
     renderer.AttachWindow(window, false, true);
     Pixels red;
     renderer.SetOverlay([&](auto* ctx, unsigned w, unsigned h) { red = ReadRed(ctx, w, h); });
@@ -67,7 +130,11 @@ void Dlss(HWND window, Adapter adapter, unsigned samples) {
         for (int i = 0; i < 4; ++i) {
             renderer.Clear({0,0,0,1});
             const ScreenVertex triangle[]{{-1,1,white}, {1-.01f*i,1,white}, {-1,-1,white}};
-            renderer.DrawTriangles(triangle, state);
+            if (mode == MotionMode::Geometry) {
+                const MotionVertex mv[]{{0,0,1},{.005f,0,1},{0,0,1}};
+                renderer.DrawTriangles(triangle,state,TriangleTopology::List,mv);
+                renderer.SetMotionGroups({0,1});
+            } else renderer.DrawTriangles(triangle, state);
             auto native = renderer.ReadRgba8();
             renderer.Present();
             if (adapter == Adapter::Hardware && w >= 640) ++frames;
@@ -168,7 +235,9 @@ int main(int argc, char** argv) {
     int result = 0;
     try {
         if (dlss || adapter == Adapter::Warp) Dlss(window, adapter, 1);
-        if (dlss) Dlss(window, adapter, 4);
+        if (dlss) Dlss(window, adapter, 4,MotionMode::Geometry);
+        Motion(window,adapter,1);
+        Motion(window,adapter,4);
         const auto base = Triangle(window, adapter, {});
         Check(base == Triangle(window, adapter, {1,1,true}), "FXAA changed guest pixels");
         Check(base != Triangle(window, adapter, {1,4,false}), "MSAA did not affect coverage");

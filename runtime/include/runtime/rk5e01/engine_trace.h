@@ -9,7 +9,7 @@ struct CpuContext;
 namespace key::runtime {
 class EngineTrace {
 public:
-    explicit EngineTrace(std::ostream& out);
+    EngineTrace(std::ostream* out, bool geometry);
     ~EngineTrace();
     EngineTrace(const EngineTrace&) = delete;
     EngineTrace& operator=(const EngineTrace&) = delete;
@@ -17,8 +17,8 @@ public:
     bool Enter(const CpuContext& cpu, uint32_t target);
     void Leave();
     void Draw(uint64_t offset, std::span<const uint8_t> packet, const gx::VertexLayout& vat);
-    void Vertices(std::span<const gx::ScreenVertex> vertices);
-    void Frame(unsigned xfb);
+    std::span<const gx::MotionVertex> Vertices(std::span<const gx::ScreenVertex> vertices);
+    const gx::MotionGroups& Frame(unsigned xfb);
 
 private:
     struct Key {
@@ -29,7 +29,7 @@ private:
     struct Scope { Key key; uint64_t serial{}; };
     struct Batch {
         uint64_t serial{};
-        unsigned instances{}, vertices{};
+        unsigned instances{}, vertices{}, group{};
         std::vector<std::array<uint32_t,8>> packets;
         std::vector<std::array<float,2>> positions;
     };
@@ -40,6 +40,10 @@ private:
     uint64_t serial{};
     std::map<Key,Batch> previous, frame;
     Batch* batch{};
-    std::ostream& out;
+    std::ostream* out;
+    bool geometry;
+    gx::MotionGroups valid{};
+    unsigned nextGroup = 1;
+    std::vector<gx::MotionVertex> motion;
 };
 }

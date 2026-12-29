@@ -4,6 +4,7 @@
 
 #ifdef GX_STREAMLINE
 #include "dlss_shader.h"
+#include "motion_shader.h"
 #include <d3d11_1.h>
 #include <filesystem>
 #include <format>
@@ -129,7 +130,10 @@ struct D3D11Renderer::Impl::Dlss {
         auto level = device->GetFeatureLevel();
         Check(device->CreateDeviceContextState(0, &level, 1, D3D11_SDK_VERSION, __uuidof(ID3D11Device),
                                                 nullptr, &state), "Create DLSS context state");
-        gpu.ComputeShader("Prepare", prepare, dx11::dlssShader);
+        std::string shader;
+        if (gpu.motionTarget) shader = std::string("#define GEOMETRY_MOTION 1\n") + dx11::motionShader;
+        shader += dx11::dlssShader;
+        gpu.ComputeShader("Prepare", prepare, shader.c_str());
         D3D11_BUFFER_DESC cb{16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER};
         Check(device->CreateBuffer(&cb, nullptr, &constants), "Create DLSS constants");
 
@@ -192,6 +196,7 @@ struct D3D11Renderer::Impl::Dlss {
         ctx->CSSetSamplers(0, 1, &sampler);
         ctx->CSSetConstantBuffers(0, 1, constants.GetAddressOf());
         ctx->CSSetShaderResources(0, 4, inputs);
+        if (gpu.motionTarget) gpu.BindMotionInputs();
         ctx->CSSetUnorderedAccessViews(0, 4, outputs, nullptr);
         ctx->Dispatch((color.width+7)/8, (color.height+7)/8, 1);
         ctx->ClearState();

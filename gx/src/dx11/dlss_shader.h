@@ -74,10 +74,15 @@ void Prepare(uint3 tid : SV_DispatchThreadID, uint lane : SV_GroupIndex) {
     // Partial groups must participate in all barriers before exiting.
     if (any(p >= size)) return;
     luma[p] = brightness;
-    motion[p] = best;
     float2 sampleUV = uv + jitter / size;
     color[p] = float4(SampleColor(sampleUV,size,taps),1);
     int2 src = min(int2(sampleUV * float2(sw,sh)),int2(sw,sh)-1);
+    float2 velocity = best;
+#if GEOMETRY_MOTION
+    float3 geometric = GeometryMotion(src, samples == 4);
+    if (!reset && geometric.z > 0) velocity = geometric.xy * size;
+#endif
+    motion[p] = velocity;
     float d = 1;
     if (samples == 4) {
         [unroll] for (int i=0;i<4;++i) d = min(d,z4.Load(src,i));

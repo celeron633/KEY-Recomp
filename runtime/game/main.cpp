@@ -147,6 +147,7 @@ struct Options {
     bool mute = false;
     bool dlss = false;
     bool engineTrace = false;
+    bool geometryMotion = false, motionDebug = false;
     bool gxAudit = false;
     bool gxProbe = false;
     bool testProfile = false, frameLog = false, vsync = true, syncCopies = false, gxProfile = false;
@@ -355,12 +356,15 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     const fs::path root = "disc/DATA";
     std::ofstream traceFile;
     std::optional<EngineTrace> trace;
+    const auto motion = options.motionDebug ? key::gx::MotionMode::Debug :
+                        options.geometryMotion ? key::gx::MotionMode::Geometry : key::gx::MotionMode::Off;
+    const bool geometry = motion != key::gx::MotionMode::Off;
     if (options.engineTrace) {
         fs::create_directories("captures");
         traceFile.exceptions(std::ios::badbit | std::ios::failbit);
         traceFile.open("captures/engine-trace.csv");
-        trace.emplace(traceFile);
     }
+    if (options.engineTrace || geometry) trace.emplace(options.engineTrace ? &traceFile : nullptr, geometry);
     TranslatedFunctionRegistry::Finalize();
     ResetCpu();
     const auto layout = Load(root);
@@ -376,7 +380,8 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     ConfigureWpad(active.motion, active.controls.keys);
     Window window;
     FrameLog log;
-    key::gx::D3D11Renderer renderer(640, 480, key::gx::Adapter::Hardware, active.quality);
+    key::gx::D3D11Renderer renderer(640, 480, key::gx::Adapter::Hardware, active.quality, motion);
+    if (geometry) std::cout << "[key] Geometry motion " << (options.motionDebug ? "debug" : "DLSS input") << '\n';
     if (!limit) {
         gamepad.Open();
         window.Open(gamepad, active, options.disk, options.config, options.loadError);
@@ -409,10 +414,15 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
                 std::ranges::copy(pixels, dst);
             }
             ++frames;
-            if (trace) trace->Frame(frames);
+            if (trace) {
+                const auto& valid = trace->Frame(frames);
+                if (geometry) renderer.SetMotionGroups(valid);
+            }
             if (launch && !launch->Loaded()) launch->OnFrame(frames);
             if (frames == limit) {
                 SaveFrame(screenshot,copy.width,copy.height,rgba);
+                if (options.motionDebug)
+                    SaveFrame(screenshot.parent_path() / "motion.bmp",copy.width,copy.height,renderer.ReadMotionDebug());
                 if (options.gxProbe) {
                     draws.close();
                     std::cout << "[gx-probe] " << screenshot.parent_path().generic_string() << '\n';
@@ -445,13 +455,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
             draws << display.DescribeState();
         };
     }
-    if (trace) {
-        callbacks.observeDraw = [&, probe = std::move(callbacks.observeDraw)](const key::gx::Display& display, unsigned primitive,
-                                                                          auto vertices, unsigned coords) {
-            trace->Vertices(vertices);
-            if (probe) probe(display,primitive,vertices,coords);
-        };
-    }
+    if (trace) callbacks.motion = [&](auto vertices) { return trace->Vertices(vertices); };
     if (!options.syncCopies) {
         callbacks.defer = [&](uint32_t at, uint32_t size, bool xfb, key::gx::Display::Writeback produce) {
             if (xfb && frames + 1 == limit) return false; // Final BMP needs CPU pixels.
@@ -555,6 +559,8 @@ int main(int argc, char** argv) {
         if (i + 1 < argc && MotionOption(motion, arg, argv[i+1])) { ++i; continue; }
         if (arg == "--mute") { options.mute = true; continue; }
         if (arg == "--dlss") { options.dlss = true; continue; }
+        if (arg == "--geometry-motion") { options.geometryMotion = true; continue; }
+        if (arg == "--motion-debug") { options.motionDebug = true; continue; }
         if (arg == "--test-profile") { options.testProfile = true; continue; }
         if (arg == "--no-vsync") { options.vsync = false; continue; }
         if (arg == "--sync-copies") { options.syncCopies = true; continue; }
@@ -580,10 +586,15 @@ int main(int argc, char** argv) {
         }
         std::cerr << "Usage: key_recomp --stage list\n"
                      "  key_recomp [--stage 0..42 [--stage-pos X Y]] [--test-profile] [--frames count [--gx-probe]]\n"
-                     "  [--mute] [--no-vsync] [--dlss] [--frame-log] [--gx-profile] [--gx-audit] [--engine-trace] [--sync-copies]\n"
+                     "  [--mute] [--no-vsync] [--dlss [--geometry-motion] | --motion-debug] [--engine-trace]\n"
+                     "  [--frame-log] [--gx-profile] [--gx-audit] [--sync-copies]\n"
                      "  [--tilt auto|sensor|triggers|right_stick_y|right_stick_x|shoulders|keyboard|disabled]\n"
                      "  [--cursor auto|mouse|gyro|right_stick|disabled] [--invert-tilt] [--invert-x] [--invert-y]\n"
                      "  [--tilt-gain 0.25..3] [--cursor-speed 0.1..5] [--stick-deadzone 0..0.9] [--gyro-deadzone 0..0.1]\n";
+        return 2;
+    }
+    if ((options.geometryMotion && !options.dlss) || (options.motionDebug && options.dlss)) {
+        std::cerr << "Use --dlss --geometry-motion for reconstruction or --motion-debug for visualization\n";
         return 2;
     }
     if (options.dlss && options.frames) {

@@ -12,9 +12,9 @@ namespace { EngineTrace* active{}; }
 EngineTrace* EngineTrace::Active() { return active; }
 EngineTrace::~EngineTrace() { active = nullptr; }
 
-EngineTrace::EngineTrace(std::ostream& out) : out(out) {
+EngineTrace::EngineTrace(std::ostream* out, bool geometry) : out(out), geometry(geometry) {
     if (active) throw std::logic_error("Engine trace already active");
-    out << "xfb,list,pass,target,object,part,instances,draws,vertices,seen,same_layout,screen_vertices,moved,jumps\n";
+    if (out) *out << "xfb,list,pass,target,object,part,instances,draws,vertices,seen,same_layout,screen_vertices,moved,jumps\n";
     active = this;
 }
 
@@ -66,6 +66,8 @@ void EngineTrace::Draw(uint64_t offset, std::span<const uint8_t> packet, const g
         changes.pop_front();
     }
     batch = &frame[current.key];
+    if (geometry && current.key.object && batch->packets.empty() && nextGroup < valid.size())
+        batch->group = nextGroup++;
     if (batch->serial != current.serial) {
         ++batch->instances;
         batch->serial = current.serial;
@@ -75,12 +77,26 @@ void EngineTrace::Draw(uint64_t offset, std::span<const uint8_t> packet, const g
     batch->packets.push_back({packet[0],count,vat.low,vat.high,vat.a,vat.b,vat.c,0});
 }
 
-void EngineTrace::Vertices(std::span<const gx::ScreenVertex> vertices) {
+std::span<const gx::MotionVertex> EngineTrace::Vertices(std::span<const gx::ScreenVertex> vertices) {
     batch->packets.back()[7] = vertices.size();
+    const size_t offset = batch->positions.size();
     for (const auto& v : vertices) batch->positions.push_back({v.x,v.y});
+    if (!batch->group) return {};
+    const auto it = previous.find(current.key);
+    if (it == previous.end() || it->second.positions.size() < offset + vertices.size()) return {};
+    // Tentative until all packets for this object have been seen. Frame()
+    // can invalidate even pixels already submitted to the EFB.
+    motion.resize(vertices.size());
+    for (size_t i = 0; i < vertices.size(); ++i) {
+        const auto& p = vertices[i];
+        const auto& q = it->second.positions[offset+i];
+        motion[i] = {(q[0]-p.x)*.5f, (p.y-q[1])*.5f, float(batch->group)};
+    }
+    return motion;
 }
 
-void EngineTrace::Frame(unsigned xfb) {
+const gx::MotionGroups& EngineTrace::Frame(unsigned xfb) {
+    valid.fill(0);
     for (const auto& [key,b] : frame) {
         const auto it = previous.find(key);
         const bool seen = key.object && it != previous.end();
@@ -97,12 +113,15 @@ void EngineTrace::Frame(unsigned xfb) {
                 jumps += !std::isfinite(d2) || d2 > 32*32;
             }
         }
-        out << std::format("{},{:08X},{},{:08X},{:08X},{:X},{},{},{},{},{},{},{},{}\n",xfb,key.list,key.pass,
+        if (b.group && same && !jumps) valid[b.group] = 1;
+        if (out) *out << std::format("{},{:08X},{},{:08X},{:08X},{:X},{},{},{},{},{},{},{},{}\n",xfb,key.list,key.pass,
                            key.target,key.object,key.part,b.instances,b.packets.size(),b.vertices,int(seen),int(same),
                            b.positions.size(),moved,jumps);
     }
     previous.swap(frame);
     frame.clear();
     batch = nullptr;
+    nextGroup = 1;
+    return valid;
 }
 }

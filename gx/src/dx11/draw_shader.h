@@ -4,17 +4,48 @@
 namespace key::gx::dx11 {
 // Drawing only. EFB copies and presentation have separate compute bindings.
 inline constexpr char drawShader[] = R"(
-struct Vertex { float4 pos : SV_POSITION; float4 color : COLOR0; float4 color1 : COLOR1; float3 stq[8] : TEXCOORD0; };
+struct Vertex {
+    float4 pos : SV_POSITION; float4 color : COLOR0; float4 color1 : COLOR1; float3 stq[8] : TEXCOORD0;
+#if MOTION
+    float2 delta : MOTION0;
+    nointerpolation float groupId : MOTION1;
+#endif
+};
 Vertex VS(float2 pos : POSITION, float4 color : COLOR0, float4 color1 : COLOR1,
-          float3 stq[8] : TEXCOORD0, float z : DEPTH) {
+          float3 stq[8] : TEXCOORD0, float z : DEPTH
+#if MOTION
+          , float3 motion : MOTION0
+#endif
+          ) {
     Vertex v;
+#if MOTION
+    v.delta = motion.xy;
+    v.groupId = motion.z;
+#endif
     v.pos = float4(pos, z, 1);
     v.color = color;
     v.color1 = color1;
     v.stq = stq;
     return v;
 }
-float4 PS(Vertex v) : SV_TARGET { return v.color; }
+struct Fragment {
+    float4 color : SV_Target0;
+#if MOTION
+    float4 vectorData : SV_Target1;
+#endif
+};
+Fragment Finish(Vertex v, float4 color) {
+    Fragment f;
+    f.color = color;
+#if MOTION
+    // A negative ID marks source-alpha blending. Mixed layers have no
+    // single reliable displacement, so leave them to image matching.
+    float id = v.groupId < 0 && color.a < 1 ? 0 : abs(v.groupId);
+    f.vectorData = float4(v.delta, id, color.a > 0 ? 1 : 0);
+#endif
+    return f;
+}
+Fragment PS(Vertex v) { return Finish(v,v.color); }
 Texture2D images[8] : register(t0);
 SamplerState filters[8] : register(s0);
 
@@ -131,7 +162,7 @@ int2 Translation(uint cmd, int3 data, int2 base) {
     return s.w <= -24 ? 0 : offset << (-s.w);
 }
 #endif
-float4 Modulate(Vertex v) : SV_TARGET {
+Fragment Modulate(Vertex v) {
     int4 r[4] = {TevUnits(regs[0]), TevUnits(regs[1]), TevUnits(regs[2]), TevUnits(regs[3])};
 #if INDIRECT
     // Work in GX texel units until the final lookup. A generator can feed
@@ -193,7 +224,7 @@ float4 Modulate(Vertex v) : SV_TARGET {
     }
     int4 outputColor = r[0] & 255;
     if (!PassesAlphaTest(outputColor.a)) discard;
-    return float4(outputColor) / 255.0;
+    return Finish(v,float4(outputColor) / 255.0);
 }
 )";
 }

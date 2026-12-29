@@ -21,9 +21,10 @@ void dx11::Check(HRESULT hr, const char* operation) {
 
 namespace {
 ComPtr<ID3DBlob> Compile(std::string_view source, const char* entry, const char* profile,
-                         const char* stages = "8", bool indirect=false) {
+                         const char* stages = "8", bool indirect=false, bool motion=false) {
     ComPtr<ID3DBlob> code, errors;
-    const D3D_SHADER_MACRO defines[]{{"TEV_LIMIT",stages}, {"INDIRECT",indirect ? "1" : "0"}, {nullptr,nullptr}};
+    const D3D_SHADER_MACRO defines[]{{"TEV_LIMIT",stages}, {"INDIRECT",indirect ? "1" : "0"},
+                                     {"MOTION",motion ? "1" : "0"}, {nullptr,nullptr}};
     HRESULT hr = D3DCompile(source.data(), source.size(), "gx", defines, nullptr, entry,
                            profile, D3DCOMPILE_ENABLE_STRICTNESS, 0, &code, &errors);
     if (FAILED(hr) && errors) throw std::runtime_error(static_cast<const char*>(errors->GetBufferPointer()));
@@ -56,7 +57,8 @@ void D3D11Renderer::SetFsr1(bool enabled) {
     gpu.fsr1 = enabled;
 }
 
-D3D11Renderer::Impl::Impl(uint32_t w, uint32_t h, Adapter adapter, RenderQuality q) : quality(q), width(w), height(h) {
+D3D11Renderer::Impl::Impl(uint32_t w, uint32_t h, Adapter adapter, RenderQuality q, MotionMode mode)
+    : quality(q), width(w), height(h), motionMode(mode) {
     if (!q.Valid() || !w || !h || std::max(w, h) > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION / q.scale)
         throw std::invalid_argument("Invalid EFB size, resolution scale or MSAA sample count");
     constexpr D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
@@ -74,7 +76,9 @@ D3D11Renderer::Impl::Impl(uint32_t w, uint32_t h, Adapter adapter, RenderQuality
         Check(device->CreateRasterizerState(&raster, &rasterizers[i]), "Create rasterizer");
     }
 
-    const auto vs = Compile(dx11::drawShader, "VS","vs_5_0"), ps = Compile(dx11::drawShader, "PS","ps_5_0");
+    const bool motion = mode != MotionMode::Off;
+    const auto vs = Compile(dx11::drawShader, "VS","vs_5_0","8",false,motion);
+    const auto ps = Compile(dx11::drawShader, "PS","ps_5_0","8",false,motion);
     ComPtr<ID3D11VertexShader> vertex;
     Check(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &vertex), "Create VS");
     Check(device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &pixel), "Create PS");
@@ -83,11 +87,11 @@ D3D11Renderer::Impl::Impl(uint32_t w, uint32_t h, Adapter adapter, RenderQuality
     // in-game draw that uses indirect texture coordinates.
     constexpr const char* limits[]{"1","2","8"};
     for (size_t i = 0; i < modulate.size(); ++i) {
-        const auto tex = Compile(dx11::drawShader, "Modulate", "ps_5_0", limits[i]);
+        const auto tex = Compile(dx11::drawShader, "Modulate", "ps_5_0", limits[i],false,motion);
         Check(device->CreatePixelShader(tex->GetBufferPointer(), tex->GetBufferSize(), nullptr, &modulate[i]),
               "Create textured PS");
     }
-    const auto ind=Compile(dx11::drawShader, "Modulate","ps_5_0","8",true);
+    const auto ind=Compile(dx11::drawShader, "Modulate","ps_5_0","8",true,motion);
     Check(device->CreatePixelShader(ind->GetBufferPointer(),ind->GetBufferSize(),nullptr,&indirectShader),
           "Create indirect PS");
     D3D11_BUFFER_DESC params{};
@@ -99,7 +103,7 @@ D3D11Renderer::Impl::Impl(uint32_t w, uint32_t h, Adapter adapter, RenderQuality
     params.ByteWidth=sizeof(IndirectParameters);
     Check(device->CreateBuffer(&params, nullptr, &indirectUniforms), "Create indirect constants");
     context->PSSetConstantBuffers(1, 1, indirectUniforms.GetAddressOf());
-    D3D11_INPUT_ELEMENT_DESC fields[4 + MaxTevStages]{
+    D3D11_INPUT_ELEMENT_DESC fields[5 + MaxTevStages]{
         {"POSITION",0,DXGI_FORMAT_R32G32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
         {"COLOR",0,DXGI_FORMAT_R8G8B8A8_UNORM,0,8,D3D11_INPUT_PER_VERTEX_DATA,0},
         {"COLOR",1,DXGI_FORMAT_R8G8B8A8_UNORM,0,offsetof(ScreenVertex,rgba1),D3D11_INPUT_PER_VERTEX_DATA,0},
@@ -107,14 +111,15 @@ D3D11Renderer::Impl::Impl(uint32_t w, uint32_t h, Adapter adapter, RenderQuality
     };
     for (unsigned i=0; i<MaxTevStages; ++i)
         fields[i+4] = {"TEXCOORD",i,DXGI_FORMAT_R32G32B32_FLOAT,0,16+i*12,D3D11_INPUT_PER_VERTEX_DATA,0};
+    fields[4+MaxTevStages] = {"MOTION",0,DXGI_FORMAT_R32G32B32_FLOAT,1,0,D3D11_INPUT_PER_VERTEX_DATA,0};
     ComPtr<ID3D11InputLayout> input;
-    Check(device->CreateInputLayout(fields, std::size(fields), vs->GetBufferPointer(), vs->GetBufferSize(), &input), "Create input layout");
+    Check(device->CreateInputLayout(fields, 4+MaxTevStages+motion, vs->GetBufferPointer(), vs->GetBufferSize(), &input), "Create input layout");
     context->IASetInputLayout(input.Get());
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 }
 
-D3D11Renderer::D3D11Renderer(uint32_t width, uint32_t height, Adapter adapter, RenderQuality quality)
-    : impl_(std::make_unique<Impl>(width, height, adapter, quality)) {}
+D3D11Renderer::D3D11Renderer(uint32_t width, uint32_t height, Adapter adapter, RenderQuality quality, MotionMode motion)
+    : impl_(std::make_unique<Impl>(width, height, adapter, quality, motion)) {}
 D3D11Renderer::~D3D11Renderer() = default;
 uint32_t D3D11Renderer::Width() const { return impl_->width; }
 uint32_t D3D11Renderer::Height() const { return impl_->height; }

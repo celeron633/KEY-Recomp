@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "renderer_impl.h"
+#include "motion_shader.h"
 #include <cstring>
 #include <stdexcept>
+#include <string>
 
 namespace key::gx {
 using dx11::Check;
@@ -57,9 +59,65 @@ void D3D11Renderer::Impl::InitEfb() {
     ComPtr<ID3D11Texture2D> depth;
     Check(device->CreateTexture2D(&z, nullptr, &depth), "Create depth buffer");
     Check(device->CreateDepthStencilView(depth.Get(), nullptr, &depthView), "Create depth view");
-    context->OMSetRenderTargets(1, view.GetAddressOf(), depthView.Get());
+    if (motionMode != MotionMode::Off) {
+        desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        ComPtr<ID3D11Texture2D> vectors;
+        Check(device->CreateTexture2D(&desc, nullptr, &vectors), "Create GX motion buffer");
+        Check(device->CreateRenderTargetView(vectors.Get(), nullptr, &motionTarget), "Create GX motion RTV");
+        Check(device->CreateShaderResourceView(vectors.Get(), nullptr, &motionSource), "Create GX motion SRV");
+        auto groups = desc;
+        groups.Width = MotionGroups{}.size();
+        groups.Height = groups.SampleDesc.Count = 1;
+        groups.Format = DXGI_FORMAT_R8_UINT;
+        groups.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        Check(device->CreateTexture2D(&groups, nullptr, &groupFlags), "Create GX group flags");
+        Check(device->CreateShaderResourceView(groupFlags.Get(), nullptr, &groupView), "Create GX group SRV");
+        ResetMotion();
+    }
+    BindTargets();
     D3D11_VIEWPORT viewport{0,0,float(desc.Width),float(desc.Height),0,1};
     context->RSSetViewports(1, &viewport);
+}
+
+void D3D11Renderer::Impl::BindTargets() {
+    ID3D11RenderTargetView* targets[]{view.Get(),motionTarget.Get()};
+    context->OMSetRenderTargets(motionTarget ? 2 : 1, targets, depthView.Get());
+}
+
+void D3D11Renderer::Impl::BindMotionInputs() {
+    ID3D11ShaderResourceView* views[]{nullptr,nullptr,groupView.Get()};
+    views[quality.samples == 4] = motionSource.Get();
+    context->CSSetShaderResources(4, 3, views);
+}
+
+void D3D11Renderer::Impl::ResetMotion() {
+    constexpr float zero[4]{};
+    context->ClearRenderTargetView(motionTarget.Get(),zero);
+    constexpr MotionGroups empty{};
+    context->UpdateSubresource(groupFlags.Get(),0,nullptr,empty.data(),empty.size(),0);
+}
+
+void D3D11Renderer::SetMotionGroups(const MotionGroups& valid) {
+    if (!impl_->motionTarget) throw std::logic_error("GX motion disabled");
+    impl_->context->UpdateSubresource(impl_->groupFlags.Get(),0,nullptr,valid.data(),valid.size(),0);
+}
+
+ID3D11Texture2D* D3D11Renderer::Impl::Visualize(UINT w, UINT h) {
+    if (!motionTarget) throw std::logic_error("GX motion disabled");
+    Flush();
+    if (!visualize) {
+        std::string shader = quality.samples == 4 ? "#define MSAA 1\n" : "#define MSAA 0\n";
+        shader += "#define EFB_SCALE " + std::to_string(quality.scale) + "\n";
+        shader += dx11::motionShader;
+        shader += dx11::motionDebugShader;
+        ComputeShader("Visualize",visualize,shader.c_str());
+    }
+    if (debugImage.width != w || debugImage.height != h) debugImage = CreateSurface(w,h);
+    context->OMSetRenderTargets(0,nullptr,nullptr);
+    BindMotionInputs();
+    Dispatch(visualize.Get(),nullptr,debugImage);
+    return debugImage.texture.Get();
 }
 
 void D3D11Renderer::Impl::Resolve() {
@@ -83,7 +141,8 @@ void D3D11Renderer::Impl::Dispatch(ID3D11ComputeShader* shader, ID3D11ShaderReso
     context->Dispatch((dest.width+7)/8, (dest.height+7)/8, 1);
     context->CSSetShaderResources(0, 2, empty);
     context->CSSetUnorderedAccessViews(0, 1, &none, nullptr);
-    context->OMSetRenderTargets(1, view.GetAddressOf(), depthView.Get());
+    if (shader == visualize.Get()) context->CSSetShaderResources(4,3,empty);
+    BindTargets();
 }
 
 ID3D11Texture2D* D3D11Renderer::Impl::NativePixels() {
@@ -98,6 +157,7 @@ void D3D11Renderer::Clear(const std::array<float,4>& color) {
     impl_->Flush();
     impl_->context->ClearDepthStencilView(impl_->depthView.Get(), D3D11_CLEAR_DEPTH, 1, 0);
     impl_->context->ClearRenderTargetView(impl_->view.Get(), color.data());
+    if (impl_->motionTarget) impl_->ResetMotion();
     impl_->resolveDirty = impl_->nativeDirty = true;
 }
 
@@ -180,6 +240,11 @@ static std::vector<uint8_t> ReadPixels(ID3D11Texture2D* target, ComPtr<ID3D11Tex
 
 std::vector<uint8_t> D3D11Renderer::ReadRgba8() {
     return ReadPixels(impl_->NativePixels(), impl_->staging);
+}
+
+std::vector<uint8_t> D3D11Renderer::ReadMotionDebug() {
+    ComPtr<ID3D11Texture2D> staging;
+    return ReadPixels(impl_->Visualize(impl_->width, impl_->height), staging);
 }
 
 std::vector<uint8_t> D3D11Renderer::ReadSnapshot(const GpuTexture& image) {

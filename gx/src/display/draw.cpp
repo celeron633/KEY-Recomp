@@ -315,6 +315,8 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
     }
     if (callbacks_.observeDraw && !vertices.empty())
         callbacks_.observeDraw(*this,primitive,vertices,state.indirect ? generators : stages);
-    renderer_.DrawTriangles(vertices,state,topology);
+    std::span<const MotionVertex> motion;
+    if (callbacks_.motion && !vertices.empty()) motion = callbacks_.motion(vertices);
+    renderer_.DrawTriangles(vertices,state,topology,motion);
 }
 }
