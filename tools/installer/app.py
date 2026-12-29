@@ -200,8 +200,8 @@ class Window(SetupView):
 
 
 def icon():
-    assets = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2] / "runtime/game"
-    return QIcon(str(assets / "key_recomp.ico"))
+    root = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2]
+    return QIcon(str(root / pipeline.ICON))
 
 
 def main():

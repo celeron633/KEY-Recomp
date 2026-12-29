@@ -14,7 +14,9 @@ target_precompile_headers(rk5_translated PRIVATE <guest_abi/guest_abi_pch.h>)
 target_compile_options(rk5_translated PRIVATE -g0 -Wno-parentheses-equality)
 
 enable_language(RC)
-set_source_files_properties(key_recomp.rc PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/key_recomp.ico")
+set_source_files_properties(key_recomp.rc PROPERTIES
+    INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/assets"
+    OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/assets/KEY.ico")
 add_executable(key_recomp main.cpp window.cpp audio_output.cpp key_recomp.rc
     ../native/main.cpp ../native/scene.cpp ../native/pos_matrix.cpp ../native/services/ios.cpp
     ../native/devices/wpad.cpp

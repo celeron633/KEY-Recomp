@@ -20,6 +20,7 @@ import package
 import setup_messages as msg
 
 GAME = "key_recomp.exe"
+ICON = "assets/KEY.ico"
 TRANSLATOR = "translator/Translator.Cli.exe"
 BUNDLE = Path(__file__).with_name("source.zip")
 WORKSPACE = ".key-setup"
@@ -266,6 +267,8 @@ def self_test() -> None:
     with TemporaryDirectory() as directory:
         root = Path(directory).resolve()
         unpack_source(root)
+        if (root / ICON).read_bytes() != (BUNDLE.parent / ICON).read_bytes():
+            raise ValueError("Game and setup icons do not match.")
         for folder in ("disc", "generated", "build", "local", "saves", "captures"):
             if (root / folder).exists():
                 raise ValueError(f"安装器包含本地目录：{folder}")

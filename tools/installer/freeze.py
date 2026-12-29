@@ -15,7 +15,7 @@ import pipeline
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / "build/installer"
 NAME = "KEY-Recomp-Setup"
-SOURCES = ["CMakeLists.txt", "CMakePresets.json", "LICENSE", "gx", "runtime", "prebuilt",
+SOURCES = ["CMakeLists.txt", "CMakePresets.json", "LICENSE", pipeline.ICON, "gx", "runtime", "prebuilt",
            "third_party/fsr1", "third_party/wiicompiled", "tools/gx_audit"]
 EXTENSIONS = {".cpp", ".h", ".cmake", ".inc", ".in", ".rc", ".ico", ".md", ".cs", ".csproj", ".txt"}
 
@@ -59,9 +59,9 @@ def main() -> None:
         source = work / "source.zip"
         bundle_sources(source, cli, packages)
         subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--windowed", "--onefile",
-                        "--noupx", "--name", NAME, "--icon", ROOT / "runtime/game/key_recomp.ico",
+                        "--noupx", "--name", NAME, "--icon", ROOT / pipeline.ICON,
                         "--paths", ROOT / "tools/build", "--add-data", f"{source}:.",
-                        "--add-data", f"{ROOT / 'runtime/game/key_recomp.ico'}:.",
+                        "--add-data", f"{ROOT / pipeline.ICON}:assets",
                         "--add-data", f"{ROOT / 'assets/Kirbys_Epic_Yarn_Concept-Art.png'}:assets",
                         "--add-data", f"{ROOT / 'tools/build/packages.json'}:.",
                         "--workpath", work, "--specpath", work, "--distpath", work,
