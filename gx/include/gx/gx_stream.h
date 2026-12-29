@@ -16,6 +16,9 @@ public:
     GxStream(Packet packet, VertexSize vertexSize, Resolve resolve);
     void Feed(std::span<const uint8_t> bytes);
     size_t PendingBytes() const { return pending_.size(); }
+    // During dispatch this is the opcode's absolute byte position in the
+    // outer FIFO. Expanded lists inherit the position of their root call.
+    uint64_t FifoOffset() const { return fifoOffset_; }
     uint64_t Packets() const { return packets_; }
     uint64_t DisplayLists() const { return lists_; }
     uint64_t VertexSizeQueries() const { return vertexSizeQueries_; }
@@ -28,7 +31,7 @@ private:
     VertexSize vertexSize_;
     Resolve resolve_;
     std::vector<uint8_t> pending_;
-    uint64_t packets_ = 0, lists_ = 0;
+    uint64_t packets_ = 0, lists_ = 0, fifoOffset_ = 0;
     bool failed_ = false;
     uint64_t vertexSizeQueries_ = 0;
     size_t pendingPacketSize_ = 0;

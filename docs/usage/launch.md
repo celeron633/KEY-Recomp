@@ -54,6 +54,7 @@ DLSS 生效时保留 MSAA，跳过 FXAA 和 FSR 1。F10 菜单最后叠加。窗
 | 排查长帧 | `--gx-profile` 额外统计 FIFO 和绘制阶段耗时，覆盖 `captures/gx-layouts.csv` 和 `captures/gx-writebacks.csv`。逐包计时有开销，日常游玩可关闭。见 [GX 分项统计](../perf/90-frame-log.md#gx-分项统计) |
 | 复现指定关卡 | 单独使用 `--stage list` 查看编号，`--stage 22` 直接进入 Deep-Dive Deep。存档要求见[选关说明](../perf/91-deep-dive-deep.md#直接进入关卡) |
 | 定位异常像素 | `--stage 1 --stage-pos 460 32` 从 Fountain Gardens 终点附近开始。追加 `--frames 1000 --gx-probe` 离屏抓帧。`--frames` 的最后一帧始终同步读回并保存为 BMP。见 [GX 定点调试](../testing/gx-probe.md) |
+| 统计引擎对象可追踪范围 | `--engine-trace` 覆盖 `captures/engine-trace.csv`。见[跨帧配对与实测](../testing/engine-trace.md) |
 | 排查 GX 功能缺口 | `--gx-audit` 在退出时将绘制统计写入 `captures/gx-live.md`。见[运行时统计](../testing/gx-audit.md#运行时统计) |
 
 若运行时报错退出，查看 `captures/crashes/` 下的[诊断日志与截图](../testing/README.md#运行时错误报告)。

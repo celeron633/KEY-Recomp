@@ -57,6 +57,9 @@ public:
     uint32_t Distance() const { return regs_[4]; }
     uint64_t Bursts() const { return bursts_; }
     uint64_t ConsumedBursts() const { return consumed_; }
+    // Byte offset in CP input, including linked bursts still waiting for
+    // Drain and the partial write pipe. Only meaningful while linked.
+    uint64_t LinkedWriteOffset() const { return consumed_ * 32 + Distance() + used_; }
 private:
     bool AtBreakpoint() const;
     void Drain();

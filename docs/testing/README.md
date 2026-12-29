@@ -17,7 +17,7 @@
 | runtime.disc、runtime.es_metadata、runtime.ios_service、runtime.ios_nand、runtime.nand | 合成光盘范围、标题元数据、IOS 请求、独立临时存储及重解析点拒绝 |
 | gx.display | WARP 上的直接与索引绘制、跨页及越界索引、直接三角形共享边、纹理淘汰和同址重采样、CMPR 与 I4 分块边界、TEV、PE、面剔除、透明度比较、XF 光照、投影纹理坐标、GPU 快照、同址重采样、半尺寸取整、XFB 回写、顶点合并、回绕和扩容 |
 | gx.quality | [内部分辨率与抗锯齿](#内部分辨率与抗锯齿)的 WARP 边缘像素、快照及窗口缩放 |
-| runtime.fifo | 六个写入接口、大端序、环形队列、PE 中断、位置矩阵分包及寄存器等价性 |
+| runtime.fifo | 六个写入接口、大端序、环形队列、PE 中断、位置矩阵分包及寄存器等价性、[引擎追踪](engine-trace.md)的延迟消费与子部件配对 |
 | runtime.capture | 嵌套列表、同址多次读取、展开失败、错误差异与样本截断 |
 | tools.gx_audit | [GX 覆盖分析](gx-audit.md)的 单帧绘制包边界和顶点采样、DOL 直调、跳转边界、压缩归档、界面与模型材质、掩码写入、FIFO 回放与损坏输入 |
 | gx.stream | 分片、嵌套列表、边界和失败处理 |

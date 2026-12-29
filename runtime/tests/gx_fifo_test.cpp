@@ -2,6 +2,9 @@
 #include "runtime/gx_fifo.h"
 #include "runtime/memory.h"
 #include "runtime/pos_matrix.h"
+#include "runtime/rk5e01/engine_trace.h"
+#include "runtime/rk5e01.h"
+#include <sstream>
 #include "guest_abi/guest_abi.h"
 #include <algorithm>
 #include <iostream>
@@ -9,6 +12,16 @@
 #include <vector>
 
 #include "guest_abi/gx_fifo.h"
+
+// Synthetic translated bodies, identical with and without the object observer.
+extern "C" void func_8065D3A0(CpuContext* cpu) {
+    GX_HLE_FIFO_Write32(0x90000101);
+    cpu->gpr[3] = 42;
+}
+extern "C" void func_807709A0(CpuContext* cpu) { func_8065D3A0(cpu); }
+extern "C" void func_800217B8(CpuContext*) { GX_HLE_FIFO_Write32(0x90000102); }
+extern "C" void func_8002F130(CpuContext*) { GX_HLE_FIFO_WriteCommand(0x40,32,32); }
+
 namespace {
 unsigned checks;
 std::array<uint8_t, 256> ram;
@@ -33,6 +46,80 @@ void Setup(key::runtime::GxFifo& fifo) {
     Word(fifo, 0x34, 32); Word(fifo, 0x38, 32);
     Check(fifo.Write32(0xCC00300C, 32) && fifo.Write32(0xCC003010, 96) &&
           fifo.Write32(0xCC003014, 32), "PI FIFO configured");
+}
+
+void TestEngineTrace() {
+    using namespace key::runtime;
+    constexpr auto page = MemoryInline::kPageSize;
+    Memory::Init(RamConfig(2*page,256));
+    Memory::Write32(0x80000000 + page-4, 0x00010002);
+    Memory::Write16(0x80000000 + page, 3);
+    auto& fifo = GraphicsFifo();
+    std::ostringstream csv;
+    auto run = [&](EngineTrace* trace) {
+        Setup(fifo);
+        CpuContext cpu{};
+        std::vector<uint8_t> bytes;
+        std::array<uint8_t,32> list{0x90,0,1,3};
+        unsigned frame = 0;
+        key::gx::GxStream stream([&](auto packet) {
+            if (!trace || packet[0] != 0x90) return;
+            trace->Draw(stream.FifoOffset(),packet,{});
+            const key::gx::ScreenVertex v{frame * .01f,0};
+            trace->Vertices({&v,1});
+        }, [](auto) { return 1u; }, [&](auto,auto) { return std::span(list); });
+        fifo.Configure(Resolve,[&](auto burst) {
+            bytes.insert(bytes.end(),burst.begin(),burst.end());
+            stream.Feed(burst);
+        });
+        const std::array<uint8_t,32> padding{};
+        for (frame=1; frame<=3; ++frame) {
+            fifo.Write16(0xCC000002,16); // Delay both bursts until all scopes have ended.
+            fifo.Gather(std::span(padding).first(31));
+            cpu.lr = 0x8002DC0C;
+            cpu.gpr[25] = 8;
+            cpu.gpr[3] = 0x100;
+            cpu.gpr[4] = 7;
+            InvokeIndirectCpu(rk5e01::CustomG3dProc,&cpu);
+            Check(cpu.gpr[3] == 42, "Observer changed guest return");
+            cpu.lr = 0x8002DC24;
+            cpu.gpr[3] = 8;
+            cpu.gpr[4] = 0x200;
+            cpu.gpr[5] = 0x80000000 + page-10;
+            InvokeIndirectCpu(rk5e01::SortedMesh,&cpu);
+            cpu.lr = 0x8002DC3C;
+            cpu.gpr[3] = 0x300;
+            cpu.gpr[4] = 5;
+            InvokeIndirectCpu(rk5e01::SortedModel,&cpu);
+            if (frame == 3) InvokeIndirectCpu(rk5e01::SortedModel,&cpu);
+            cpu.lr = 0x8076D05C;
+            cpu.gpr[28] = 9;
+            cpu.gpr[3] = 0x400;
+            cpu.gpr[4] = 6;
+            InvokeIndirectCpu(rk5e01::ModelG3dProc,&cpu);
+            GX_HLE_FIFO_Write32(0x90000104);
+            fifo.Gather(std::span(padding).first(frame == 3 ? 4 : 8));
+            Check(fifo.LinkedWriteOffset() == frame*64, "Queued trace offset");
+            fifo.Write16(0xCC000002,17);
+            if (trace) trace->Frame(frame);
+        }
+        return bytes;
+    };
+    const auto reference = run(nullptr);
+    {
+        EngineTrace trace(csv);
+        Check(reference.size() == 192 && run(&trace) == reference, "Tracing changed FIFO");
+    }
+    Check(!EngineTrace::Active(), "Leaked trace");
+    const auto rows = csv.str();
+    for (auto expected : {"2,00000008,7,8065D3A0,00000100,0,1,1,1,1,1,1,1,0\n",
+                          "2,00000008,7,8002F130,00000200,100020003,1,1,1,1,1,1,1,0\n",
+                          "2,00000009,6,807709A0,00000400,0,1,1,1,1,1,1,1,0\n",
+                          "3,00000008,7,800217B8,00000300,5,2,2,2,1,0,2,0,0\n",
+                          "2,00000000,0,00000000,00000000,0,0,1,1,0,0,1,0,0\n"})
+        Check(rows.find(expected) != std::string::npos, "Engine ownership, list, history or duplicate");
+    fifo.Reset();
+    Memory::Reset();
 }
 
 void ReferenceMatrix(CpuContext* cpu) {
@@ -103,6 +190,7 @@ void TestPositionMatrix() {
 int main() {
     try {
         TestPositionMatrix();
+        TestEngineTrace();
         key::runtime::GxFifo fifo;
         uint16_t half = 0; uint32_t word = 0;
         Check(fifo.WritePipeAddress() == 0, "write-pipe address resets");

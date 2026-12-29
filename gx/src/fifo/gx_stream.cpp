@@ -78,6 +78,7 @@ void GxStream::Feed(std::span<const uint8_t> bytes) {
             if (!length || length > remaining.size()) break;
             pendingPacketSize_=0;
             Dispatch(remaining.first(length), 0, budget);
+            fifoOffset_ += length;
             offset += length;
         }
         pending_.erase(pending_.begin(), pending_.begin() + offset);

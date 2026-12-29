@@ -2,6 +2,7 @@
 #include "guest_abi/guest_abi.h"
 #include "audio_output.h"
 #include "window.h"
+#include "runtime/rk5e01/engine_trace.h"
 #include "gx/display.h"
 #include "gx/profile.h"
 #include "gx_audit/audit.h"
@@ -145,6 +146,7 @@ struct Options {
     unsigned frames = 0;
     bool mute = false;
     bool dlss = false;
+    bool engineTrace = false;
     bool gxAudit = false;
     bool gxProbe = false;
     bool testProfile = false, frameLog = false, vsync = true, syncCopies = false, gxProfile = false;
@@ -351,6 +353,14 @@ struct Diagnostics {
 void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     const unsigned limit = options.frames;
     const fs::path root = "disc/DATA";
+    std::ofstream traceFile;
+    std::optional<EngineTrace> trace;
+    if (options.engineTrace) {
+        fs::create_directories("captures");
+        traceFile.exceptions(std::ios::badbit | std::ios::failbit);
+        traceFile.open("captures/engine-trace.csv");
+        trace.emplace(traceFile);
+    }
     TranslatedFunctionRegistry::Finalize();
     ResetCpu();
     const auto layout = Load(root);
@@ -399,6 +409,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
                 std::ranges::copy(pixels, dst);
             }
             ++frames;
+            if (trace) trace->Frame(frames);
             if (launch && !launch->Loaded()) launch->OnFrame(frames);
             if (frames == limit) {
                 SaveFrame(screenshot,copy.width,copy.height,rgba);
@@ -434,6 +445,13 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
             draws << display.DescribeState();
         };
     }
+    if (trace) {
+        callbacks.observeDraw = [&, probe = std::move(callbacks.observeDraw)](const key::gx::Display& display, unsigned primitive,
+                                                                          auto vertices, unsigned coords) {
+            trace->Vertices(vertices);
+            if (probe) probe(display,primitive,vertices,coords);
+        };
+    }
     if (!options.syncCopies) {
         callbacks.defer = [&](uint32_t at, uint32_t size, bool xfb, key::gx::Display::Writeback produce) {
             if (xfb && frames + 1 == limit) return false; // Final BMP needs CPU pixels.
@@ -446,6 +464,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     key::gx::audit::Fifo audit(diagnostics.audit);
     key::gx::CommandProcessor cp(read, [&](auto packet, const auto& vat) {
         try {
+            if (trace && packet[0] >= 0x80) trace->Draw(cp.Stream().FifoOffset(),packet,vat);
             if (options.gxAudit) audit.Submit(packet,vat);
             if (!options.frameLog || packet[0] != 0x61 || packet[1] != 0x52)
                 return display.Submit(packet, vat);
@@ -540,6 +559,7 @@ int main(int argc, char** argv) {
         if (arg == "--no-vsync") { options.vsync = false; continue; }
         if (arg == "--sync-copies") { options.syncCopies = true; continue; }
         if (arg == "--gx-profile") { options.gxProfile = options.frameLog = true; continue; }
+        if (arg == "--engine-trace") { options.engineTrace = true; continue; }
         if (arg == "--gx-audit") { options.gxAudit = true; continue; }
         if (arg == "--gx-probe") { options.gxProbe = true; continue; }
         if (arg == "--frame-log") { options.frameLog = true; continue; }
@@ -560,7 +580,7 @@ int main(int argc, char** argv) {
         }
         std::cerr << "Usage: key_recomp --stage list\n"
                      "  key_recomp [--stage 0..42 [--stage-pos X Y]] [--test-profile] [--frames count [--gx-probe]]\n"
-                     "  [--mute] [--no-vsync] [--dlss] [--frame-log] [--gx-profile] [--gx-audit] [--sync-copies]\n"
+                     "  [--mute] [--no-vsync] [--dlss] [--frame-log] [--gx-profile] [--gx-audit] [--engine-trace] [--sync-copies]\n"
                      "  [--tilt auto|sensor|triggers|right_stick_y|right_stick_x|shoulders|keyboard|disabled]\n"
                      "  [--cursor auto|mouse|gyro|right_stick|disabled] [--invert-tilt] [--invert-x] [--invert-y]\n"
                      "  [--tilt-gain 0.25..3] [--cursor-speed 0.1..5] [--stick-deadzone 0..0.9] [--gyro-deadzone 0..0.1]\n";
