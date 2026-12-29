@@ -15,12 +15,14 @@ def package(root: Path, revision: str | None = None) -> Path:
     output = root / "build"
     game = output / "rk5/key_recomp.exe"
     if not game.is_file() or not game.stat().st_size:
-        raise ValueError(f"缺少可执行文件或文件为空：{game}，请先运行 python tools/build/build.py")
+        raise ValueError(build.Message(f"The game executable is missing or empty: {game}",
+                                       f"缺少可执行文件或文件为空：{game}，请先运行 python tools/build/build.py"))
     if revision is None:
         revision = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], cwd=root, text=True).strip()
     target = output / f"key_recomp-{revision[:5]}.zip"
     files = build.validate_disc(root / "disc/DATA")
-    print(f"正在打包 {game.name} 和 {len(files)} 个光盘文件到 {target}", flush=True)
+    build.report(build.Message(f"Packaging {game.name} and {len(files)} disc files into {target}",
+                               f"正在打包 {game.name} 和 {len(files)} 个光盘文件到 {target}"))
     with TemporaryDirectory(dir=output) as temp:
         archive = Path(temp) / target.name
         with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=1) as zip_file:

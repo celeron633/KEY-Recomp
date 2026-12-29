@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Windows x64 setup UI. Keep all build and filesystem work off the GUI thread."""
 
-from contextlib import redirect_stdout
+from collections import deque
 import ctypes
 import os
 from pathlib import Path
@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import traceback
+from urllib.error import URLError
 
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QIcon
@@ -16,46 +17,77 @@ from PyQt6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel, QLi
                              QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout, QWidget)
 
 import pipeline
+from pipeline import Message
 from theme import Banner, Card, FabricButton, Linen, STYLE
+
+
+INSTALL = Message("Install", "开始安装")
+READY = Message("Ready to install", "等待安装")
+INSTALLING = Message("Installing…", "安装中…")
+RETRY = Message("Try again", "重新安装")
+PLAY = Message("Play", "启动游戏")
+
+
+def error_message(error):
+    if error.args and isinstance(error.args[0], Message):
+        return error.args[0]
+    if isinstance(error, subprocess.CalledProcessError):
+        if error.returncode == 0xC0000135:
+            return Message("A DLL is missing. Check the Microsoft Visual C++ x64 runtime.",
+                           "缺少运行库。请检查 Microsoft Visual C++ x64 运行库。")
+        tool = Path(error.cmd[0]).name
+        return Message(f"{tool} exited with code {error.returncode}. See the log for details.",
+                       f"{tool} 执行失败，退出码 {error.returncode}。请查看日志。")
+    if isinstance(error, (URLError, TimeoutError, ConnectionError)):
+        return Message("Download failed. Check your internet connection and try again.",
+                       "下载失败，请检查网络连接后重试。")
+    if isinstance(error, PermissionError):
+        return Message("Access denied. Close the game and check that the folder is writable.",
+                       "访问被拒绝。请退出游戏，并确认目录可写。")
+    return Message(f"See the log for details.\n{error}", f"请查看日志。\n{error}")
 
 
 class Worker(QThread):
     status = pyqtSignal(int)
-    line = pyqtSignal(str)
+    line = pyqtSignal(object)
+    report = pyqtSignal(object, object)
 
     def __init__(self, image, out):
         super().__init__()
         self.image, self.out = image, out
         self.error = None
 
-    def write(self, text):
-        if text.strip():
-            self.line.emit(text.rstrip())
-
-    def flush(self):
-        pass
-
     def run(self):
+        token = pipeline.build.progress_sink.set(self.report.emit)
         try:
-            with redirect_stdout(self):
-                pipeline.install(self.image, self.out, self.status.emit, self.line.emit)
+            pipeline.install(self.image, self.out, self.status.emit, self.line.emit)
         except Exception as error:
-            self.line.emit(traceback.format_exc())
-            self.error = str(error)
-            if isinstance(error, subprocess.CalledProcessError) and error.returncode == 0xC0000135:
-                self.error = "缺少运行库。请检查 Microsoft Visual C++ x64 运行库。"
+            self.error = error_message(error)
+            if not error.args or not isinstance(error.args[0], Message):
+                self.line.emit(traceback.format_exc())
+            self.line.emit(self.error)
+        finally:
+            pipeline.build.progress_sink.reset(token)
 
 
 class Window(Linen):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("KEY-Recomp 安装程序")
         self.setMinimumWidth(800)
         self.setStyleSheet(STYLE)
+        self.labels = []
+        self.entries = deque(maxlen=3000)
+        self.active = 0
+        self.current_status = READY
+        self.current_action = INSTALL
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 20, 22, 18)
         layout.setSpacing(14)
-        layout.addWidget(Banner())
+        banner = Banner()
+        self.language = banner.language
+        self.labels.append((banner.subtitle, Message("Game setup   ·   US RK5E01 Rev 0   ·   Windows x64",
+                                                     "游戏安装   ·   美版 RK5E01 Rev 0   ·   Windows x64")))
+        layout.addWidget(banner)
         columns = QHBoxLayout()
         columns.setSpacing(14)
         layout.addLayout(columns)
@@ -66,27 +98,32 @@ class Window(Linen):
         columns.addWidget(self.inputs, 5)
 
         def field(label, color, choose, hint):
-            card = Card(label, color)
+            card = Card(color)
             row = QHBoxLayout()
             edit = QLineEdit()
-            button = FabricButton("浏览…")
+            button = FabricButton("")
             button.clicked.connect(choose)
             row.addWidget(edit)
             row.addWidget(button)
             card.body.addLayout(row)
-            note = QLabel(hint, objectName="hint")
+            note = QLabel(objectName="hint")
+            self.labels.extend([(card.heading, label), (button, Message("Browse…", "浏览…")), (note, hint)])
             note.setWordWrap(True)
             card.body.addWidget(note)
             fields.addWidget(card)
             return edit
 
-        self.image = field("光盘镜像", "#e5ba67", self.choose_image, "请使用自己合法导出的原版 Wii 光盘镜像。")
-        self.image.setPlaceholderText(f"选择镜像（{pipeline.build.IMAGE_FORMATS}）")
-        self.out = field("安装位置", "#80b2c9", self.choose_folder, "请选用可写的 NTFS 目录。更新会保留存档和设置。")
+        self.image = field(Message("Disc image", "光盘镜像"), "#e5ba67", self.choose_image,
+                           Message("Use a legally dumped copy of your original Wii disc.",
+                                   "请使用自己合法导出的原版 Wii 光盘镜像。"))
+        self.out = field(Message("Install folder", "安装位置"), "#80b2c9", self.choose_folder,
+                         Message("Choose a writable NTFS folder. Updates keep your saves and settings.",
+                                 "请选用可写的 NTFS 目录。更新会保留存档和设置。"))
         self.out.setText(str(Path.home() / "Games/KEY-Recomp"))
-        progress = Card("安装进度", "#97bf89")
+        progress = Card("#97bf89")
+        self.labels.append((progress.heading, Message("Installation progress", "安装进度")))
         columns.addWidget(progress, 3)
-        self.status = QLabel("等待安装", objectName="stage")
+        self.status = QLabel(objectName="stage")
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         progress.body.addWidget(self.status)
@@ -97,49 +134,93 @@ class Window(Linen):
         progress.body.addWidget(self.bar)
         progress.body.addSpacing(4)
         self.steps = []
-        for text in pipeline.STEPS:
-            step = QLabel("○    " + text, objectName="hint")
+        for _ in pipeline.STEPS:
+            step = QLabel(objectName="hint")
             self.steps.append(step)
             progress.body.addWidget(step)
         progress.body.addStretch()
-        self.detail = QPushButton("展开日志", objectName="detail")
+        self.detail = QPushButton(objectName="detail")
         self.detail.setCursor(Qt.CursorShape.PointingHandCursor)
         self.detail.clicked.connect(self.toggle_log)
         progress.body.addWidget(self.detail, alignment=Qt.AlignmentFlag.AlignLeft)
         self.log = QPlainTextEdit(readOnly=True)
-        self.log.setMaximumBlockCount(3000)
+        self.log.setMaximumBlockCount(self.entries.maxlen)
         self.log.setMinimumHeight(135)
         self.log.hide()
         layout.addWidget(self.log)
         row = QHBoxLayout()
-        row.addWidget(QLabel("首次安装需联网下载工具。更新前请退出游戏。", objectName="hint"))
-        row.addStretch()
-        self.open = FabricButton("打开目录")
-        self.open.clicked.connect(lambda: os.startfile(self.worker.out))
+        footer = QLabel(objectName="hint")
+        footer.setWordWrap(True)
+        self.labels.append((footer, Message("Setup needs internet access. Close the game before updating.",
+                                            "首次安装需联网下载工具。更新前请退出游戏。")))
+        row.addWidget(footer, 1)
+        self.open = FabricButton("")
+        self.labels.append((self.open, Message("Open folder", "打开目录")))
+        self.open.clicked.connect(self.open_folder)
         self.open.hide()
         row.addWidget(self.open)
-        self.action = FabricButton("开始安装", primary=True)
+        self.action = FabricButton("", primary=True)
         self.action.clicked.connect(self.start)
         row.addWidget(self.action)
         layout.addLayout(row)
         self.worker = None
+        self.language.currentChanged.connect(self.refresh_language)
+        self.refresh_language()
         self.resize(844, self.sizeHint().height())
+
+    def text(self, message):
+        return message[self.language.currentIndex()] if isinstance(message, Message) else message
+
+    def refresh_language(self):
+        self.setWindowTitle(self.text(Message("KEY-Recomp Setup", "KEY-Recomp 安装程序")))
+        self.language.setAccessibleName(self.text(Message("Language", "语言")))
+        for widget, message in self.labels:
+            widget.setText(self.text(message))
+        formats = ", ".join(pipeline.build.IMAGE_HEADERS)
+        self.image.setPlaceholderText(self.text(Message(f"Select a disc image ({formats})",
+                                                       f"选择镜像（{pipeline.build.IMAGE_FORMATS}）")))
+        self.show_step(self.active)
+        self.action.setText(self.text(self.current_action))
+        self.status.setText(self.text(self.current_status))
+        self.update_log_button()
+        self.log.setPlainText("\n".join(self.text(entry) for entry in self.entries))
+        self.log.verticalScrollBar().setValue(self.log.verticalScrollBar().maximum())
+
+    def set_status(self, message):
+        self.current_status = message
+        self.status.setText(self.text(message))
+
+    def set_action(self, message):
+        self.current_action = message
+        self.action.setText(self.text(message))
+
+    def open_folder(self):
+        try:
+            os.startfile(self.worker.out)
+        except OSError as error:
+            QMessageBox.warning(self, self.text(Message("Could not open folder", "无法打开目录")), str(error))
 
     def choose_image(self):
         patterns = " ".join(f"*{suffix}" for suffix in pipeline.build.IMAGE_HEADERS)
-        path, _ = QFileDialog.getOpenFileName(self, "选择光盘镜像", "", f"Wii 光盘镜像 ({patterns})")
+        title = self.text(Message("Choose a disc image", "选择光盘镜像"))
+        kind = self.text(Message("Wii disc images", "Wii 光盘镜像"))
+        path, _ = QFileDialog.getOpenFileName(self, title, "", f"{kind} ({patterns})")
         if path:
             self.image.setText(str(Path(path)))
 
     def choose_folder(self):
-        path = QFileDialog.getExistingDirectory(self, "选择安装位置", self.out.text())
+        title = self.text(Message("Choose an install folder", "选择安装位置"))
+        path = QFileDialog.getExistingDirectory(self, title, self.out.text())
         if path:
             self.out.setText(str(Path(path)))
 
+    def update_log_button(self):
+        label = Message("Show log", "展开日志") if self.log.isHidden() else Message("Hide log", "收起日志")
+        self.detail.setText(self.text(label))
+
     def toggle_log(self):
-        show = self.log.isHidden()
-        self.log.setVisible(show)
-        self.detail.setText("收起日志" if show else "展开日志")
+        self.log.setVisible(self.log.isHidden())
+        self.update_log_button()
         self.resize(self.width(), self.sizeHint().height())
 
     def start(self):
@@ -149,68 +230,77 @@ class Window(Linen):
                 subprocess.Popen([out / pipeline.GAME], cwd=out, creationflags=subprocess.CREATE_NO_WINDOW)
                 self.close()
             except OSError as error:
-                QMessageBox.warning(self, "启动失败", str(error))
+                QMessageBox.warning(self, self.text(Message("Could not start the game", "启动失败")), str(error))
             return
         self.inputs.setEnabled(False)
         self.action.setEnabled(False)
-        self.action.setText("安装中…")
+        self.set_action(INSTALLING)
+        self.set_status(Message("Checking the disc image…", "正在检查光盘镜像…"))
+        self.entries.clear()
         self.log.clear()
         self.show_step(0)
         self.bar.setRange(0, 0)
         self.worker = Worker(Path(self.image.text().strip().strip('"')), Path(self.out.text().strip().strip('"')))
         self.worker.status.connect(self.stage)
         self.worker.line.connect(self.append)
+        self.worker.report.connect(self.append)
         self.worker.finished.connect(self.done)
         self.worker.start()
 
     def show_step(self, active):
-        for i, label in enumerate(self.steps, 1):
+        self.active = active
+        for i, (label, step) in enumerate(zip(self.steps, pipeline.STEPS), 1):
             prefix = "✓" if i < active else "●" if i == active else "○"
-            label.setText(prefix + label.text()[1:])
+            label.setText(prefix + "    " + self.text(step))
             label.setStyleSheet("color: #a2486c; font-weight: bold" if i == active else "")
 
     def stage(self, number):
         self.show_step(number)
-        text = f"{number}/{len(self.steps)}   {pipeline.STEPS[number - 1]}"
+        step = pipeline.STEPS[number - 1]
+        prefix = f"{number}/{len(self.steps)}   "
+        message = Message(prefix + step.en, prefix + step.zh)
         self.bar.setRange(0, 0)
-        self.status.setText(text)
-        self.log.appendPlainText(text)
+        self.set_status(message)
+        self.append(message)
 
-    def append(self, line):
-        self.log.appendPlainText(line)
+    def append(self, line, status=None):
+        self.entries.append(line)
+        self.log.appendPlainText(self.text(line))
+        if status is not None:
+            self.set_status(status)
+        if isinstance(line, Message):
+            return
         step = re.match(r"^\[(\d+)/(\d+)\]", line)
         if step:
             done, total = map(int, step.groups())
             self.bar.setRange(0, total)
             self.bar.setValue(done)
-            self.status.setText(f"3/5   编译游戏    {done} / {total}")
-        if line.startswith("下载 "):
-            self.status.setText("正在下载    " + line.rsplit("/", 1)[-1])
-        elif line.startswith("解包 "):
-            self.status.setText("正在解包并校验光盘")
+            self.set_status(Message(f"3/5   Compiling    {done} / {total}", f"3/5   编译游戏    {done} / {total}"))
 
     def done(self):
         self.bar.setRange(0, 100)
         self.action.setEnabled(True)
         if self.worker.error is not None:
-            self.status.setText("安装未完成，请查看日志。")
+            self.set_status(Message("Setup failed. See the log for details.", "安装未完成，请查看日志。"))
             self.bar.setValue(0)
             self.inputs.setEnabled(True)
-            self.action.setText("重新安装")
+            self.set_action(RETRY)
             if self.log.isHidden():
                 self.toggle_log()
-            QMessageBox.warning(self, "安装未完成", self.worker.error[:500])
+            QMessageBox.warning(self, self.text(Message("Setup failed", "安装未完成")), self.text(self.worker.error)[:500])
         else:
             self.bar.setValue(100)
             self.show_step(len(self.steps) + 1)
-            self.status.setText("安装完成，可以开始游戏了。")
+            self.set_status(Message("Installation complete. Ready to play!", "安装完成，可以开始游戏了。"))
             self.open.show()
-            self.action.setText("启动游戏")
+            self.set_action(PLAY)
 
     def closeEvent(self, event):
         if self.worker and self.worker.isRunning():
             event.ignore()
-            QMessageBox.information(self, "正在安装", "请等待安装完成后再关闭窗口。")
+            QMessageBox.information(self, self.text(INSTALLING),
+                                    self.text(Message("Please wait for setup to finish before closing this window.",
+                                                      "请等待安装完成后再关闭窗口。")))
 
 
 def icon():
@@ -228,8 +318,14 @@ def main():
     window = Window()
     if "--self-test" in sys.argv:
         try:
-            if window.grab().isNull() or window.findChild(Banner).art.isNull() or app.windowIcon().isNull():
-                raise ValueError("安装界面或图像加载失败。")
+            if window.language.currentIndex() != 0 or window.action.text() != "Install":
+                raise ValueError("Expected English on startup.")
+            if window.findChild(Banner).art.isNull() or app.windowIcon().isNull():
+                raise ValueError("Could not load setup artwork.")
+            for index, action in enumerate(("Install", "开始安装")):
+                window.language.setCurrentIndex(index)
+                if window.grab().isNull() or window.action.text() != action:
+                    raise ValueError("Could not render the selected language.")
             pipeline.self_test()
         except Exception:
             Path("self-test.log").write_text(traceback.format_exc(), encoding="utf-8")

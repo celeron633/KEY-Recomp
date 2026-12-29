@@ -16,11 +16,18 @@ if not getattr(sys, "frozen", False):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "build"))
 import build
 import package
+from build import Message
 
 GAME = "key_recomp.exe"
 TRANSLATOR = "translator/Translator.Cli.exe"
 BUNDLE = Path(__file__).with_name("source.zip")
-STEPS = ("解包并校验光盘", "准备编译工具", "翻译并编译游戏", "生成本地运行包", "校验并安装运行包")
+STEPS = (
+    Message("Extract and verify the disc", "解包并校验光盘"),
+    Message("Set up build tools", "准备编译工具"),
+    Message("Translate and compile the game", "翻译并编译游戏"),
+    Message("Create the game package", "生成本地运行包"),
+    Message("Verify and install the package", "校验并安装运行包"),
+)
 
 
 def tool_cache() -> Path:
@@ -35,15 +42,18 @@ def check_path(path: Path, directory: bool) -> None:
         return
     if (info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
             or not (stat.S_ISDIR if directory else stat.S_ISREG)(info.st_mode)):
-        raise ValueError(f"目标类型不符或为链接，请检查 {path}")
+        raise ValueError(Message(f"Check this path for a link or unexpected file type: {path}",
+                                 f"目标类型不符或为链接，请检查 {path}"))
 
 
 def check_destination(out: Path, cache: Path) -> None:
     if not out.is_absolute() or out == Path(out.anchor):
-        raise ValueError("请选择独立的游戏文件夹，不能使用磁盘根目录。")
+        raise ValueError(Message("Choose a game folder using its full path. Drive roots cannot be used.",
+                                 "请选择独立的游戏文件夹，不能使用磁盘根目录。"))
     check_path(out, True)
     if out.resolve().is_relative_to(cache.resolve()) or cache.resolve().is_relative_to(out.resolve()):
-        raise ValueError("安装目录不能与工具缓存重叠。")
+        raise ValueError(Message("Choose an installation folder that does not overlap the tool cache.",
+                                 "安装目录不能与工具缓存重叠。"))
     if not out.exists():
         return
     check_path(out / GAME, False)
@@ -52,7 +62,8 @@ def check_destination(out: Path, cache: Path) -> None:
     if (out / GAME).is_file() and (out / "disc/DATA").is_dir():
         return
     if any(p.name.lower() not in {"saves", "local", "captures"} for p in out.iterdir()):
-        raise ValueError("请选择空目录或已有 KEY-Recomp 安装目录，避免覆盖其他文件。")
+        raise ValueError(Message("Choose an empty folder or an existing KEY-Recomp installation.",
+                                 "请选择空目录或已有 KEY-Recomp 安装目录，避免覆盖其他文件。"))
 
 
 def publish(stage: Path, out: Path, files: list[Path]) -> None:
@@ -98,7 +109,8 @@ def publish(stage: Path, out: Path, files: list[Path]) -> None:
             except OSError:
                 failed.append(directory)
         if failed:
-            raise RuntimeError(f"还原失败，请保留备份并检查 {backup}（{failed[0]}）")
+            raise RuntimeError(Message(f"Could not restore {failed[0]}. Keep the backup and check {backup}.",
+                                       f"还原失败，请保留备份并检查 {backup}（{failed[0]}）"))
         shutil.rmtree(backup)
         raise
     shutil.rmtree(backup)
@@ -110,10 +122,10 @@ def install_package(archive: Path, stage: Path, out: Path) -> None:
             if (name != GAME and not name.startswith("disc/DATA/")) or any(
                     part in ("", ".", "..") or part.endswith((".", " ")) or "\\" in part or ":" in part
                     for part in name.split("/")):
-                raise ValueError(f"运行包包含意外路径：{name}")
+                raise ValueError(Message(f"Unexpected path in the package: {name}", f"运行包包含意外路径：{name}"))
         bundle.extractall(stage)
     if not (stage / GAME).stat().st_size:
-        raise ValueError("运行包缺少游戏程序。")
+        raise ValueError(Message("The game executable is missing from the package.", "运行包缺少游戏程序。"))
     files = build.validate_disc(stage / "disc/DATA")
     publish(stage, out, [Path(GAME), *(p.relative_to(stage) for p in files)])
 
@@ -132,7 +144,8 @@ def install(image: Path, out: Path, status, log) -> None:
     # The fixed directory doubles as an exclusive lock. Never clean a previous run's files.
     work = out / ".key-setup"
     if (out / ".key-backup").exists() or work.exists():
-        raise ValueError("安装正在进行或上次安装中断，请检查 .key-setup 和 .key-backup 目录。")
+        raise ValueError(Message("Setup is running or was interrupted. Check the .key-setup and .key-backup folders.",
+                                 "安装正在进行或上次安装中断，请检查 .key-setup 和 .key-backup 目录。"))
     check_destination(out, cache.parent)
     out.mkdir(parents=True, exist_ok=True)
     cache.mkdir(parents=True, exist_ok=True)

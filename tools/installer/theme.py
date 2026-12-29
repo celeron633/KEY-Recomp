@@ -6,13 +6,14 @@ import sys
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
-from PyQt6.QtWidgets import QApplication, QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QTabBar, QVBoxLayout, QWidget
 
 
 STYLE = """
-QWidget { font: 14px 'Microsoft YaHei UI'; color: #35483d; }
+QWidget { font: 14px 'Segoe UI', 'Microsoft YaHei UI'; color: #35483d; }
 QLabel { background: transparent; }
 QLabel#title { font: bold 35px 'Georgia'; color: #304b40; }
+QLabel#subtitle { font-size: 13px; color: #3e5d4b; }
 QLabel#field { font-size: 16px; font-weight: bold; }
 QLabel#hint { color: #667366; font-size: 13px; }
 QLabel#stage { color: #964564; font-weight: bold; }
@@ -60,18 +61,56 @@ class Linen(QWidget):
             p.drawLine(0, y, self.width(), y)
 
 
+class LanguagePicker(QTabBar):
+    def __init__(self):
+        super().__init__()
+        self.addTab("English")
+        self.addTab("简体中文")
+        self.setFixedSize(self.sizeHint())
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMouseTracking(True)
+
+    def tabSizeHint(self, index):
+        return QSize(82, 43)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        edge = "#954462" if self.hasFocus() else "#acbda3"
+        patch(p, QRectF(self.rect()).adjusted(1, 1, -1, -3), "#fffaf0", edge, None, 18)
+        font = self.font()
+        font.setPixelSize(13)
+        for index in range(self.count()):
+            rect = QRectF(self.tabRect(index)).adjusted(4, 4, -4, -6)
+            selected = self.currentIndex() == index
+            if selected:
+                patch(p, rect, "#ad4d70", "#913f5d", "#f3b6c8", 15)
+            elif self.underMouse() and self.tabAt(self.mapFromGlobal(self.cursor().pos())) == index:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor("#f5e0df"))
+                p.drawRoundedRect(rect, 15, 15)
+            font.setBold(selected)
+            p.setFont(font)
+            p.setPen(QColor("#fffdf7" if selected else "#425849"))
+            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.tabText(index))
+
+
 class Banner(QWidget):
     def __init__(self):
         super().__init__()
         root = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2]
         self.art = QPixmap(str(root / "assets/Kirbys_Epic_Yarn_Concept-Art.png"))
         self.setFixedHeight(164)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(32, 20, 0, 36)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(32, 14, 15, 30)
+        layout = QVBoxLayout()
         layout.addStretch()
         layout.addWidget(QLabel("KEY-Recomp", objectName="title"))
-        layout.addWidget(QLabel("游戏安装     ·     美版 RK5E01 Rev 0     ·     Windows x64"))
+        self.subtitle = QLabel(objectName="subtitle")
+        layout.addWidget(self.subtitle)
         layout.addStretch()
+        row.addLayout(layout, 1)
+        self.language = LanguagePicker()
+        row.addWidget(self.language, alignment=Qt.AlignmentFlag.AlignTop)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -94,10 +133,10 @@ class Banner(QWidget):
             p.drawPath(hill.translated(0, 5))
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         if self.art.isNull():
-            p.drawPixmap(self.width()-214, 8, 144, 144, QApplication.windowIcon().pixmap(256, 256))
+            p.drawPixmap(self.width()-358, 8, 144, 144, QApplication.windowIcon().pixmap(256, 256))
         else:
-            p.drawPixmap(self.width()-316, -13, 280, 200, self.art)
-        for x, y, r in [(304, 52, 11), (44, 38, 9), (330, 84, 6)]:
+            p.drawPixmap(self.width()-418, -2, 242, 173, self.art)
+        for x, y, r in [(412, 44, 11), (131, 82, 9), (435, 64, 6)]:
             p.save()
             p.translate(self.width()-x, y)
             star = QPainterPath()
@@ -111,15 +150,15 @@ class Banner(QWidget):
 
 
 class Card(QWidget):
-    def __init__(self, title, color):
+    def __init__(self, color):
         super().__init__()
         self.color = QColor(color)
         self.body = QVBoxLayout(self)
         self.body.setContentsMargins(21, 16, 21, 18)
         self.body.setSpacing(8)
-        heading = QLabel(title, objectName="field")
-        heading.setIndent(29)
-        self.body.addWidget(heading)
+        self.heading = QLabel(objectName="field")
+        self.heading.setIndent(29)
+        self.body.addWidget(self.heading)
 
     def paintEvent(self, event):
         p = QPainter(self)

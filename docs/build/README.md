@@ -4,6 +4,8 @@
 
 在 Windows 10 及以上 x64 系统运行 `KEY-Recomp-Setup.exe`。CPU 需支持 SSSE3 和 SSE4.1，显卡需支持 D3D11。安装器自带 Python、PyQt6 和独立的 WiiCompiled 翻译器，无需安装 Git、Python 或 .NET SDK。
 
+安装器每次启动默认使用英语。点击右上角的“简体中文”或“English”可随时切换界面和安装器日志的语言，已选路径和安装进度保持不变。Windows 系统消息和外部工具输出保留原文，语言选择不影响游戏设置。
+
 1. 选择自己合法导出的美版 RK5E01 Rev 0 镜像（`.wbfs`、`.iso` 或 `.rvz`）。安装器只在本机读取镜像。选择可写的 NTFS 空目录，默认使用 `%USERPROFILE%\Games\KEY-Recomp`。更新时先退出游戏，选择原安装目录。
 2. 点击“开始安装”。安装器按需下载并校验 DolphinTool、CMake、Ninja 和 LLVM-MinGW。CMake 还会下载 SDL、Dear ImGui 和 nlohmann/json。可展开日志查看具体命令输出。若 DolphinTool 缺少运行库，见[从光盘镜像构建](#从光盘镜像构建)。
 3. 安装完成后点击“启动游戏”，或从安装目录运行 `key_recomp.exe`。请保留同目录的 `disc/DATA/`。更新只替换运行包内的文件，保留 `saves/`、`local/`、`captures/` 和额外文件。存档依赖 NTFS 备用数据流，详见[键盘与存档](#键盘与存档)。
