@@ -16,6 +16,7 @@ from zipfile import ZipFile
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "build"))
 import build
+import build_messages as build_msg
 import package
 import setup_messages as msg
 
@@ -29,7 +30,10 @@ MARKER_CONTENT = b"KEY-Recomp"
 
 
 def tool_cache() -> Path:
-    version = hashlib.sha256(json.dumps(build.PACKAGES, sort_keys=True).encode()).hexdigest()[:10]
+    # The SDK archive has its own content key. Do not invalidate the compiler
+    # and disc tools when adding or updating just Streamline.
+    tools = {k: v for k, v in build.PACKAGES.items() if k != "streamline"}
+    version = hashlib.sha256(json.dumps(tools, sort_keys=True).encode()).hexdigest()[:10]
     return Path(os.environ["LOCALAPPDATA"]) / "KEY-Recomp" / "tools" / version
 
 
@@ -119,12 +123,19 @@ def publish(stage: Path, out: Path, files: list[Path], before_publish=None) -> N
 
 
 def extract_package(archive: Path, stage: Path) -> None:
+    allowed = {GAME, *("dlss/" + name for name in build.PACKAGES["streamline"]["runtime"])}
+    seen = set()
     with ZipFile(archive) as bundle:
         for name in bundle.namelist():
-            if (name != GAME and not name.startswith("disc/DATA/")) or any(
+            if name in seen or (name not in allowed and not name.startswith("disc/DATA/")) or any(
                     part in ("", ".", "..") or part.endswith((".", " ")) or "\\" in part or ":" in part
                     for part in name.split("/")):
                 raise ValueError(msg.UNEXPECTED_PATH.format(name=name))
+            seen.add(name)
+        if GAME not in seen:
+            raise ValueError(msg.MISSING_EXE)
+        if allowed - seen:
+            raise ValueError(build_msg.INVALID_DLSS.format(path=min(allowed - seen)))
         bundle.extractall(stage)
     if not (stage / GAME).stat().st_size:
         raise ValueError(msg.MISSING_EXE)
@@ -236,6 +247,31 @@ def build_workspace(out: Path, auto_clean: bool, log):
                 log(msg.BUILD_FILES_KEPT.format(path=work))
 
 
+def prepare_streamline(work: Path, cache: Path, downloads: Path) -> Path:
+    """Cache a verified archive and extract only build headers and the x64 release runtime."""
+    pin = build.PACKAGES["streamline"]
+    build.report(build_msg.STREAMLINE, build_msg.STREAMLINE)
+    archive = cache / f"streamline-{pin['sha256'][:16]}.zip"
+    check_path(archive, False)
+    if not archive.is_file() or build.sha256(archive) != pin["sha256"]:
+        pending = downloads / "streamline.zip"
+        build.download("streamline", pending)
+        pending.replace(archive)
+    sdk = work / "build/streamline"
+    with ZipFile(archive) as source:
+        members = {"license.txt" if name == "streamline.license.txt" else "bin/x64/" + name
+                   for name in pin["runtime"]}
+        members.update({"include/sl.h", "include/sl_dlss.h", "include/sl_security.h"})
+        contents = set(source.namelist())
+        members.update(name for name in contents if name.startswith("include/") and name.endswith(".h")
+                       and name == "include/" + Path(name).name)
+        for name in members:
+            if name not in contents or not source.getinfo(name).file_size:
+                raise ValueError(build_msg.MISSING_TOOL.format(name="Streamline", entry=name))
+        source.extractall(sdk, members)
+    return sdk
+
+
 def prepare(image: Path, work: Path, cache: Path, downloads: Path, status, log) -> None:
     token = build.download_staging.set(downloads)
     try:
@@ -245,10 +281,11 @@ def prepare(image: Path, work: Path, cache: Path, downloads: Path, status, log) 
         build.prepare_disc(work, image, cache)
         status(2)
         cmake, env = build.build_environment(cache, work / TRANSLATOR)
+        env["GX_STREAMLINE_SDK"] = prepare_streamline(work, cache, downloads).as_posix()
         status(3)
         build.compile_game(work, cmake, env, log)
         status(4)
-        archive = package.package(work, revision)
+        archive = package.package(work, revision, require_dlss=True)
         shutil.rmtree(work / "disc")
         status(5)
         extract_package(archive, work / "stage")
@@ -274,7 +311,7 @@ def install(image: Path, out: Path, status, log, *, auto_clean: bool = True, tas
             else:
                 task.run(prepare, args, status, log)
         stage = work / "stage"
-        files = build.validate_disc(stage / "disc/DATA")
+        files = build.dlss_files(stage) + build.validate_disc(stage / "disc/DATA")
         publish(stage, out, [Path(GAME), *(p.relative_to(stage) for p in files)], task.commit if task else None)
 
 

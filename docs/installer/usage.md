@@ -15,8 +15,10 @@
 
 1. 运行 `KEY-Recomp-Setup.exe`。界面默认使用英语，点击右上角的“简体中文”即可切换，已选路径和进度保持不变。安装器语言与游戏内菜单语言相互独立。
 2. 在“光盘镜像”中选择镜像，在“安装位置”中选择空目录，默认路径为 `%USERPROFILE%\Games\KEY-Recomp`。镜像只在本机读取。
-3. 点击“开始安装”。安装器按需下载并校验 DolphinTool、CMake、Ninja 和 LLVM-MinGW。CMake 会下载 SDL、Dear ImGui 和 nlohmann/json。若 DolphinTool 提示缺少 MSVCP 或 VCRUNTIME，请安装 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
-4. 安装完成后点击“启动游戏”，也可在安装目录双击 `key_recomp.exe`。请保留同目录下的 `disc/DATA/`。
+3. 点击“开始安装”。安装器按需下载并校验 DolphinTool、CMake、Ninja、LLVM-MinGW 和 NVIDIA Streamline。首次下载 Streamline 约 263 MiB，之后可复用已校验的缓存。CMake 会下载 SDL、Dear ImGui 和 nlohmann/json。若 DolphinTool 提示缺少 MSVCP 或 VCRUNTIME，请安装 [Microsoft Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
+4. 安装完成后点击“启动游戏”，也可在安装目录双击 `key_recomp.exe`。请保留同目录下的 `disc/DATA/` 和 `dlss/`。
+
+安装器默认编译 DLSS 和 DLAA 支持。新配置默认关闭这两项，按 F10 进入[图形页](../usage/settings.md#nvidia-dlss-与-dlaa)选择模式。不支持的显卡仍可使用常规渲染。安装时即使没有 RTX 显卡也会准备 SDK，下载或校验失败会中止安装，恢复网络后可重试。
 
 ## 安装选项
 
@@ -29,7 +31,7 @@
 
 ## 更新与排查
 
-先退出游戏，运行新版安装器，选择镜像和**原安装目录**。更新只替换运行包中的文件，保留 `saves/`、`local/`、`captures/` 和其他额外文件。
+先退出游戏，运行新版安装器，选择镜像和**原安装目录**。更新会补齐旧版缺少的 `dlss/`，只替换运行包中的文件，保留 `saves/`、`local/`、`captures/` 和其他额外文件。
 
 进度列表中的粉色毛线球表示当前步骤，绿色勾表示已完成，米色纽扣表示尚未开始。毛线进度条来回移动时，当前步骤的总进度还未知。
 

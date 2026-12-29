@@ -39,7 +39,7 @@ cmake --workflow --preset game
 
 ## 可选的 DLSS 与 DLAA 实验
 
-DLSS 和 DLAA 共用同一套 Streamline 运行库。默认构建不依赖 NVIDIA SDK。需要试用时，从 [Streamline v2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) 下载 x64 版 `streamline-sdk-v2.14.16.zip`，核对 SHA-256 为 `32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b`，解压到 `local/streamline/`。确认该目录下有 `include/sl.h` 和 `bin/x64/`。已有本地游戏构建时，从根目录运行以下命令。
+DLSS 和 DLAA 共用同一套 Streamline 运行库。[Windows 安装器](../installer/usage.md)会自动准备 SDK 并启用支持。直接从源码构建时，SDK 仍为可选依赖。需要试用时，从 [Streamline v2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) 下载 x64 版 `streamline-sdk-v2.14.16.zip`，核对 SHA-256 为 `32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b`，解压到 `local/streamline/`。确认该目录下有 `include/sl.h`、`bin/x64/` 和 SDK 根目录的 `license.txt`。已有本地游戏构建时，从根目录运行以下命令。
 
 ```powershell
 cmake --preset game -DGX_STREAMLINE_SDK="$PWD/local/streamline"
@@ -47,7 +47,7 @@ cmake --build --preset game
 .\build\rk5\key_recomp.exe --dlss
 ```
 
-CMake 将发行版的 `sl.interposer.dll`、`sl.common.dll`、`sl.dlss.dll`、`nvngx_dlss.dll` 和 DLSS 许可复制到可执行文件旁的 `dlss/`。SDK 和 DLL 仅用于本地实验，不纳入仓库、安装器或标准 ZIP。CMake 会记住 SDK 路径，清空 `GX_STREAMLINE_SDK` 并重新构建即可去掉支持。运行开关与限制见[启动说明](../usage/launch.md#dlss-与-dlaa-实验)，硬件测试见[验收步骤](../testing/README.md#dlss-与-dlaa-实验)。
+CMake 将发行版的 `sl.interposer.dll`、`sl.common.dll`、`sl.dlss.dll`、`nvngx_dlss.dll` 以及 `nvngx_dlss.license.txt`、`streamline.license.txt` 两份许可复制到可执行文件旁的 `dlss/`。SDK 和 DLL 不提交到仓库。CMake 会记住 SDK 路径，清空 `GX_STREAMLINE_SDK` 并重新构建即可去掉支持。运行开关与限制见[启动说明](../usage/launch.md#dlss-与-dlaa-实验)，硬件测试见[验收步骤](../testing/README.md#dlss-与-dlaa-实验)。
 
 ## 增量编译
 
@@ -77,6 +77,8 @@ python tools/build/package.py
 
 [打包脚本](../../tools/build/package.py)使用已有的 `build/rk5/key_recomp.exe`，不会重新编译。输出为 `build/key_recomp-xxxxx.zip`，其中 `xxxxx` 取当前 Git HEAD 完整提交哈希的前五个字符。同名包在新包写完后替换。
 
-压缩包根目录包含 `key_recomp.exe` 和 `disc/DATA/`。脚本复用构建时的光盘校验，只收录启动文件、标题元数据和文件表列出的资源，跳过存档、个人设置和抓帧。包内含游戏数据，请仅供本地使用。
+压缩包根目录包含 `key_recomp.exe` 和 `disc/DATA/`。启用 Streamline 的构建还会携带完整的 `dlss/`。脚本读取 `build/rk5/CMakeCache.txt` 的 `GX_STREAMLINE_SDK`，显式关闭时忽略旧 DLL。没有缓存项时按 `build/rk5/dlss/` 是否存在判断。只打包[固定清单](../../tools/build/packages.json)列出的四个发行版 DLL 和两份许可，逐文件核对 SHA-256。缺件或内容不符时停止打包，保留旧 ZIP。此前只复制过五个文件的本地构建需要补齐 SDK 根目录的许可并重新运行 CMake。
+
+脚本复用构建时的光盘校验，只收录启动文件、标题元数据和文件表列出的资源，跳过存档、个人设置和抓帧。包内含游戏数据，请仅供本地使用。
 
 使用运行包时请[完整解压并从解压目录启动](../usage/launch.md#启动目录)。

@@ -27,7 +27,11 @@ python tools/installer/freeze.py
 
 安装器通过子进程环境变量 `KEY_TRANSLATOR` 指定随附的翻译器，调用与[源码构建](../build/game.md#本地游戏构建)相同的 `game` 预设。[打包脚本](../../tools/build/package.py)从安装器读取提交号，在用户本机生成临时 ZIP。
 
-[安装流程](../../tools/installer/pipeline.py)在目标目录下独占 `.key-setup/`，让工作区、备份和安装文件位于同一卷。安装器解压并复核运行包，按光盘文件表逐项替换。替换失败时尝试还原旧文件。工作区和回滚备份的处理见[清理编译文件](usage.md#清理编译文件)。
+安装器 EXE 和 Release 附件只携带构建逻辑及[依赖清单](../../tools/build/packages.json)，不内嵌 NVIDIA SDK、运行库或游戏文件。安装时从 [Streamline v2.14.16](https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16) 获取 Windows x64 压缩包。独立缓存键取 SDK 压缩包 SHA-256 前 16 位，每次复用核对完整摘要。缓存损坏时先下载到临时目录，校验通过后替换。Streamline 单独更新不改变旧工具链缓存键。
+
+工作区 `build/streamline/` 只解出头文件、四个发行版 DLL 和两份许可。安装子进程传入环境变量 `GX_STREAMLINE_SDK`，由 GX 的 CMake 脚本初始化同名缓存项。打包前和发布前均按固定摘要检查六个运行文件。升级 SDK 时同步核对压缩包、组件摘要、[CMake 复制清单](../../gx/CMakeLists.txt)和[手工构建说明](../build/game.md#可选的-dlss-与-dlaa-实验)。
+
+[安装流程](../../tools/installer/pipeline.py)在目标目录下独占 `.key-setup/`，让工作区、备份和安装文件位于同一卷。安装器解压并复核运行包，将游戏程序、`dlss/` 清单及光盘文件表内的资源一起逐项替换。替换失败时尝试还原旧文件。工作区和回滚备份的处理见[清理编译文件](usage.md#清理编译文件)。
 
 ## 代码入口
 

@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -59,6 +60,27 @@ def download(name: str, target: Path) -> None:
             output.write(block)
     if digest.hexdigest() != package[digest.name]:
         raise ValueError(msg.CHECKSUM_FAILED.format(name=name))
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while block := source.read(1024 * 1024):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def dlss_files(root: Path) -> list[Path]:
+    """Verify the exact release files used by both the ZIP and setup."""
+    directory = root / "dlss"
+    files = []
+    for name, expected in PACKAGES["streamline"]["runtime"].items():
+        path = directory / name
+        if (not path.is_file() or directory.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT or sha256(path) != expected):
+            raise ValueError(msg.INVALID_DLSS.format(path=path))
+        files.append(path)
+    return files
 
 
 def usable(name: str, exe: Path) -> bool:

@@ -28,6 +28,9 @@ INVALID_TOOL = Message("{name} is incomplete or incompatible. Move this folder a
                        "{directory} 中的 {name} 不完整或版本不符，请先移走该目录")
 MISSING_TOOL = Message("Could not find a working {entry} after extracting {name}.",
                        "{name} 解压后未找到可用的 {entry}")
+STREAMLINE = Message("Preparing NVIDIA Streamline for DLSS and DLAA", "正在准备 NVIDIA Streamline，启用 DLSS 和 DLAA")
+INVALID_DLSS = Message("Missing or invalid DLSS runtime file. Rebuild with the pinned Streamline SDK. File: {path}",
+                       "DLSS 运行库缺失或校验失败，请使用指定版本的 Streamline SDK 重新构建。文件为 {path}")
 
 CHOOSE_IMAGE = Message("Choose a US RK5E01 Rev 0 disc image ({formats}).",
                        "请选择美版 RK5E01 Rev 0 光盘镜像（{formats}）。")

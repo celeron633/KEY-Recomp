@@ -12,7 +12,17 @@ import build
 import build_messages as msg
 
 
-def package(root: Path, revision: str | None = None) -> Path:
+def has_dlss(binary_dir: Path) -> bool:
+    # Reconfiguring without the SDK can leave old DLLs in the build tree.
+    cache = binary_dir / "CMakeCache.txt"
+    if cache.is_file():
+        for line in cache.read_text(encoding="utf-8").splitlines():
+            if line.startswith("GX_STREAMLINE_SDK:"):
+                return bool(line.partition("=")[2].strip())
+    return (binary_dir / "dlss").exists()
+
+
+def package(root: Path, revision: str | None = None, *, require_dlss: bool = False) -> Path:
     output = root / "build"
     game = output / "rk5/key_recomp.exe"
     if not game.is_file() or not game.stat().st_size:
@@ -21,11 +31,14 @@ def package(root: Path, revision: str | None = None) -> Path:
         revision = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], cwd=root, text=True).strip()
     target = output / f"key_recomp-{revision[:5]}.zip"
     files = build.validate_disc(root / "disc/DATA")
+    runtime = build.dlss_files(game.parent) if require_dlss or has_dlss(game.parent) else []
     build.report(msg.PACKAGING.format(game=game.name, count=len(files), target=target))
     with TemporaryDirectory(dir=output) as temp:
         archive = Path(temp) / target.name
         with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=1) as zip_file:
             zip_file.write(game, game.name)
+            for path in runtime:
+                zip_file.write(path, path.relative_to(game.parent).as_posix())
             for path in files:
                 zip_file.write(path, path.relative_to(root).as_posix())
         archive.replace(target)

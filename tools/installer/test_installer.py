@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Windows-only installation and upgrade tests. No disc image, SDK, Qt or network required."""
 
+from io import BytesIO
 from pathlib import Path
 from string import Formatter
 import subprocess
@@ -15,7 +16,7 @@ import build_messages
 import setup_messages
 from pipeline import build, GAME
 from build_task import BuildTask, Stopped
-from test_build import digest, export, FST, IMAGES, MAPPING
+from test_build import digest, export, runtime_files, streamline_pin, DLSS, FST, IMAGES, MAPPING
 
 
 def slow_build(image, work, cache, downloads, status, log):
@@ -34,6 +35,7 @@ def staged_build(image, work, cache, downloads, status, log):
     stage = work / "stage"
     export(stage / "disc/DATA")
     (stage / GAME).write_bytes(b"updated")
+    runtime_files(stage / "dlss")
     status(5)
     log("staged")
 
@@ -76,6 +78,16 @@ class InstallerTests(unittest.TestCase):
         self.image.write_bytes(IMAGES[".WBFS"])
         self.out = self.root / "中文 game's folder"
         self.cache = self.root / "cache/tools"
+        sdk = BytesIO()
+        with ZipFile(sdk, "w") as archive:
+            for name, data in DLSS.items():
+                archive.writestr("license.txt" if name == "streamline.license.txt" else "bin/x64/" + name, data)
+            for name in ("sl.h", "sl_dlss.h", "sl_security.h", "sl_core_api.h"):
+                archive.writestr("include/" + name, b"header")
+            archive.writestr("bin/x64/development/sl.dlss.dll", b"debug")
+            archive.writestr("bin/x64/unrelated.dll", b"extra")
+        self.sdk = sdk.getvalue()
+        pin = dict(streamline_pin(), sha256=digest(self.sdk))
         source = self.root / "source.zip"
         with ZipFile(source, "w") as archive:
             archive.comment = b"abcde" * 8
@@ -84,6 +96,8 @@ class InstallerTests(unittest.TestCase):
             archive.writestr(pipeline.TRANSLATOR, b"translator")
         for mock in (patch.object(pipeline, "BUNDLE", source),
                      patch.object(pipeline, "tool_cache", return_value=self.cache),
+                     patch.dict(build.PACKAGES, streamline=pin),
+                     patch.object(build, "urlopen", side_effect=lambda *a, **kw: BytesIO(self.sdk)),
                      patch.object(build, "tool", side_effect=self.fake_tool)):
             mock.start()
             self.addCleanup(mock.stop)
@@ -100,9 +114,14 @@ class InstallerTests(unittest.TestCase):
 
         def compile_game(root, cmake, env, log):
             self.assertEqual(Path(env["KEY_TRANSLATOR"]).read_bytes(), b"translator")
+            sdk = Path(env["GX_STREAMLINE_SDK"])
+            self.assertTrue((sdk / "include/sl_core_api.h").is_file())
+            self.assertFalse((sdk / "bin/x64/development").exists())
+            self.assertFalse((sdk / "bin/x64/unrelated.dll").exists())
             game = root / "build/rk5" / GAME
             game.parent.mkdir(parents=True)
             game.write_bytes(binary)
+            runtime_files(game.parent / "dlss")
 
         stages = []
         with (patch.object(subprocess, "run", side_effect=extract),
@@ -135,6 +154,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_stop_terminates_compiler_and_allows_retry(self):
         self.install()
+        cached = {p.name: p.read_bytes() for p in self.cache.iterdir()}
         save = self.out / "saves/progress"
         save.parent.mkdir()
         save.write_bytes(b"private")
@@ -150,7 +170,7 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(stages, [3])
         self.assertFalse((self.out / ".key-setup").exists())
         self.assertFalse((self.out / ".key-setup.lock").exists())
-        self.assertEqual(list(self.cache.iterdir()), [])
+        self.assertEqual({p.name: p.read_bytes() for p in self.cache.iterdir()}, cached)
         self.assertEqual((self.out / GAME).read_bytes(), b"game")
         self.assertEqual(save.read_bytes(), b"private")
 
@@ -236,9 +256,11 @@ class InstallerTests(unittest.TestCase):
 
     def test_install_and_upgrade(self):
         self.install()
-        self.assertCountEqual([p.name for p in self.out.iterdir()], [GAME, "disc"])
+        self.assertCountEqual([p.name for p in self.out.iterdir()], [GAME, "disc", "dlss"])
+        self.assertEqual({p.name: p.read_bytes() for p in (self.out / "dlss").iterdir()}, DLSS)
+        (self.out / "dlss/sl.common.dll").write_bytes(b"old")
         files = ["saves/RK5E01/sram.bin", "saves/RK5E01/sram.bin:meta", "local/settings.json",
-                 "captures/boot.bmp", "disc/DATA/files/a/extra"]
+                 "captures/boot.bmp", "disc/DATA/files/a/extra", "dlss/extra.txt"]
         for name in files:
             path = self.out / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -248,6 +270,7 @@ class InstallerTests(unittest.TestCase):
         (self.out / "disc/DATA/files/c").write_bytes(b"old")
         self.install(b"new game")
         self.assertEqual((self.out / GAME).read_bytes(), b"new game")
+        self.assertEqual((self.out / "dlss/sl.common.dll").read_bytes(), DLSS["sl.common.dll"])
         self.assertEqual((self.out / "disc/DATA/files/c").read_bytes(), b"cc")
         self.assertEqual(self.image.read_bytes(), b"WBFSsynthetic")
         for name in files:
@@ -255,14 +278,54 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(save.stat().st_ino, before.st_ino)
         self.assertEqual(save.stat().st_mtime_ns, before.st_mtime_ns)
 
+    def test_sdk_download_is_verified_and_cache_is_checked_before_reuse(self):
+        with patch.object(build, "urlopen", side_effect=[BytesIO(b"bad"), BytesIO(self.sdk),
+                                                        BytesIO(self.sdk)]) as fetch:
+            with self.assertRaisesRegex(ValueError, "校验失败"):
+                self.install()
+            self.assertFalse((self.out / GAME).exists())
+            self.assertEqual(list(self.cache.iterdir()), [])
+            self.install()
+            self.install()
+            self.assertEqual(fetch.call_count, 2)
+            next(self.cache.glob("streamline-*.zip")).write_bytes(b"damaged cache")
+            self.install()
+            self.assertEqual(fetch.call_count, 3)
+
+    def test_upgrade_legacy_and_rollback_locked_dll(self):
+        export(self.out / "disc/DATA")
+        (self.out / GAME).write_bytes(b"legacy")
+        self.install()
+        old = self.out / "dlss/sl.interposer.dll"
+        old.write_bytes(b"old")
+        with (self.out / "dlss/nvngx_dlss.dll").open("rb"), self.assertRaises(PermissionError):
+            self.install(b"new")
+        self.assertEqual(old.read_bytes(), b"old")
+        self.assertEqual((self.out / GAME).read_bytes(), b"game")
+        self.assertFalse((self.out / ".key-backup").exists())
+
+    def test_bad_staged_runtime_cannot_replace_existing_game(self):
+        self.install()
+
+        def damaged(*args):
+            staged_build(*args)
+            (args[1] / "stage/dlss/sl.common.dll").write_bytes(b"invalid")
+
+        with patch.object(pipeline, "prepare", damaged), self.assertRaisesRegex(ValueError, "sl.common.dll"):
+            self.install(b"new")
+        self.assertEqual((self.out / GAME).read_bytes(), b"game")
+        self.assertEqual((self.out / "dlss/sl.common.dll").read_bytes(), DLSS["sl.common.dll"])
+
     def test_locked_resource_rolls_back_previous_version(self):
         self.install()
+        (self.out / "dlss/sl.dlss.dll").write_bytes(b"previous runtime")
         original = self.out / "disc/DATA/files/a/b"
         original.write_bytes(b"old")
         with (self.out / "disc/DATA/files/c").open("rb"), self.assertRaises(PermissionError):
             self.install(b"new")
         self.assertEqual((self.out / GAME).read_bytes(), b"game")
         self.assertEqual(original.read_bytes(), b"old")
+        self.assertEqual((self.out / "dlss/sl.dlss.dll").read_bytes(), b"previous runtime")
         self.assertFalse((self.out / ".key-setup").exists())
         self.assertFalse((self.out / ".key-backup").exists())
 
@@ -305,13 +368,38 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual((self.out / GAME).read_bytes(), b"game")
 
     def test_reject_unexpected_zip_paths(self):
-        for name in ("saves/game", "disc/DATA/../../saves/game", "disc/DATA/a:stream"):
+        for name in ("saves/game", "disc/DATA/../../saves/game", "disc/DATA/a:stream", "dlss/extra.dll",
+                     "dlss/development/sl.dlss.dll", "dlss/../sl.common.dll", "DLSS/sl.common.dll"):
             archive = self.root / "bad.zip"
             with ZipFile(archive, "w") as bundle:
                 bundle.writestr(name, b"bad")
             with self.assertRaisesRegex(ValueError, "意外路径"):
                 pipeline.extract_package(archive, self.root / "stage")
             self.assertFalse(self.out.exists())
+
+    def test_missing_runtime_refused_before_extraction(self):
+        archive = self.root / "incomplete.zip"
+        with ZipFile(archive, "w") as bundle:
+            bundle.writestr(GAME, b"game")
+            for name, data in DLSS.items():
+                if name != "sl.dlss.dll":
+                    bundle.writestr("dlss/" + name, data)
+        with self.assertRaisesRegex(ValueError, "sl.dlss.dll"):
+            pipeline.extract_package(archive, self.root / "stage")
+        self.assertFalse((self.root / "stage").exists())
+
+    def test_reject_runtime_junction_before_replacing_game(self):
+        export(self.out / "disc/DATA")
+        (self.out / GAME).write_bytes(b"previous")
+        protected = self.out / "saves"
+        protected.mkdir()
+        subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                        "New-Item -ItemType Junction -Path 'dlss' -Target (Resolve-Path saves) | Out-Null"],
+                       cwd=self.out, check=True)
+        with self.assertRaisesRegex(ValueError, "链接"):
+            self.install()
+        self.assertFalse(list(protected.iterdir()))
+        self.assertEqual((self.out / GAME).read_bytes(), b"previous")
 
 
 if __name__ == "__main__":

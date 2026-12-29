@@ -26,6 +26,17 @@ IMAGES = {
     ".Iso": b"RK5E01".ljust(24, b"\0") + b"\x5d\x1c\x9e\xa3",
     ".RVZ": b"RVZ\x01synthetic",
 }
+DLSS = {name: b"synthetic:" + name.encode() for name in build.PACKAGES["streamline"]["runtime"]}
+
+
+def runtime_files(directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, content in DLSS.items():
+        (directory / name).write_bytes(content)
+
+
+def streamline_pin():
+    return dict(build.PACKAGES["streamline"], runtime={name: digest(content) for name, content in DLSS.items()})
 
 
 def export(data):
@@ -176,6 +187,43 @@ class BuildTests(unittest.TestCase):
                 package.package(self.root)
         self.assertEqual(archive.read_bytes(), b"previous")
         self.assertCountEqual(archive.parent.iterdir(), [archive, game.parent])
+
+    def test_package_streamline_release_only(self):
+        export(self.data)
+        binary = self.root / "build/rk5"
+        runtime_files(binary / "dlss")
+        (binary / "key_recomp.exe").write_bytes(b"game")
+        (binary / "dlss/debug.dll").write_bytes(b"unlisted")
+        cache = binary / "CMakeCache.txt"
+        with patch.dict(build.PACKAGES, streamline=streamline_pin()):
+            for enabled in (None, True, False):
+                if enabled is not None:
+                    cache.write_text("GX_STREAMLINE_SDK:PATH=" + ("C:/SDK" if enabled else ""))
+                with ZipFile(package.package(self.root, "12345")) as archive:
+                    actual = {name[5:]: archive.read(name) for name in archive.namelist() if name.startswith("dlss/")}
+                self.assertEqual(actual, {} if enabled is False else DLSS)
+
+    def test_missing_or_damaged_runtime_keeps_previous_package(self):
+        export(self.data)
+        binary = self.root / "build/rk5"
+        binary.mkdir(parents=True)
+        (binary / "key_recomp.exe").write_bytes(b"game")
+        (binary / "CMakeCache.txt").write_text("GX_STREAMLINE_SDK:PATH=C:/SDK")
+        archive = self.root / "build/key_recomp-12345.zip"
+        archive.write_bytes(b"previous")
+        with patch.dict(build.PACKAGES, streamline=streamline_pin()):
+            with self.assertRaisesRegex(ValueError, "DLSS"):
+                package.package(self.root, "12345")
+            for name in DLSS:
+                runtime_files(binary / "dlss")
+                path = binary / "dlss" / name
+                path.unlink()
+                with self.assertRaisesRegex(ValueError, name):
+                    package.package(self.root, "12345")
+                path.write_bytes(b"tampered")
+                with self.assertRaisesRegex(ValueError, name):
+                    package.package(self.root, "12345")
+        self.assertEqual(archive.read_bytes(), b"previous")
 
     def test_prebuilt_map_is_required_and_read_only(self):
         (self.local / self.mapping.name).write_bytes(MAPPING)
