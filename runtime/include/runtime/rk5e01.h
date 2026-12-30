@@ -10,6 +10,7 @@ inline constexpr uint32_t SortedModel = 0x800217B8;
 inline constexpr uint32_t SortedMesh = 0x8002F130;
 inline constexpr uint32_t ModelG3dProc = 0x807709A0;
 inline constexpr uint32_t CustomG3dProc = 0x8065D3A0;
+inline constexpr uint32_t GetScreenBounds = 0x800548AC;
 inline constexpr uint32_t AlarmCallback = 0x80662EE0;
 inline constexpr uint32_t SetCurrentContext = 0x80664360;
 inline constexpr uint32_t SaveContext = 0x806643D0;

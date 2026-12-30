@@ -103,6 +103,23 @@ Deep-Dive Deep（关卡 22），RTX 3060，DX11 硬件设备，2 倍内部分辨
 - Release 样本记录了 195 次光盘读取、12,121,408 字节、404 次 IOS 回调和 690 条绘制命令。设备按主机时间推进，帧内时序和计数可能变化。
 - 窗口模式下核对 DXGI 呈现和 Esc 正常退出。腕带提示阶段可能全程静音，播放验证应继续到标题。
 
+## 超宽屏
+
+从根目录用有进度的 1 号档运行，使用临时存档副本。去掉 `--ultrawide` 可抓默认视野对照。检查 `captures/gx-probe-*/frame.bmp` 时分别按 21∶9 和 16∶9 显示。两种模式均保留原生像素坐标，动画时序可能不同。
+
+```powershell
+.\build\rk5\key_recomp.exe --ultrawide --stage 1 --frames 1030 --mute --gx-probe
+.\build\rk5\key_recomp.exe --ultrawide --stage 0 --frames 1030 --mute --gx-probe
+.\build\rk5\key_recomp.exe --ultrawide --stage 22 --frames 1030 --mute --gx-probe
+.\build\rk5\key_recomp.exe --stage 1 --stage-pos 460 32 --ultrawide --mute --gx-probe --frames 1000
+```
+
+实测花园、城堡和水下起点都能看到右侧更多场景，左边缘没有露出底布。花园终点前的柱子处可见两侧背景。计分条保持居中，右侧没有提前露出奖牌，水下波纹覆盖两侧。未遍历全部关卡、菜单或过场。
+
+隐藏窗口运行花园，开启超宽屏、DLSS 质量、几何运动、4 倍 EFB 和 4x MSAA。客户区从 1260 × 540 依次调整到 2560 × 1080、1720 × 720、960 × 540。共 972 次 XFB，均完成 DLSS。1720 × 720 用于核对 3440 × 1440 的比例，本机窗口尺寸受系统限制，未实测 3440 × 1440 输出。
+
+合成测试中，`runtime.fifo` 核对相机调用点、背景读入和绘制范围、边界偏移、宽高比及全屏效果。`gx.display` 检查投影先于运动记录、裁剪范围和后续绘制恢复。`runtime.osd` 检查保存、旧配置和临时覆盖。
+
 ## 倾斜与指针
 
 默认验证使用合成手柄状态。另可从仓库根目录运行 SDL3 虚拟手柄测试，首次配置需下载 SDL 和 OSD 依赖源码，无需游戏或实体手柄。

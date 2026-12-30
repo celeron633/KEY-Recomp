@@ -23,6 +23,7 @@ void Config(const fs::path& file) {
     Settings s{.volume = 34, .chinese = true, .fullscreen = true, .quality = {8, 4, true}};
     s.dlss = key::gx::DlssMode::Performance;
     s.geometryMotion = true;
+    s.ultrawide = true;
     s.controls.keys[4] = 'J';
     s.controls.pad[5] = RightTrigger;
     s.motion = {.tilt = TiltSource::Triggers,
@@ -46,7 +47,7 @@ void Config(const fs::path& file) {
     Check(rejected && LoadSettings(file) == s, "Duplicate key overwrote configuration");
     for (const auto* invalid : {R"({"volume":101})", R"({"volume":true})", R"({"language":"es"})",
                                 R"({"resolution_scale":7})", R"({"resolution_scale":2.5})", R"({"msaa_samples":2})",
-                                R"({"msaa_samples":8})", R"({"fxaa":1})", R"({"fsr1":1})",
+                                R"({"msaa_samples":8})", R"({"fxaa":1})", R"({"fsr1":1})", R"({"ultrawide":1})",
                                 R"({"dlss_mode":"fast"})", R"({"dlss_mode":1})", R"({"geometry_motion":1})",
                                 R"({"gamepad":{"up":"none"},"keyboard":{"up":0}})", R"({"motion":{"sensitivity":9}})",
                                 R"({"keyboard":{"up":121}})", R"({"gamepad":{"a":"nonexistent"}})", "{"}) {
@@ -69,6 +70,7 @@ void Reconstruction(const fs::path& file, HWND window) {
     Settings active = saved;
     active.dlss = DlssMode::Dlaa; // Command-line overrides.
     active.geometryMotion = true;
+    active.ultrawide = true;
     GamepadInput input;
     Overlay menu(input,active,saved,file,false);
     D3D11Renderer renderer(64,48,Adapter::Warp,{2,1,true});
@@ -88,6 +90,7 @@ void Reconstruction(const fs::path& file, HWND window) {
     key(VK_F10);
     key(VK_LEFT);
     key('S');
+    Check(!LoadSettings(file).ultrawide && active.ultrawide, "Ultrawide session override leaked to disk");
     Check(LoadSettings(file).dlss == DlssMode::Off && !LoadSettings(file).geometryMotion,
           "NVIDIA session override leaked to disk");
     key('E');
@@ -171,6 +174,9 @@ void Menu(const fs::path& file, HWND window) {
     key(VK_DOWN);
     key(VK_RETURN);
     Check(menu.Fsr1Enabled() && !active.fsr1, "FSR 1 preview");
+    for (int i = 0; i < 3; ++i) key(VK_DOWN);
+    key(VK_RETURN);
+    Check(!active.ultrawide, "Ultrawide changed before save");
     Check(active.quality == key::gx::RenderQuality{}, "Unsaved graphics applied");
     key('E');
     key(VK_RIGHT);
@@ -179,6 +185,7 @@ void Menu(const fs::path& file, HWND window) {
     key(VK_RETURN);
     key('S');
     Check(active.fsr1 && LoadSettings(file).fsr1, "FSR 1 save");
+    Check(active.ultrawide && LoadSettings(file).ultrawide, "Ultrawide save");
     Check(active.quality == key::gx::RenderQuality{8, 4, true} && LoadSettings(file).quality == active.quality,
           "Resolution limit, AA wrap or save");
     Check(active.fullscreen && active.volume == 99 && active.controls.keys[0] == VK_DOWN &&

@@ -3,6 +3,7 @@
 #include "audio_output.h"
 #include "window.h"
 #include "runtime/rk5e01/engine_trace.h"
+#include "runtime/rk5e01/ultrawide.h"
 #include "gx/display.h"
 #include "gx/profile.h"
 #include "gx_audit/audit.h"
@@ -379,6 +380,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     ResetWpad(true, active.motion, limit ? nullptr : poll);
     ConfigureWpad(active.motion, active.controls.keys);
     Window window;
+    if (limit && active.ultrawide) window.horizontalScale = rk5e01::HorizontalScale(21,9);
     FrameLog log;
     key::gx::D3D11Renderer renderer(640, 480, key::gx::Adapter::Hardware, active.quality, motion);
     const auto initial = options.motionDebug ? DlssMode::Off : active.dlss;
@@ -404,6 +406,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
         if (!options.mute) audio.Open();
         audio.Volume(active.volume);
     }
+    rk5e01::ultrawide = {window.horizontalScale};
     if (options.frameLog) log.Open(options.gxProfile);
     if (options.gxProfile) renderer.SetProfile(&log.draw);
     unsigned frames = 0, textureCopies = 0;
@@ -424,6 +427,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
                 std::ranges::copy(pixels, dst);
             }
             ++frames;
+            rk5e01::ultrawide = {window.horizontalScale};
             if (options.engineTrace || geometry) {
                 const auto& valid = trace->Frame(frames);
                 if (geometry) renderer.SetMotionGroups(valid);
@@ -451,6 +455,9 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
         // Guest execution is suspended while a burst and its display lists
         // are expanded synchronously. Display handles writes from EFB copies.
         .textureEpoch = [] { return GraphicsFifo().ConsumedBursts() + 1; }
+    };
+    if (!limit || active.ultrawide) callbacks.adjustProjection = [&](auto primitive, auto width, auto height, auto vertices) {
+        return rk5e01::ultrawide.Project(primitive, width, height, vertices);
     };
     if (options.gxProbe) {
         const auto dir = fs::path("captures") / std::format("gx-probe-{}",std::chrono::steady_clock::now().time_since_epoch().count());
@@ -515,7 +522,10 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
         // A scene can contain more than 10,000 bursts per frame.
         if (window.hwnd && (previous != frames || (GraphicsFifo().ConsumedBursts() & 127) == 0)) {
             if (!window.Pump()) throw Stop{};
-            if (previous != frames) updateMotion(window.Frame(renderer, audio, active));
+            if (previous != frames) {
+                updateMotion(window.Frame(renderer, audio, active));
+                rk5e01::ultrawide.scale = window.horizontalScale;
+            }
         }
     });
     cpu.lr = 0xFFFFFFFF;
@@ -576,6 +586,7 @@ int main(int argc, char** argv) {
         if (arg == "--invert-y") { motion.invertY = true; continue; }
         if (i + 1 < argc && MotionOption(motion, arg, argv[i+1])) { ++i; continue; }
         if (arg == "--mute") { options.mute = true; continue; }
+        if (arg == "--ultrawide") { active.ultrawide = true; continue; }
         if (arg == "--dlss" || arg == "--dlaa") {
             const auto mode = arg == "--dlaa" ? DlssMode::Dlaa : DlssMode::Quality;
             if (options.dlss != DlssMode::Off && options.dlss != mode) {
@@ -613,7 +624,7 @@ int main(int argc, char** argv) {
         std::cerr << "Usage: key_recomp --stage list\n"
                      "  key_recomp [--stage 0..42 [--stage-pos X Y]] [--test-profile] [--frames count [--gx-probe]]\n"
                      "  [--mute] [--no-vsync] [(--dlss | --dlaa) [--geometry-motion] | --motion-debug] [--engine-trace]\n"
-                     "  [--frame-log] [--gx-profile] [--gx-audit] [--sync-copies]\n"
+                     "  [--ultrawide] [--frame-log] [--gx-profile] [--gx-audit] [--sync-copies]\n"
                      "  [--tilt auto|sensor|triggers|right_stick_y|right_stick_x|shoulders|keyboard|disabled]\n"
                      "  [--cursor auto|mouse|gyro|right_stick|disabled] [--invert-tilt] [--invert-x] [--invert-y]\n"
                      "  [--tilt-gain 0.25..3] [--cursor-speed 0.1..5] [--stick-deadzone 0..0.9] [--gyro-deadzone 0..0.1]\n";

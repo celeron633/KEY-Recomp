@@ -25,7 +25,7 @@ public:
 
 private:
     enum Tab { Basic, Graphics, Bindings, Motion, TabCount };
-    enum GraphicsRow { Fullscreen, Resolution, AntiAliasing, Fsr1, Nvidia, Vectors, GraphicsRows };
+    enum GraphicsRow { Fullscreen, Resolution, AntiAliasing, Fsr1, Nvidia, Vectors, Ultrawide, GraphicsRows };
     enum MotionRow {
         Controller,
         Tilt,

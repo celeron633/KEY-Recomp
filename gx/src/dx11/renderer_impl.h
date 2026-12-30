@@ -65,7 +65,7 @@ struct D3D11Renderer::Impl {
     void SelectShaders(bool motion);
     ComPtr<ID3D11Buffer> indirectUniforms;
     ComPtr<ID3D11Buffer> uniforms;
-    std::array<ComPtr<ID3D11RasterizerState>,3> rasterizers;
+    std::array<ComPtr<ID3D11RasterizerState>,3> rasterizers, clippedRasterizers;
     std::unordered_map<unsigned,ComPtr<ID3D11BlendState>> blends;
     std::unordered_map<unsigned,ComPtr<ID3D11DepthStencilState>> depths;
     std::unordered_map<unsigned,ComPtr<ID3D11SamplerState>> samplers;

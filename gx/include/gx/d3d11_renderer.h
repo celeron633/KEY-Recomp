@@ -83,6 +83,8 @@ struct GxDrawState {
     std::shared_ptr<const IndirectState> indirect;
     uint32_t blend{}, depth{};
     CullMode cull = CullMode::None;
+    // Horizontal clipping in NDC, symmetric about the screen center.
+    float clipX = 1;
 };
 
 // The synthetic triangle path and the game display processor share a render

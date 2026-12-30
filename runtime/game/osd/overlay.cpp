@@ -101,6 +101,7 @@ void Overlay::Save(bool close) {
             data.motion = Merge(saved.motion, active.motion, draft.motion);
             if (draft.dlss == active.dlss) data.dlss = saved.dlss;
             if (draft.geometryMotion == active.geometryMotion) data.geometryMotion = saved.geometryMotion;
+            if (draft.ultrawide == active.ultrawide) data.ultrawide = saved.ultrawide;
             SaveSettings(file, data);
             saved = data;
             active = draft;
@@ -189,6 +190,8 @@ void Overlay::Change(int direction) {
         auto& q = draft.quality;
         if (row == Fullscreen) {
             draft.fullscreen = !draft.fullscreen;
+        } else if (row == Ultrawide) {
+            draft.ultrawide = !draft.ultrawide;
         } else if (row == Fsr1) {
             if (!NvidiaActive()) draft.fsr1 = !draft.fsr1;
         } else if (row == Nvidia) {

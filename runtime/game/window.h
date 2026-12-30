@@ -8,6 +8,7 @@ struct Window {
     HWND hwnd{};
     std::optional<Overlay> menu;
     bool escapeExits = true;
+    float horizontalScale = 1;
 
     ~Window();
     void Open(GamepadInput&, Settings&, const Settings&, const std::filesystem::path&, bool loadError);
@@ -16,8 +17,9 @@ struct Window {
 
 private:
     WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
-    bool fullscreen{}, visible{};
+    bool fullscreen{}, visible{}, wideWindow{};
     int volume{};
     void Fullscreen(bool enable);
+    void UpdateAspect(bool ultrawide);
 };
 }

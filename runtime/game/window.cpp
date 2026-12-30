@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.h"
+#include "runtime/rk5e01/ultrawide.h"
 #include <algorithm>
 
 namespace key::runtime {
@@ -12,15 +13,16 @@ LRESULT CALLBACK WindowProc(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_MOUSELEAVE || msg == WM_SIZE) WpadMouse({}, false);
-    if (msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP) {
+    if (self && (msg == WM_MOUSEMOVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP)) {
         TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, 0};
         TrackMouseEvent(&track);
         RECT rect{};
         GetClientRect(window, &rect);
         const POINT point{short(LOWORD(lp)), short(HIWORD(lp))};
-        // DXGI stretches the rendered image over the full client area.
+        // Invert the game projection only. ImGui handles client pixels above.
         if (PtInRect(&rect, point) && rect.right > 1 && rect.bottom > 1)
-            WpadMouse(Pointer{2.f * point.x / (rect.right - 1) - 1, 2.f * point.y / (rect.bottom - 1) - 1},
+            WpadMouse(Pointer{(2.f * point.x / (rect.right - 1) - 1) / self->horizontalScale,
+                              2.f * point.y / (rect.bottom - 1) - 1},
                       (wp & MK_LBUTTON) != 0);
         else
             WpadMouse({}, false);
@@ -49,7 +51,8 @@ void Window::Open(GamepadInput& pad, Settings& active, const Settings& disk, con
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     wc.lpszClassName = L"KEY-Recomp";
     if (!RegisterClassW(&wc)) throw std::runtime_error("Cannot register game window");
-    RECT rect{0, 0, 960, 540};
+    wideWindow = active.ultrawide;
+    RECT rect{0, 0, wideWindow ? 1260 : 960, 540};
     AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
     hwnd = CreateWindowW(wc.lpszClassName, L"KEY-Recomp | RK5E01", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                          rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, wc.hInstance, nullptr);
@@ -59,6 +62,21 @@ void Window::Open(GamepadInput& pad, Settings& active, const Settings& disk, con
     escapeExits = std::ranges::find(active.controls.keys, VK_ESCAPE) == active.controls.keys.end();
     ShowWindow(hwnd, SW_SHOW);
     Fullscreen(active.fullscreen);
+    UpdateAspect(active.ultrawide);
+}
+
+void Window::UpdateAspect(bool ultrawide) {
+    RECT client{};
+    if (!GetClientRect(hwnd, &client) || !client.right || !client.bottom) return;
+    if (!fullscreen && !IsZoomed(hwnd) && wideWindow != ultrawide) {
+        RECT rect{0, 0, MulDiv(client.bottom, ultrawide ? 21 : 16, 9), client.bottom};
+        AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
+        SetWindowPos(hwnd, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
+                     SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
+        wideWindow = ultrawide;
+        GetClientRect(hwnd, &client);
+    }
+    horizontalScale = ultrawide ? rk5e01::HorizontalScale(client.right, client.bottom) : 1;
 }
 
 void Window::Fullscreen(bool enable) {
@@ -107,6 +125,7 @@ bool Window::Frame(gx::D3D11Renderer& renderer, AudioOutput& audio, const Settin
     }
     escapeExits = std::ranges::find(active.controls.keys, VK_ESCAPE) == active.controls.keys.end();
     Fullscreen(active.fullscreen);
+    UpdateAspect(active.ultrawide);
     return renderer.SetDlss(menu->Dlss(),menu->GeometryMotion());
 }
 }

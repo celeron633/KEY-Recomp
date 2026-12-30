@@ -26,6 +26,10 @@ public:
         // Equal nonzero IDs guarantee unchanged texture RAM between calls.
         // Use a fresh ID whenever guest code can write. Zero disables reuse.
         std::function<uint64_t()> textureEpoch;
+        // Optional host projection adjustment after expansion, before probes and motion.
+        // Arguments are primitive, first TEV texture dimensions (zero if absent), vertices.
+        // Return the horizontal clipping limit in NDC (1 for the entire target).
+        std::function<float(unsigned, unsigned, unsigned, std::span<ScreenVertex>)> adjustProjection;
         // Transformed packet before DX11 batching. The span expires on return.
         std::function<void(const Display&, unsigned, std::span<const ScreenVertex>, unsigned)> observeDraw;
         std::function<std::span<const MotionVertex>(std::span<const ScreenVertex>)> motion;

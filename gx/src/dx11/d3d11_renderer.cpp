@@ -73,7 +73,10 @@ D3D11Renderer::Impl::Impl(uint32_t w, uint32_t h, Adapter adapter, RenderQuality
     constexpr D3D11_CULL_MODE modes[]{D3D11_CULL_NONE, D3D11_CULL_BACK, D3D11_CULL_FRONT};
     for (size_t i = 0; i < rasterizers.size(); ++i) {
         raster.CullMode = modes[i];
+        raster.ScissorEnable = FALSE;
         Check(device->CreateRasterizerState(&raster, &rasterizers[i]), "Create rasterizer");
+        raster.ScissorEnable = TRUE;
+        Check(device->CreateRasterizerState(&raster, &clippedRasterizers[i]), "Create clipped rasterizer");
     }
 
     D3D11_BUFFER_DESC params{};

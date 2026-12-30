@@ -546,6 +546,7 @@ void TestDisplay() {
     }
     unsigned copies = 0, views = 0, reads = 0;
     size_t available = positions.size();
+    bool clip = false, observed = false, motion = false;
     bool token = false, finish = false;
     Display display(renderer, {
         .read = [&](uint32_t at, uint32_t n) -> std::span<const uint8_t> {
@@ -573,6 +574,19 @@ void TestDisplay() {
             ++views;
             Check(at == 0x400 || at == 0x402, "Unexpected vertex array base");
             return std::span(positions).first(available).subspan(at-0x400);
+        },
+        .adjustProjection = [&](unsigned primitive, unsigned w, unsigned h, auto vertices) {
+            if (!clip) return 1.f;
+            Check(primitive == 0x80 && w == 4 && h == 4 && vertices.size() == 6, "Projection metadata");
+            for (auto& v : vertices) v.x *= .75f;
+            return .5f;
+        },
+        .observeDraw = [&](const Display&, unsigned, auto vertices, unsigned) {
+            if (clip) observed = vertices[0].x == -.75f;
+        },
+        .motion = [&](auto vertices) {
+            if (clip) motion = observed && vertices[0].x == -.75f;
+            return std::span<const MotionVertex>{};
         }
     });
     CommandProcessor cp({}, [&](auto packet, const auto& vat) { display.Submit(packet, vat); });
@@ -616,6 +630,14 @@ void TestDisplay() {
     Check(renderer.ReadRgba8()[0] == 0, "Clear must follow display copy");
     const auto last = display.TakeLastFrame();
     Check(last.size() == 16*16*4 && last[0] == 255 && last[962] == 255, "Lost pre-clear crash frame");
+    clip = true;
+    cp.Feed(quad);
+    const auto hud = renderer.ReadRgba8();
+    Check(motion && hud[3*4] == 0 && hud[4*4] == 255 && hud[11*4] == 255 && hud[12*4] == 0,
+          "Projected geometry, observer order or HUD clipping");
+    clip = false;
+    cp.Feed(quad);
+    Check(renderer.ReadRgba8()[0] == 255, "HUD clip leaked to world");
 
     // The thrown enemy effect reads XYZ even though the packet also has
     // an indexed texture attribute. Generate T=1-Y and Q=Z, then apply a

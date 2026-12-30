@@ -4,6 +4,7 @@
 #include "fields.h"
 #include "../profile_timer.h"
 #include <algorithm>
+#include <bit>
 #include <format>
 #include <stdexcept>
 #include <utility>
@@ -167,6 +168,9 @@ std::string Display::DescribeState() const {
         "CP vcd={:08X}/{:08X} XF projection={:08X} matrix_index={:08X}/{:08X} dual={} texgens={} stages={}\n",
         bp_[0], bp_[0x40], bp_[0x41], bp_[0xF3], bp_[0x43], bp_[0x52],
         cp_[0x50], cp_[0x60], xf_[0x1026], xf_[0x1018], xf_[0x1019], xf_[0x1012], generators, stages);
+    out += "XF ortho";
+    for (unsigned i=0; i<6; ++i) out += std::format(" {}", std::bit_cast<float>(xf_[0x1020+i]));
+    out += "\n";
     for (unsigned i=0; i<2; ++i)
         out += std::format("XF color{} ambient={:08X} material={:08X} rgb={:04X} alpha={:04X}\n",
                            i,xf_[0x100A+i],xf_[0x100C+i],xf_[0x100E + i],xf_[0x1010+i]);

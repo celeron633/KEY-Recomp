@@ -169,7 +169,7 @@ void D3D11Renderer::Impl::Draw(std::span<const ScreenVertex> vertices, std::span
 bool D3D11Renderer::Impl::Matches(const GxDrawState& state) const {
     // Compare float bit patterns and exclude the constant buffer's tail padding.
     constexpr auto bytes = offsetof(TevParameters, swapTables) + sizeof(uint32_t);
-    return state.cull == batchState.cull && state.blend == batchState.blend &&
+    return state.cull == batchState.cull && state.clipX == batchState.clipX && state.blend == batchState.blend &&
            state.depth == batchState.depth && state.images == batchState.images &&
            state.modes == batchState.modes && !std::memcmp(&state.tev, &batchState.tev, bytes) &&
            (state.indirect==batchState.indirect || (state.indirect && batchState.indirect &&
@@ -244,7 +244,16 @@ void D3D11Renderer::Impl::Append(std::span<const ScreenVertex> vertices, const G
     if (batch.empty()) {
         detail::ProfileTimer timer(profile, &DrawProfile::bind, &DrawProfile::batch);
         // Bind while the originating FIFO command still owns diagnostics.
-        context->RSSetState(rasterizers.at(static_cast<size_t>(state.cull)).Get());
+        const auto cull = static_cast<size_t>(state.cull);
+        if (state.clipX < 1) {
+            const LONG w = width * quality.scale, h = height * quality.scale;
+            const LONG margin = LONG((1 - std::max(0.f,state.clipX)) * .5f * w + .5f);
+            const D3D11_RECT clip{margin,0,w-margin,h};
+            context->RSSetScissorRects(1,&clip);
+            context->RSSetState(clippedRasterizers.at(cull).Get());
+        } else {
+            context->RSSetState(rasterizers.at(cull).Get());
+        }
         Bind(state);
         timer.Next(nullptr);
         if (vertices.size() >= limit) {

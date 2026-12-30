@@ -13,7 +13,7 @@ static_assert(DlssNames.size() == size_t(gx::DlssMode::Dlaa)+1);
 
 struct Settings {
     int volume = 100;
-    bool chinese{}, fullscreen{}, fsr1{};
+    bool chinese{}, fullscreen{}, fsr1{}, ultrawide{};
     gx::RenderQuality quality;
     gx::DlssMode dlss{};
     bool geometryMotion{};

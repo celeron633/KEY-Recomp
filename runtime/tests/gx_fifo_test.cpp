@@ -3,6 +3,8 @@
 #include "runtime/memory.h"
 #include "runtime/pos_matrix.h"
 #include "runtime/rk5e01/engine_trace.h"
+#include "runtime/rk5e01/ultrawide.h"
+#include <bit>
 #include "runtime/rk5e01.h"
 #include <sstream>
 #include "guest_abi/guest_abi.h"
@@ -21,6 +23,11 @@ extern "C" void func_8065D3A0(CpuContext* cpu) {
 extern "C" void func_807709A0(CpuContext* cpu) { func_8065D3A0(cpu); }
 extern "C" void func_800217B8(CpuContext*) { GX_HLE_FIFO_Write32(0x90000102); }
 extern "C" void func_8002F130(CpuContext*) { GX_HLE_FIFO_WriteCommand(0x40,32,32); }
+extern "C" void func_800548AC(CpuContext* cpu) {
+    Memory::Write32(cpu->gpr[4], std::bit_cast<uint32_t>(12.f));
+    Memory::Write32(cpu->gpr[6], std::bit_cast<uint32_t>(16.f));
+    cpu->gpr[3] = 42;
+}
 
 namespace {
 unsigned checks;
@@ -46,6 +53,65 @@ void Setup(key::runtime::GxFifo& fifo) {
     Word(fifo, 0x34, 32); Word(fifo, 0x38, 32);
     Check(fifo.Write32(0xCC00300C, 32) && fifo.Write32(0xCC003010, 96) &&
           fifo.Write32(0xCC003014, 32), "PI FIFO configured");
+}
+
+void TestUltrawide() {
+    using namespace key::runtime::rk5e01;
+    Check(HorizontalScale(0,0) == 1 && HorizontalScale(640,480) == 1 && HorizontalScale(1920,1080) == 1,
+          "Native or minimized aspect");
+    Check(HorizontalScale(2560,1080) == .75f && HorizontalScale(3440,1440) == 32.f/43 &&
+          HorizontalScale(3840,1600) == 20.f/27 && HorizontalScale(5120,1440) == 20.f/27, "Ultrawide limit");
+    const float scale = HorizontalScale(1260,540);
+    Check(scale == 16.f/21, "21:9 field of view");
+    Memory::Init(key::runtime::RamConfig(2*MemoryInline::kPageSize,256));
+    CpuContext cpu{};
+    const uint32_t stack = 0x80000100;
+    const auto bounds = [&](uint32_t lr, float left, float width, int delta = 0) {
+        cpu.lr = lr;
+        cpu.gpr[1] = stack;
+        cpu.gpr[4] = stack+20+delta;
+        cpu.gpr[6] = stack+12;
+        InvokeIndirectCpu(GetScreenBounds,&cpu);
+        Check(cpu.gpr[3] == 42 && Memory::Read32(stack+20+delta) == std::bit_cast<uint32_t>(left) &&
+              Memory::Read32(stack+12) == std::bit_cast<uint32_t>(width), "Background camera bounds");
+    };
+    bounds(0x801664D8,12,16);
+    ultrawide.scale = scale;
+    bounds(0x801664D8,9.5f,21);
+    bounds(0x80169B18,9.5f,21);
+    bounds(0x80169B18,12,16,4);
+    bounds(0x80000000,12,16);
+    ultrawide = {scale};
+    constexpr uint32_t layer = 0x80000200, file = 0x80000400, header = 0x80000500;
+    cpu.gpr[29] = cpu.gpr[17] = layer;
+    Memory::Write32(layer+8,file);
+    Memory::Write32(layer+276,file);
+    Memory::Write32(file+4,header);
+    Memory::Write32(header+8,512);
+    Memory::Write32(header+16,5);
+    for (unsigned at : {16,260}) Memory::Write32(layer+at,std::bit_cast<uint32_t>(11.f));
+    for (unsigned at : {56,280}) Memory::Write32(layer+at,std::bit_cast<uint32_t>(32.f));
+    bounds(0x801664D8,11,21);
+    bounds(0x80169B18,11,21);
+    std::array<key::gx::ScreenVertex,6> quad{};
+    quad[0].x = quad[0].y = -1;
+    quad[2].x = quad[2].y = 1;
+    quad[2].stq[0][0] = 4;
+    Check(ultrawide.Project(0x80,256,256,quad) == 1 && quad[0].stq[0][0] == -.625f, "Cloth repeat");
+    Check(ultrawide.Project(0x98,640,480,quad) == 1 && quad[0].x == -1, "Full-resolution filter");
+    auto world = quad;
+    world[0].x = 0;
+    Check(ultrawide.Project(0x90,0,0,world) == 1 && world[0].x == -.1875f*scale && world[0].y == -1,
+          "World shift at left boundary");
+    Check(ultrawide.Project(0x80,320,240,quad) == 1 && quad[0].x == -1, "Scene composite");
+    Check(ultrawide.Project(0x90,0,0,quad) == scale && quad[0].x == -scale, "Centered HUD with clipping");
+    ultrawide = {scale};
+    Memory::Write32(layer+260,std::bit_cast<uint32_t>(-51.f));
+    bounds(0x80169B18,8,21);
+    Check(ultrawide.shift == -.1875f, "World shift at right boundary");
+    ultrawide = {};
+    Check(ultrawide.Project(0x90,0,0,quad) == 1 && quad[0].x == -scale, "Disabled projection");
+    Memory::Reset();
 }
 
 void TestEngineTrace() {
@@ -199,6 +265,7 @@ void TestPositionMatrix() {
 int main() {
     try {
         TestPositionMatrix();
+        TestUltrawide();
         TestEngineTrace();
         key::runtime::GxFifo fifo;
         uint16_t half = 0; uint32_t word = 0;

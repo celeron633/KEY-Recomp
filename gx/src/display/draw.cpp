@@ -313,6 +313,12 @@ void Display::Draw(Bytes packet, const VertexLayout& layout) {
         counts.vertices += count;
         counts.expanded += topology == TriangleTopology::List ? vertices.size() : 3*(count-2);
     }
+    if (callbacks_.adjustProjection && !vertices.empty()) {
+        const auto map = bp_[0x28] & 7;
+        const auto image = bp_[0x88 + (map & 3) + (map >= 4 ? 0x20 : 0)];
+        state.clipX = callbacks_.adjustProjection(primitive, state.images[0] ? (image & 1023)+1 : 0,
+                                                  state.images[0] ? ((image >> 10) & 1023)+1 : 0, vertices);
+    }
     if (callbacks_.observeDraw && !vertices.empty())
         callbacks_.observeDraw(*this,primitive,vertices,state.indirect ? generators : stages);
     std::span<const MotionVertex> motion;

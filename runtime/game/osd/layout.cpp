@@ -19,7 +19,8 @@ struct Label {
 constexpr Label Tabs[]{{"Basic", "基本"}, {"Graphics", "图形"}, {"Controls", "按键"}, {"Motion", "体感"}};
 constexpr Label GraphicsText[]{{"Fullscreen", "全屏"}, {"Internal resolution", "内部分辨率"},
                                {"Anti-aliasing", "抗锯齿"}, {"AMD FSR 1", "AMD FSR 1"},
-                               {"NVIDIA DLSS", "NVIDIA DLSS"}, {"Geometry motion", "几何运动矢量"}};
+                               {"NVIDIA DLSS", "NVIDIA DLSS"}, {"Geometry motion", "几何运动矢量"},
+                               {"Ultrawide (21:9)", "超宽屏 (21:9)"}};
 constexpr Label NvidiaModes[]{{"Off", "关闭"}, {"Quality", "质量"}, {"Balanced", "平衡"},
                               {"Performance", "性能"}, {"DLAA", "DLAA"}};
 static_assert(std::size(NvidiaModes) == DlssNames.size());
@@ -227,6 +228,7 @@ void Overlay::Rows() {
     const auto graphicsValue = [&](int i) -> std::string {
         const auto& q = draft.quality;
         if (i == Fullscreen) return on(draft.fullscreen);
+        if (i == Ultrawide) return on(draft.ultrawide);
         if (i == Fsr1) return NvidiaActive() ? T("Suspended", "暂停使用") : on(draft.fsr1);
         if (i == Nvidia) return label(NvidiaModes[int(draft.dlss)]);
         if (i == Vectors) return draft.dlss == gx::DlssMode::Off ? T("Requires DLSS or DLAA", "需开启 DLSS 或 DLAA")
@@ -445,6 +447,9 @@ void Overlay::Help() {
         if (row == Fullscreen)
             text(T("Use borderless fullscreen on this monitor. Save to switch immediately.",
                    "在当前显示器上使用无边框全屏。保存后立即切换。"));
+        else if (row == Ultrawide)
+            text(T("Save to widen the window to 21:9. In fullscreen, the view follows the monitor. Some stages may have gaps at the edges.",
+                   "保存后窗口调整为 21:9，全屏时视野跟随显示器比例。部分关卡边缘可能缺少背景。"));
         else if ((row == Nvidia || row == Vectors) && info.status == S::MotionDebug)
             text(T("Restart without --motion-debug to use NVIDIA modes.", "去掉 --motion-debug 并重启后可使用 NVIDIA 模式。"));
         else if (row == Nvidia)

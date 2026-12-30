@@ -51,6 +51,7 @@ Json Encode(const Settings& settings) {
               {"volume", settings.volume},
               {"language", settings.chinese ? "zh-CN" : "en"},
               {"fullscreen", settings.fullscreen},
+              {"ultrawide", settings.ultrawide},
               {"resolution_scale", settings.quality.scale},
               {"msaa_samples", settings.quality.samples},
               {"fxaa", settings.quality.fxaa},
@@ -87,6 +88,7 @@ Settings Decode(const Json& data) {
     Require(language == "en" || language == "zh-CN", "language");
     s.chinese = language == "zh-CN";
     s.fullscreen = data.value("fullscreen", false);
+    s.ultrawide = data.value("ultrawide", false);
     Number(data, "resolution_scale", s.quality.scale, 1, 8);
     Number(data, "msaa_samples", s.quality.samples, 1, 4);
     Require(s.quality.Valid(), "resolution_scale or msaa_samples");
