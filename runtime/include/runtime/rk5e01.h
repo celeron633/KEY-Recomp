@@ -7,6 +7,8 @@
 namespace key::runtime::rk5e01 {
 inline constexpr uint64_t DiscCapacity = 0x118240000ull;
 inline constexpr uint32_t SortedModel = 0x800217B8;
+inline constexpr uint32_t WoolViewBounds = 0x80021810;
+inline constexpr uint32_t RenderObjectVisible = 0x80647C40;
 inline constexpr uint32_t SortedMesh = 0x8002F130;
 inline constexpr uint32_t ModelG3dProc = 0x807709A0;
 inline constexpr uint32_t CustomG3dProc = 0x8065D3A0;

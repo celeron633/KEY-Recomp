@@ -108,6 +108,17 @@ void Ultrawide::CullBounds(const CpuContext& cpu) {
     WriteFloat(width,ReadFloat(width)*(1/scale + (x < center ? -offset : offset)));
 }
 
+void Ultrawide::WidenWoolBounds(uint32_t model) const {
+    // 80021810 builds a camera-local rectangle with 10% overscan. The
+    // part tests in 8002B548 run before GX sees any of the yarn geometry.
+    const float width = ReadFloat(model+272);
+    if (!(width > 0) || !std::isfinite(width)) return;
+    const float wide = width/scale;
+    const float center = CullShift() * (width/1.1f) * .5f;
+    WriteFloat(model+264,center-wide*.5f);
+    WriteFloat(model+272,wide);
+}
+
 void Ultrawide::ExpandBounds(uint32_t stack, uint32_t layer, bool drawing) {
     // BGST loader (80166258) and draw grid (80169AC8) use the same file
     // header but different layer layouts. Keep gameplay camera data intact.

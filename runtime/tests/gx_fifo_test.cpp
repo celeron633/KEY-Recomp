@@ -5,6 +5,7 @@
 #include "runtime/rk5e01/engine_trace.h"
 #include "runtime/rk5e01/ultrawide.h"
 #include <bit>
+#include <cmath>
 #include "runtime/rk5e01.h"
 #include <sstream>
 #include "guest_abi/guest_abi.h"
@@ -34,6 +35,19 @@ extern "C" void func_80054880(CpuContext* cpu) {
     cpu->gpr[3] = 43;
 }
 extern "C" void func_802BB0B4(CpuContext* cpu) { cpu->gpr[3] = 44; }
+extern "C" void func_80647C40(CpuContext* cpu) {
+    // Point visibility with no object radius, using the scene callback ABI.
+    cpu->gpr[3] = std::abs(cpu->fpr[1].d-cpu->fpr[5].d) <= cpu->fpr[3].d &&
+                  std::abs(cpu->fpr[2].d-cpu->fpr[6].d) <= cpu->fpr[4].d;
+}
+extern "C" void func_80021810(CpuContext* cpu) {
+    const uint32_t model = cpu->gpr[3];
+    Memory::Write32(model+264,std::bit_cast<uint32_t>(-8.8f));
+    Memory::Write32(model+268,std::bit_cast<uint32_t>(-4.95f));
+    Memory::Write32(model+272,std::bit_cast<uint32_t>(17.6f));
+    Memory::Write32(model+276,std::bit_cast<uint32_t>(9.9f));
+    cpu->gpr[3] = 45;
+}
 
 namespace {
 unsigned checks;
@@ -239,6 +253,60 @@ void TestWideVisibility() {
     Memory::Reset();
 }
 
+void TestWoolBounds() {
+    using namespace key::runtime::rk5e01;
+    Memory::Init(key::runtime::RamConfig(2*MemoryInline::kPageSize,256));
+    constexpr uint32_t model = 0x80000200;
+    CpuContext cpu{};
+    const auto visible = [&](double x, double y = 10, uint32_t lr = 0x80648B88) {
+        cpu.lr = lr;
+        cpu.fpr[1].d = 20;
+        cpu.fpr[2].d = 10;
+        cpu.fpr[3].d = 8;
+        cpu.fpr[4].d = 4.5;
+        cpu.fpr[5].d = x;
+        cpu.fpr[6].d = y;
+        InvokeIndirectCpu(RenderObjectVisible,&cpu);
+        return cpu.gpr[3] != 0;
+    };
+    const auto check = [&](float left, float right, uint32_t lr = 0x800217FC) {
+        cpu.gpr[3] = model;
+        cpu.lr = lr;
+        InvokeIndirectCpu(WoolViewBounds,&cpu);
+        const float x = std::bit_cast<float>(Memory::Read32(model+264));
+        const float width = std::bit_cast<float>(Memory::Read32(model+272));
+        Check(std::abs(x-left) < .0001f && std::abs(x+width-right) < .0001f,
+              "Wool part horizontal visibility");
+        Check(cpu.gpr[3] == 45 && cpu.lr == lr &&
+              Memory::Read32(model+268) == std::bit_cast<uint32_t>(-4.95f) &&
+              Memory::Read32(model+276) == std::bit_cast<uint32_t>(9.9f), "Wool callback ABI or vertical bounds");
+    };
+    check(-8.8f,8.8f);
+    Check(!visible(29) && visible(27), "16:9 object visibility");
+    ultrawide = {16.f/21};
+    Check(visible(10) && visible(30) && !visible(9) && !visible(31) && !visible(30,15) &&
+          !visible(30,10,0x80648BA8), "Scene object extent or unrelated caller changed");
+    check(-8.8f,8.8f,0x800217F4);
+    check(-11.55f,11.55f);
+    check(-11.55f,11.55f); // Rebuild from the original projection each update.
+    ultrawide.positioned = true;
+    ultrawide.shift = .1875f;
+    check(-10.05f,13.05f);
+    Check(!visible(10) && visible(31), "Shifted object visibility at left boundary");
+    ultrawide.NextFrame();
+    check(-10.05f,13.05f);
+    Check(!visible(10) && visible(31), "Object and part bounds use different frames");
+    ultrawide.positioned = true;
+    ultrawide.shift = -.1875f;
+    check(-13.05f,10.05f);
+    Check(visible(9) && !visible(30), "Shifted object visibility at right boundary");
+    ultrawide.demo = true;
+    check(-8.8f,8.8f);
+    Check(!visible(29), "Wide object visibility leaked into a demo");
+    ultrawide = {};
+    Memory::Reset();
+}
+
 void TestEngineTrace() {
     using namespace key::runtime;
     constexpr auto page = MemoryInline::kPageSize;
@@ -392,6 +460,7 @@ int main() {
         TestPositionMatrix();
         TestUltrawide();
         TestWideVisibility();
+        TestWoolBounds();
         TestEngineTrace();
         key::runtime::GxFifo fifo;
         uint16_t half = 0; uint32_t word = 0;

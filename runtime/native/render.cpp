@@ -30,6 +30,30 @@ extern "C" void KeySortedModel(CpuContext* cpu) {
 }
 PPC_NATIVE_OVERRIDE_VOID(800217B8, KeySortedModel, (CpuContext* cpu), (cpu));
 
+extern "C" void func_80021810(CpuContext*);
+extern "C" void KeyWoolViewBounds(CpuContext* cpu) {
+    const auto model = cpu->gpr[3];
+    const auto caller = cpu->lr;
+    func_80021810(cpu);
+    const auto& view = key::runtime::rk5e01::ultrawide;
+    if (caller == 0x800217FC && view.Gameplay()) view.WidenWoolBounds(model);
+}
+PPC_NATIVE_OVERRIDE_VOID(80021810, KeyWoolViewBounds, (CpuContext* cpu), (cpu));
+
+// gfl::Scene::UpdateCamera supplies the center in f1/f2 and half-extents
+// in f3/f4. Adjust only the render object's visibility test.
+extern "C" void func_80647C40(CpuContext*);
+extern "C" void KeyRenderObjectVisible(CpuContext* cpu) {
+    const auto& view = key::runtime::rk5e01::ultrawide;
+    if (cpu->lr == 0x80648B88 && view.Gameplay()) {
+        const double halfWidth = cpu->fpr[3].d;
+        cpu->fpr[1].d += halfWidth * view.CullShift();
+        cpu->fpr[3].d = halfWidth / view.scale;
+    }
+    func_80647C40(cpu);
+}
+PPC_NATIVE_OVERRIDE_VOID(80647C40, KeyRenderObjectVisible, (CpuContext* cpu), (cpu));
+
 extern "C" void func_8002F130(CpuContext*);
 extern "C" void KeySortedMesh(CpuContext* cpu) {
     DrawScope scope(cpu, key::runtime::rk5e01::SortedMesh);

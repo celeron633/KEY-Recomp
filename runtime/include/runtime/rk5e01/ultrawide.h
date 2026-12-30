@@ -17,6 +17,7 @@ struct Ultrawide {
     float CullShift() const;
     void EnemyBounds(const CpuContext& cpu);
     void CullBounds(const CpuContext& cpu);
+    void WidenWoolBounds(uint32_t model) const;
     void ExpandBounds(uint32_t stack, uint32_t layer, bool drawing);
     float Project(unsigned primitive, unsigned textureWidth, unsigned textureHeight,
                   std::span<gx::ScreenVertex> vertices);
