@@ -2,7 +2,7 @@ name: Windows installer
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   workflow_dispatch:
   release:
     types: [published]
@@ -39,7 +39,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B tools/installer/test_ui.py -v
       - name: Build and check the standalone installer
-        if: github.event_name == 'release'
+        if: github.ref == 'refs/heads/main' || github.event_name == 'release'
         id: build
         run: |
           python -m pip install -r tools/installer/requirements.txt
@@ -47,7 +47,7 @@ jobs:
           "artifact=KEY-Recomp-$($env:GITHUB_SHA.Substring(0, 5))-Setup-win64" >> $env:GITHUB_OUTPUT
           python tools/installer/freeze.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.event_name == 'release'
+        if: steps.build.outcome == 'success'
         with:
           name: ${{ steps.build.outputs.artifact }}
           path: build/installer/KEY-Recomp-Setup.exe

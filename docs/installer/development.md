@@ -17,9 +17,9 @@ python tools/installer/freeze.py
 
 ## GitHub Actions
 
-[Windows installer 工作流](../../.github/workflows/installer.yml)在推送到 `main` 或手动运行时只执行[三组自动测试](testing.md#自动测试)。
+[Windows installer 工作流](../../.github/workflows/installer.yml)在推送到任意分支、手动运行或发布 Release 时都会执行[三组自动测试](testing.md#自动测试)。推送到 `main` 或在 `main` 上手动运行时，测试通过后，`setup` 任务还会生成并自测安装器，上传一个 Actions 构件。其他分支只运行测试。
 
-发布 Release 时，工作流先运行相同的测试。通过后，`setup` 任务生成并自测安装器，上传 Actions 构件，`publish` 任务把安装器打包为 ZIP 附到该版本。两处下载的文件名均为 `KEY-Recomp-xxxxx-Setup-win64.zip`，其中 `xxxxx` 取发布标签对应提交 SHA 的前 5 位。
+发布 Release 时，`setup` 也会在测试通过后生成、自测并上传安装器。只有此时才运行 `publish` 任务，把安装器打包为 ZIP 附到该版本。Actions 构件和 Release 附件的下载文件名均为 `KEY-Recomp-xxxxx-Setup-win64.zip`，其中 `xxxxx` 取本次构建的提交 SHA 前 5 位。
 
 构建任务设置 `PYTHONUTF8=1` 和 `PYTHONIOENCODING=utf-8`。Windows 上 Python 3.13 重定向输出时可能使用 CP1252，导致中文日志触发 `UnicodeEncodeError`，掩盖测试原本要检查的异常。
 
