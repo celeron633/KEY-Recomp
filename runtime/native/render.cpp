@@ -53,7 +53,24 @@ extern "C" void KeyGetScreenBounds(CpuContext* cpu) {
     const bool background = (caller == 0x801664D8 || drawing) &&
                             cpu->gpr[4] == stack + 20 && cpu->gpr[6] == stack + 12;
     func_800548AC(cpu);
-    if (background && key::runtime::rk5e01::ultrawide.scale < 1)
-        key::runtime::rk5e01::ultrawide.ExpandBounds(stack, layer, drawing);
+    auto& view = key::runtime::rk5e01::ultrawide;
+    if (!view.Enabled()) return;
+    if (background) view.ExpandBounds(stack, layer, drawing);
+    if (caller == 0x80130E70) view.EnemyBounds(*cpu);
 }
 PPC_NATIVE_OVERRIDE_VOID(800548AC, KeyGetScreenBounds, (CpuContext* cpu), (cpu));
+
+extern "C" void func_80054880(CpuContext*);
+extern "C" void KeyViewExtents(CpuContext* cpu) {
+    func_80054880(cpu);
+    auto& view = key::runtime::rk5e01::ultrawide;
+    if (view.Enabled()) view.CullBounds(*cpu);
+}
+PPC_NATIVE_OVERRIDE_VOID(80054880, KeyViewExtents, (CpuContext* cpu), (cpu));
+
+extern "C" void func_802BB0B4(CpuContext*);
+extern "C" void KeyDemoCamera(CpuContext* cpu) {
+    func_802BB0B4(cpu);
+    key::runtime::rk5e01::ultrawide.demo = true;
+}
+PPC_NATIVE_OVERRIDE_VOID(802BB0B4, KeyDemoCamera, (CpuContext* cpu), (cpu));

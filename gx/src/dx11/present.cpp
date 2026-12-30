@@ -80,7 +80,12 @@ void D3D11Renderer::SetOverlay(Overlay overlay) {
     impl_->overlay = std::move(overlay);
 }
 
+void D3D11Renderer::SetNextFrameAspect(float aspect) {
+    impl_->nextAspect = aspect;
+}
+
 void D3D11Renderer::Present() {
+    const float aspect = std::exchange(impl_->nextAspect,0.f);
     if (!impl_->swap) {
         // Headless playback has no DXGI Present to submit the command
         // buffer. Submit once per XFB before the next vertex map stalls.
@@ -92,7 +97,7 @@ void D3D11Renderer::Present() {
     auto& gpu = *impl_;
     gpu.Resolve();
     UINT w = gpu.width, h = gpu.height;
-    if (gpu.overlay || gpu.quality.scale > 1 || gpu.quality.fxaa || gpu.fsr1 ||
+    if (aspect > 0 || gpu.overlay || gpu.quality.scale > 1 || gpu.quality.fxaa || gpu.fsr1 ||
         (gpu.dlss && gpu.requested != DlssMode::Off) || gpu.motionTarget) {
         RECT rect{};
         if (GetClientRect(gpu.window, &rect) && rect.right > 0 && rect.bottom > 0) {
@@ -107,6 +112,8 @@ void D3D11Renderer::Present() {
     }
     ComPtr<ID3D11Texture2D> back;
     Check(gpu.swap->GetBuffer(0, IID_PPV_ARGS(&back)), "Acquire back buffer");
+    const UINT clientWidth = w;
+    if (aspect > 0 && h * aspect < w) w = std::max(1u, UINT(h * aspect + .5f));
     const UINT sw = gpu.width * gpu.quality.scale, sh = gpu.height * gpu.quality.scale;
     auto& info = gpu.presentation;
     info = {DlssStatus::Off, DlssMode::Off, sw, sh, w, h};
@@ -140,12 +147,19 @@ void D3D11Renderer::Present() {
             pass(gpu.rcas.Get(), gpu.sharpened, w, h);
         }
     }
-    gpu.context->CopyResource(back.Get(), pixels);
-    if (gpu.overlay) {
-        ComPtr<ID3D11RenderTargetView> view;
+    ComPtr<ID3D11RenderTargetView> view;
+    if (gpu.overlay || w != clientWidth)
         Check(gpu.device->CreateRenderTargetView(back.Get(), nullptr, &view), "Create overlay target");
+    if (w != clientWidth) {
+        constexpr float black[]{0,0,0,1};
+        gpu.context->ClearRenderTargetView(view.Get(),black);
+        gpu.context->CopySubresourceRegion(back.Get(),0,(clientWidth-w)/2,0,0,pixels,0,nullptr);
+    } else {
+        gpu.context->CopyResource(back.Get(), pixels);
+    }
+    if (gpu.overlay) {
         gpu.context->OMSetRenderTargets(1, view.GetAddressOf(), nullptr);
-        gpu.overlay(gpu.context.Get(), w, h);
+        gpu.overlay(gpu.context.Get(), clientWidth, h);
         gpu.BindTargets();
     }
     if (gpu.motionTarget) gpu.ResetMotion();

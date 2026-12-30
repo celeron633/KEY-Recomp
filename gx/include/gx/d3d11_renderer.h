@@ -120,6 +120,8 @@ public:
     // must restore pipeline state and must not retain back-buffer references.
     using Overlay = std::function<void(ID3D11DeviceContext*, unsigned, unsigned)>;
     void SetOverlay(Overlay overlay);
+    // Limit the width of the next presented image only. The overlay keeps the full client area.
+    void SetNextFrameAspect(float aspect);
     void Present();
     std::vector<uint8_t> ReadRgba8();
     // Immutable full-target copy, independent of subsequent clears and draws.

@@ -28,6 +28,12 @@ extern "C" void func_800548AC(CpuContext* cpu) {
     Memory::Write32(cpu->gpr[6], std::bit_cast<uint32_t>(16.f));
     cpu->gpr[3] = 42;
 }
+extern "C" void func_80054880(CpuContext* cpu) {
+    Memory::Write32(cpu->gpr[4],std::bit_cast<uint32_t>(-8.f));
+    Memory::Write32(cpu->gpr[6],std::bit_cast<uint32_t>(16.f));
+    cpu->gpr[3] = 43;
+}
+extern "C" void func_802BB0B4(CpuContext* cpu) { cpu->gpr[3] = 44; }
 
 namespace {
 unsigned checks;
@@ -111,6 +117,89 @@ void TestUltrawide() {
     Check(ultrawide.shift == -.1875f, "World shift at right boundary");
     ultrawide = {};
     Check(ultrawide.Project(0x90,0,0,quad) == 1 && quad[0].x == -scale, "Disabled projection");
+    Memory::Reset();
+}
+
+void TestWideVisibility() {
+    using namespace key::runtime::rk5e01;
+    Memory::Init(key::runtime::RamConfig(2*MemoryInline::kPageSize,256));
+    constexpr uint32_t sp = 0x80000100, object = 0x80000300, table = 0x80000400;
+    CpuContext cpu{};
+    cpu.gpr[1] = sp;
+    cpu.gpr[4] = sp+20;
+    cpu.gpr[5] = sp+16;
+    cpu.gpr[6] = sp+8;
+    cpu.gpr[7] = sp+12;
+    cpu.gpr[8] = 6;
+    cpu.gpr[31] = sp+80;
+    cpu.fpr[30].d = 2;
+    const auto read = [](uint32_t at) { return std::bit_cast<float>(Memory::Read32(at)); };
+    const auto enemy = [&](uint32_t caller, float left, float width) {
+        cpu.lr = 0x80130E70;
+        Memory::Write32(sp+68,caller);
+        InvokeIndirectCpu(GetScreenBounds,&cpu);
+        Check(cpu.gpr[3] == 42 && read(sp+20) == left && read(sp+8) == width &&
+              Memory::Read32(sp+16) == 123 && Memory::Read32(sp+12) == 456, "Enemy distance or vertical bounds");
+    };
+    Memory::Write32(sp+16,123);
+    Memory::Write32(sp+12,456);
+    Memory::Write32(sp+80,std::bit_cast<uint32_t>(36.f));
+    enemy(0x801310F8,12,16);
+    ultrawide = {16.f/21};
+    for (unsigned lr : {0x801310F8,0x80131598,0x80131B54,0x80132CB0}) enemy(lr,9.5f,21);
+    enemy(0x801315E0,12,16); // Wrong stack slot for the alternate spawn position.
+    cpu.gpr[31] = sp+72;
+    Memory::Write32(sp+72,std::bit_cast<uint32_t>(36.f));
+    enemy(0x801315E0,9.5f,21);
+    Memory::Write32(sp+72,std::bit_cast<uint32_t>(30.f));
+    enemy(0x801315E0,12,16); // Don't move a pending spawn into zone 0.
+    enemy(0x8012BAE4,12,16); // Per-enemy query.
+    cpu.gpr[8] = 5;
+    enemy(0x80131B54,12,16);
+    cpu.gpr[8] = 6;
+    ultrawide.positioned = true;
+    ultrawide.shift = .1875f;
+    ultrawide.NextFrame();
+    enemy(0x80131B54,11,21);
+
+    cpu.gpr[6] = sp+12;
+    cpu.gpr[7] = sp+8;
+    cpu.gpr[25] = object;
+    cpu.gpr[30] = sp+56;
+    cpu.gpr[31] = sp+96;
+    Memory::Write32(object,table);
+    Memory::Write32(sp+52,0x8002C0C8);
+    Memory::Write32(sp+96,std::bit_cast<uint32_t>(20.f));
+    const auto cull = [&](uint32_t parent, float x, float width) {
+        cpu.lr = 0x800549A4;
+        Memory::Write32(sp+84,parent);
+        Memory::Write32(sp+56,std::bit_cast<uint32_t>(x));
+        InvokeIndirectCpu(ViewExtents,&cpu);
+        Check(cpu.gpr[3] == 43 && read(sp+12) == width && read(sp+56) == x,
+              "Object cull extent, caller isolation or position");
+    };
+    cull(0x8012FCE4,30,24);
+    cull(0x8012FD30,10,18);
+    cull(0x80000000,30,16);
+    Memory::Write32(table+100,0x8004EA14); // Shared handler, including GmkCameraControl.
+    cull(0x800518A0,30,16);
+    Memory::Write32(table+100,0x800D6EF8);
+    cull(0x800518A0,30,24);
+    InvokeIndirectCpu(DemoCamera,&cpu);
+    Check(cpu.gpr[3] == 44 && ultrawide.demo, "Demo camera body or signal");
+    cull(0x800518A0,30,16);
+    std::array<key::gx::ScreenVertex,1> point{{{1,0}}};
+    Check(ultrawide.Project(0x90,0,0,point) == 1 && point[0].x == 1, "Demo composition changed");
+    ultrawide.NextFrame();
+    cull(0x800518A0,30,21);
+    Memory::Write32(sp+52,0x800A790C);
+    cull(0x800518A0,30,16); // Unrelated caller with the same output slots.
+    cpu.lr = 0x80151FD4;
+    cpu.gpr[4] = sp+64;
+    cpu.gpr[6] = sp+56;
+    InvokeIndirectCpu(ViewExtents,&cpu);
+    Check(read(sp+64) == -10.5f && read(sp+56) == 21, "Local geometry limits");
+    ultrawide = {};
     Memory::Reset();
 }
 
@@ -266,6 +355,7 @@ int main() {
     try {
         TestPositionMatrix();
         TestUltrawide();
+        TestWideVisibility();
         TestEngineTrace();
         key::runtime::GxFifo fifo;
         uint16_t half = 0; uint32_t word = 0;

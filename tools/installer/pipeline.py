@@ -337,5 +337,5 @@ def self_test(*, status, log) -> None:
         output = root / "index.json"
         subprocess.run([root / TRANSLATOR, "emit-native-index", "--project", config, "--out", output],
                        cwd=root, creationflags=build.NO_WINDOW, check=True)
-        if len(json.loads(output.read_bytes())["effects"]) != 34:
+        if len(json.loads(output.read_bytes())["effects"]) != 36:
             raise ValueError("原生函数索引校验失败。")

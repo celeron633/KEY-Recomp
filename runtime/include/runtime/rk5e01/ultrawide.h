@@ -3,11 +3,19 @@
 #include "gx/d3d11_renderer.h"
 #include <algorithm>
 
+struct CpuContext;
+
 namespace key::runtime::rk5e01 {
 struct Ultrawide {
     float scale = 1;
     float shift{};
-    bool hud{}, positioned{};
+    bool hud{}, positioned{}, demo{};
+    float previousShift{};
+    bool Enabled() const { return scale < 1 && !demo; }
+    void NextFrame();
+    float CullShift() const;
+    void EnemyBounds(const CpuContext& cpu);
+    void CullBounds(const CpuContext& cpu);
     void ExpandBounds(uint32_t stack, uint32_t layer, bool drawing);
     float Project(unsigned primitive, unsigned textureWidth, unsigned textureHeight,
                   std::span<gx::ScreenVertex> vertices);

@@ -273,6 +273,12 @@ Pixels Triangle(HWND window, Adapter adapter, RenderQuality quality) {
     renderer.Clear({.4f,0,0,0});
     renderer.Present();
     Check(red == Pixels(37*29,102), "Resize, constant brightness or stale resolve");
+    renderer.SetNextFrameAspect(1.f);
+    renderer.Present();
+    Check(red.size() == 37*29 && !red[3] && red[4] == 102 && red[32] == 102 && !red[33],
+          "Centered frame or overlay width");
+    renderer.Present();
+    Check(red == Pixels(37*29,102), "Presentation aspect leaked to the next frame");
     Check(D3D11Renderer::ReadSnapshot(*xfb) == native, "XFB changed after clear");
     return native;
 }

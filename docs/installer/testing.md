@@ -34,7 +34,7 @@ python -B tools/installer/test_ui.py -v
 
 ## 单文件自测
 
-[生成脚本](../../tools/installer/freeze.py)从临时目录运行最终 EXE 的 `--self-test`。自测检查英语默认值和两种语言的窗口渲染，解开内置源码，核对游戏构建所用的 `assets/KEY.ico` 与安装器窗口图标文件逐字节一致，再检查函数映射并用合成输入调用随附翻译器。原生索引应有 34 项效果记录。自测不读取工作区的游戏数据。
+[生成脚本](../../tools/installer/freeze.py)从临时目录运行最终 EXE 的 `--self-test`。自测检查英语默认值和两种语言的窗口渲染，解开内置源码，核对游戏构建所用的 `assets/KEY.ico` 与安装器窗口图标文件逐字节一致，再检查函数映射并用合成输入调用随附翻译器。原生索引应有 36 项效果记录。自测不读取工作区的游戏数据。
 
 ## GitHub Actions 验收
 
