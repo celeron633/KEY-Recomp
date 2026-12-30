@@ -276,6 +276,18 @@ Pixels Triangle(HWND window, Adapter adapter, RenderQuality quality) {
     SetWindowPos(window, nullptr, 0, 0, 84, 36, SWP_NOZORDER | SWP_NOACTIVATE);
     renderer.Present();
     Check(red == Pixels(84*36,102), "21:9 presentation must fill the client area");
+    const auto tile = renderer.Upload(1,1,white);
+    renderer.SetFrameBorder(16.f/9,tile);
+    renderer.Present();
+    Check(red.size() == 84*36 && red[0] == 255 && red[9] == 255 && red[10] == 102 &&
+          red[73] == 102 && red[74] == 255 && red.back() == 255, "16:9 content or tile coverage");
+    renderer.Present();
+    Check(red == Pixels(84*36,102), "Border persisted into the next frame");
+    SetWindowPos(window, nullptr, 0, 0, 85, 36, SWP_NOZORDER | SWP_NOACTIVATE);
+    renderer.SetFrameBorder(16.f/9,tile);
+    renderer.Present();
+    Check(red.size() == 85*36 && red[9] == 255 && red[10] == 102 && red[73] == 102 &&
+          red[74] == 255 && red.back() == 255, "Border resize with odd margin");
     Check(D3D11Renderer::ReadSnapshot(*xfb) == native, "XFB changed after clear");
     return native;
 }

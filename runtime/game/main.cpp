@@ -383,6 +383,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
     if (limit && active.ultrawide) window.horizontalScale = rk5e01::HorizontalScale(21,9);
     FrameLog log;
     key::gx::D3D11Renderer renderer(640, 480, key::gx::Adapter::Hardware, active.quality, motion);
+    std::shared_ptr<key::gx::GpuTexture> starCloth;
     const auto initial = options.motionDebug ? DlssMode::Off : active.dlss;
     const auto feature = initial == DlssMode::Dlaa ? "DLAA" : "DLSS";
     const auto updateMotion = [&](bool enabled) {
@@ -427,6 +428,16 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
                 std::ranges::copy(pixels, dst);
             }
             ++frames;
+            if (window.hwnd && rk5e01::ultrawide.demo && window.horizontalScale < 1) {
+                if (!starCloth) {
+                    // BgBackImage's repeating CMPR texture, also available before stage loading.
+                    const auto tile = key::gx::TextureImage::Decode(0xE3FCFF);
+                    const auto archive = Read(root / "files/gimmick/bgTex.gfa", 1024*1024);
+                    const auto rgba = key::gx::audit::ReadGfaTexture(archive,"bgTex.brtex",tile);
+                    starCloth = renderer.Upload(tile.width,tile.height,rgba);
+                }
+                renderer.SetFrameBorder(16.f/9,starCloth);
+            }
             rk5e01::ultrawide.NextFrame();
             if (options.engineTrace || geometry) {
                 const auto& valid = trace->Frame(frames);

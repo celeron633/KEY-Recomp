@@ -117,6 +117,10 @@ struct D3D11Renderer::Impl {
     HWND window{};
     Overlay overlay;
     UINT backWidth{}, backHeight{};
+    float frameAspect{};
+    std::shared_ptr<GpuTexture> borderTile;
+    ComPtr<ID3D11ComputeShader> tileShader;
+    dx11::Surface border;
     UINT syncInterval = 1;
 };
 }

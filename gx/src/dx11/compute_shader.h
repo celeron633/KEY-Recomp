@@ -6,7 +6,17 @@ inline constexpr char computeShader[] = R"(
 Texture2D inputImage : register(t0);
 Texture2D previousImage : register(t1);
 SamplerState linearClamp : register(s0);
+SamplerState linearWrap : register(s1);
 RWTexture2D<unorm float4> outputImage : register(u0);
+[numthreads(8,8,1)]
+void TileBackground(uint3 id : SV_DispatchThreadID) {
+    uint w, h;
+    outputImage.GetDimensions(w, h);
+    if (id.x >= w || id.y >= h) return;
+    float2 uv = (float2(id.xy) + .5 - float2(w,h) * .5) * (2.0 / h);
+    outputImage[id.xy] = float4(inputImage.SampleLevel(linearWrap, uv, 0).rgb, 1);
+}
+
 [numthreads(8,8,1)]
 void CopyOpaque(uint3 id : SV_DispatchThreadID) {
     uint w, h;

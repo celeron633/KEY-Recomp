@@ -54,8 +54,9 @@ extern "C" void KeyGetScreenBounds(CpuContext* cpu) {
                             cpu->gpr[4] == stack + 20 && cpu->gpr[6] == stack + 12;
     func_800548AC(cpu);
     auto& view = key::runtime::rk5e01::ultrawide;
-    if (background && view.scale < 1) view.ExpandBounds(stack, layer, drawing);
-    if (caller == 0x80130E70 && view.Gameplay()) view.EnemyBounds(*cpu);
+    if (!view.Gameplay()) return;
+    if (background) view.ExpandBounds(stack, layer, drawing);
+    if (caller == 0x80130E70) view.EnemyBounds(*cpu);
 }
 PPC_NATIVE_OVERRIDE_VOID(800548AC, KeyGetScreenBounds, (CpuContext* cpu), (cpu));
 

@@ -196,21 +196,28 @@ void Model(Report& report, View mdl, const std::string& path) {
     });
 }
 
+template<class Visit>
+void Archive(View file, Visit visit) {
+    if (file.Word(0)!=0x47464143) throw std::runtime_error("Expected GFAC");
+    const size_t base=file.Little(20);
+    const auto index=file.Slice(file.Little(12),file.Little(16));
+    const auto data=Unpack(file.Slice(base,file.Little(24)));
+    for (unsigned i=0; i<index.Little(0); ++i) {
+        const size_t entry=4+size_t(i)*16;
+        const auto name=file.Name(index.Little(entry+4)&0x7FFFFFFF);
+        visit(name,View{data}.Slice(index.Little(entry+12)-base,index.Little(entry+8)));
+    }
+}
+
 void Resource(Report& report, View file, const std::string& path, unsigned depth) {
     if (depth>4) throw std::runtime_error("Excess archive nesting");
     switch (file.Word(0)) {
     case 0x47464143: { // GFAC
         ++report.totals["GFA"];
-        const size_t base=file.Little(20);
-        const auto index=file.Slice(file.Little(12),file.Little(16));
-        const auto data=Unpack(file.Slice(base,file.Little(24)));
-        for (unsigned i=0; i<index.Little(0); ++i) {
-            const size_t entry=4+size_t(i)*16;
-            const auto name=file.Name(index.Little(entry+4)&0x7FFFFFFF);
-            const auto item=View{data}.Slice(index.Little(entry+12)-base,index.Little(entry+8));
+        Archive(file,[&](const std::string& name, View item) {
             if (name.ends_with(".brres") || name.ends_with(".brtex") || name.ends_with(".arc"))
                 Resource(report,item,path+"/"+name,depth+1);
-        }
+        });
         break;
     }
     case 0x55AA382D: { // U8
@@ -255,6 +262,25 @@ void Resource(Report& report, View file, const std::string& path, unsigned depth
     default: throw std::runtime_error(std::format("Unknown resource {} ({:08X})",path,file.Word(0)));
     }
 }
+}
+
+std::vector<uint8_t> ReadGfaTexture(Bytes archive, std::string_view entry, const TextureImage& expected) {
+    std::vector<uint8_t> rgba;
+    Archive({archive},[&](const std::string& name, View file) {
+        if (name!=entry || file.Word(0)!=0x62726573) return;
+        Group(file,file.Half(12)+8,[&](size_t group) {
+            Group(file,group,[&](size_t pos) {
+                const auto tex=file.Slice(pos,file.Word(pos+4));
+                if (tex.Word(0)!=0x54455830) return;
+                if (!rgba.empty() || tex.Word(8)!=3 || tex.Half(28)!=expected.width ||
+                    tex.Half(30)!=expected.height || tex.Word(32)!=expected.format)
+                    throw std::runtime_error("Unexpected TEX0 in "+name);
+                rgba=expected.Rgba(tex.Slice(tex.Word(16),expected.bytes).data);
+            });
+        });
+    });
+    if (rgba.empty()) throw std::runtime_error("Missing texture in "+std::string(entry));
+    return rgba;
 }
 
 void ScanResource(Report& report, Bytes bytes, const std::string& path) {

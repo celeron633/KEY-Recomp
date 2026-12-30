@@ -113,8 +113,7 @@ void Ultrawide::ExpandBounds(uint32_t stack, uint32_t layer, bool drawing) {
     if (!(width > 0) || !std::isfinite(width) || !std::isfinite(left)) return;
     const float wide = width/scale, extra = (wide-width)*.5f;
     float offset = 0;
-    // A scripted camera owns the center of the shot, even at map edges.
-    if (layer && !demo) {
+    if (layer) {
         const float origin = ReadFloat(layer + (drawing ? 260 : 16));
         const float density = ReadFloat(layer + (drawing ? 280 : 56));
         const auto file = Memory::Read32(layer + (drawing ? 276 : 8));
@@ -138,30 +137,12 @@ void Ultrawide::ExpandBounds(uint32_t stack, uint32_t layer, bool drawing) {
 float Ultrawide::Project(unsigned primitive, unsigned textureWidth, unsigned textureHeight,
                          std::span<gx::ScreenVertex> vertices) {
     if (scale == 1) return 1;
-    // The storybook draws the curtain without an EFB composite or demo
-    // camera. Identify the panels first, then their scalloped top trim.
-    if (primitive == 0x98) {
-        const auto count = vertices.size();
-        if ((textureWidth == 69 && textureHeight == 46 && count == 4) ||
-            (textureWidth == 46 && textureHeight == 572 && (count == 6 || count == 50))) {
-            curtain = true;
-            // The flat storybook has no scenery beyond its 16:9 page. Its
-            // open curtains reach |x| ~= .84. Bring that edge just inside
-            // the page, keeping the outer folds attached to the viewport.
-            constexpr float seam = .86f;
-            if (!hud && !demo && scale < seam) {
-                for (auto& v : vertices) {
-                    const float x = std::abs(v.x);
-                    if (x >= 1) continue;
-                    const float fold = std::min(x/seam, (1-x)/(1-seam));
-                    v.x -= std::copysign((seam-scale)*fold, v.x);
-                }
-            }
-            return 1;
-        }
-        if (curtain && textureWidth == textureHeight && (textureWidth == 69 || textureWidth == 138) &&
-            (count == 6 || count == 8)) return 1;
-    }
+    // The storybook and closed curtain can precede the scripted camera.
+    // Once identified, leave the rest of the frame in native coordinates.
+    if (vertices.size() == 4 &&
+        ((!positioned && primitive == 0xA0 && textureWidth == 854 && textureHeight == 480) ||
+         ((!positioned || hud) && primitive == 0x98 && textureWidth == 69 && textureHeight == 46))) demo = true;
+    if (demo) return 1;
     // Deep-Dive Deep distorts an already widened EFB copy with a grid of strips.
     if (primitive == 0x98 && textureWidth == 640 && textureHeight == 480) return 1;
     if (primitive == 0x80 && vertices.size() == 6) {
@@ -181,7 +162,7 @@ float Ultrawide::Project(unsigned primitive, unsigned textureWidth, unsigned tex
             return 1;
         }
     }
-    for (auto& v : vertices) v.x = (v.x - (hud || demo ? 0 : shift))*scale;
+    for (auto& v : vertices) v.x = (v.x - (hud ? 0 : shift))*scale;
     return hud ? scale : 1;
 }
 }

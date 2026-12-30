@@ -1,8 +1,8 @@
-add_library(gx_audit_core STATIC audit.cpp probe.cpp)
+add_library(gx_audit_core STATIC audit.cpp probe.cpp resources.cpp)
 target_include_directories(gx_audit_core PUBLIC include)
 target_link_libraries(gx_audit_core PUBLIC gx)
 
-add_library(gx_audit_scan STATIC dol.cpp resources.cpp)
+add_library(gx_audit_scan STATIC dol.cpp)
 target_link_libraries(gx_audit_scan PUBLIC gx_audit_core runtime)
 add_executable(gx_audit main.cpp)
 target_link_libraries(gx_audit PRIVATE gx_audit_scan)

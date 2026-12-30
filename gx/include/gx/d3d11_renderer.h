@@ -120,6 +120,9 @@ public:
     // must restore pipeline state and must not retain back-buffer references.
     using Overlay = std::function<void(ID3D11DeviceContext*, unsigned, unsigned)>;
     void SetOverlay(Overlay overlay);
+    // Center the next frame at the given aspect over a repeating square tile.
+    // Presentation only. The EFB and overlay keep their original dimensions.
+    void SetFrameBorder(float aspect, std::shared_ptr<GpuTexture> tile);
     void Present();
     std::vector<uint8_t> ReadRgba8();
     // Immutable full-target copy, independent of subsequent clears and draws.

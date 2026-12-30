@@ -117,8 +117,8 @@ void TestUltrawide() {
     Check(ultrawide.shift == -.1875f, "World shift at right boundary");
     ultrawide.NextFrame();
     InvokeIndirectCpu(DemoCamera,&cpu);
-    bounds(0x801664D8,9.5f,21);
-    bounds(0x80169B18,9.5f,21);
+    bounds(0x801664D8,12,16);
+    bounds(0x80169B18,12,16);
     Check(ultrawide.shift == 0, "Scripted camera recentered at map boundary");
     ultrawide = {};
     Check(ultrawide.Project(0x90,0,0,quad) == 1 && quad[0].x == -scale, "Disabled projection");
@@ -194,40 +194,23 @@ void TestWideVisibility() {
     Check(cpu.gpr[3] == 44 && ultrawide.demo, "Demo camera body or signal");
     cull(0x800518A0,30,16);
     std::array<key::gx::ScreenVertex,1> point{{{1,0}}};
-    const float scale = ultrawide.scale;
-    ultrawide.shift = .125f;
-    Check(ultrawide.Project(0x90,0,0,point) == 1 && point[0].x == scale, "Demo scene width or center");
-    std::array<key::gx::ScreenVertex,6> composite{};
-    composite[0].x = composite[0].y = -1;
-    composite[2].x = composite[2].y = 1;
-    Check(ultrawide.Project(0x80,320,240,composite) == 1 && composite[0].x == -1,
-          "Demo composite applied projection twice");
-    const auto strip = [&](unsigned w, unsigned h, unsigned count, float clip, float expected) {
-        std::vector<key::gx::ScreenVertex> vertices(count);
-        vertices.front().x = -1;
-        vertices.back().x = vertices.back().y = 1;
-        Check(ultrawide.Project(0x98,w,h,vertices) == clip && vertices.front().x == -expected &&
-              vertices.back().x == expected && vertices.back().y == 1, "Curtain or dialogue projection");
-    };
-    strip(69,46,4,1,1);
-    strip(46,572,6,1,1);
-    strip(46,572,50,1,1);
-    strip(69,69,8,1,1);
-    strip(138,138,6,1,1);
-    strip(128,256,6,scale,scale);
-    strip(69,69,4,scale,scale);
+    Check(ultrawide.Project(0x90,0,0,point) == 1 && point[0].x == 1, "Demo changed native projection");
+    std::array<key::gx::ScreenVertex,4> page{{{-1,1},{1,1},{1,-1},{-1,-1}}};
     ultrawide.NextFrame();
-    strip(69,69,8,1,scale); // Same texture dimensions outside the HUD.
-    strip(69,46,4,1,1);    // Storybook has no scene composite.
-    std::array<key::gx::ScreenVertex,6> folds{{{-1,0},{-.84f,0},{0,0},{.84f,0},{.93f,0},{1,0}}};
-    Check(ultrawide.Project(0x98,46,572,folds) == 1 && folds[0].x == -1 && folds[5].x == 1 &&
-          folds[1].x == -folds[3].x && folds[2].x == 0 && folds[3].x < scale &&
-          folds[3].x > .7f && folds[4].x > scale, "Curtains must overlap both edges of the storybook");
-    strip(46,572,50,1,1);
-    strip(138,138,8,1,1);
-    strip(128,256,6,1,scale);
+    Check(ultrawide.Project(0xA0,854,480,page) == 1 && page[0].x == -1 && ultrawide.demo,
+          "Storybook should preserve the entire original frame");
+    Check(ultrawide.Project(0x98,128,256,point) == 1 && point[0].x == 1, "Dialogue projection changed");
     ultrawide.NextFrame();
-    strip(138,138,8,1,scale);
+    Check(ultrawide.Project(0x98,69,46,page) == 1 && page[0].x == -1 && ultrawide.demo,
+          "Closed curtain before the demo camera");
+    ultrawide.NextFrame();
+    ultrawide.positioned = true;
+    Check(ultrawide.Project(0x98,69,46,page) == 1 && page[0].x == -ultrawide.scale && !ultrawide.demo,
+          "Border leaked into gameplay");
+    ultrawide.hud = true;
+    Check(ultrawide.Project(0x98,69,46,page) == 1 && ultrawide.demo,
+          "Closed curtain must hide the next scene during loading");
+    ultrawide.NextFrame();
     cull(0x800518A0,30,21);
     Memory::Write32(sp+52,0x800A790C);
     cull(0x800518A0,30,16); // Unrelated caller with the same output slots.

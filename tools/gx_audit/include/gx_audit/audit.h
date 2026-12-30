@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "gx/command_processor.h"
+#include "gx/texture.h"
 #include <filesystem>
 #include <map>
 #include <string>
+#include <string_view>
 
 namespace key::gx::audit {
+// Decode the requested single-texture BRRES entry using the GX texture decoder.
+std::vector<uint8_t> ReadGfaTexture(std::span<const uint8_t> archive, std::string_view entry,
+                                    const TextureImage& expected);
 enum class Status { Missing, Partial, Dynamic, Untested, Tested };
 enum class Source { Dol, Resource, Fifo };
 

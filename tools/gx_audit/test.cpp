@@ -83,6 +83,29 @@ void Archives() {
     Reject([&] { ScanResource(report,file,"cycle.gfa"); });
     file.pop_back();
     Reject([&] { ScanResource(report,file,"short.gfa"); });
+
+    // Literal GFCP block with one BRRES texture (8x8 I4).
+    Data image(224);
+    Put(image,0,0x62726573); Put(image,12,0x00100002);
+    for (unsigned pos : {24,64}) {
+        Put(image,pos,40); Put(image,pos+4,1);
+        Put(image,pos+36,(pos==24 ? 64 : 128)-pos);
+    }
+    Put(image,128,0x54455830); Put(image,132,96); Put(image,136,3); Put(image,144,64);
+    Put(image,156,0x00080008);
+    image[192]=0xF0;
+    file.resize(148);
+    Put(file,56,image.size(),true); Put(file,140,image.size(),true);
+    std::copy_n("x.brtex",8,file.begin()+64);
+    file.insert(file.end(),{255,128,254,0,uint8_t(image.size())});
+    file.insert(file.end(),image.begin(),image.end());
+    Put(file,24,file.size()-128,true); Put(file,144,file.size()-148,true);
+    const auto tex=key::gx::TextureImage::Decode(7|(7<<10));
+    const auto rgba=ReadGfaTexture(file,"x.brtex",tex);
+    Check(rgba.size()==256 && rgba[0]==255 && rgba[4]==0,"BRRES tile decode");
+    Reject([&] { ReadGfaTexture(file,"other.brtex",tex); });
+    file.pop_back();
+    Reject([&] { ReadGfaTexture(file,"x.brtex",tex); });
 }
 
 void Model() {
