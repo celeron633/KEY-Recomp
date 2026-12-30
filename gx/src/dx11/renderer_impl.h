@@ -117,7 +117,6 @@ struct D3D11Renderer::Impl {
     HWND window{};
     Overlay overlay;
     UINT backWidth{}, backHeight{};
-    float nextAspect{};
     UINT syncInterval = 1;
 };
 }

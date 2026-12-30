@@ -427,9 +427,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
                 std::ranges::copy(pixels, dst);
             }
             ++frames;
-            auto& view = rk5e01::ultrawide;
-            if (view.demo && view.scale < 1 && window.hwnd) renderer.SetNextFrameAspect(16.f/9);
-            view.NextFrame();
+            rk5e01::ultrawide.NextFrame();
             if (options.engineTrace || geometry) {
                 const auto& valid = trace->Frame(frames);
                 if (geometry) renderer.SetMotionGroups(valid);

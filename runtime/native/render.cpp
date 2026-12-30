@@ -54,9 +54,8 @@ extern "C" void KeyGetScreenBounds(CpuContext* cpu) {
                             cpu->gpr[4] == stack + 20 && cpu->gpr[6] == stack + 12;
     func_800548AC(cpu);
     auto& view = key::runtime::rk5e01::ultrawide;
-    if (!view.Enabled()) return;
-    if (background) view.ExpandBounds(stack, layer, drawing);
-    if (caller == 0x80130E70) view.EnemyBounds(*cpu);
+    if (background && view.scale < 1) view.ExpandBounds(stack, layer, drawing);
+    if (caller == 0x80130E70 && view.Gameplay()) view.EnemyBounds(*cpu);
 }
 PPC_NATIVE_OVERRIDE_VOID(800548AC, KeyGetScreenBounds, (CpuContext* cpu), (cpu));
 
@@ -64,7 +63,7 @@ extern "C" void func_80054880(CpuContext*);
 extern "C" void KeyViewExtents(CpuContext* cpu) {
     func_80054880(cpu);
     auto& view = key::runtime::rk5e01::ultrawide;
-    if (view.Enabled()) view.CullBounds(*cpu);
+    if (view.Gameplay()) view.CullBounds(*cpu);
 }
 PPC_NATIVE_OVERRIDE_VOID(80054880, KeyViewExtents, (CpuContext* cpu), (cpu));
 
