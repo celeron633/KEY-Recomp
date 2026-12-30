@@ -155,6 +155,47 @@ void TestUltrawide() {
     Memory::Reset();
 }
 
+void TestScreenCopyProjection() {
+    using namespace key::runtime::rk5e01;
+    // One EFB sample per vertex, plus two independent local texture layers.
+    std::array<key::gx::ScreenVertex,4> mesh{{{-1.2f,1},{1.2f,1},{-.5f,-1},{.5f,-1}}};
+    for (auto& v : mesh) {
+        v.stq[0] = {(v.x+1)*.5f,(1-v.y)*.5f,1};
+        v.stq[1] = {.125f,.75f,1};
+        v.stq[2] = {.625f,.25f,1};
+    }
+    // An animated sample offset should survive projection, including Q.
+    mesh[3].stq[0] = {1.75f,2,2};
+    mesh[2].stq[0][2] = 0; // Direct UV fallback.
+    for (float shift : {-.125f,0.f,.125f}) {
+        Ultrawide view{16.f/21,shift};
+        auto cutout = mesh;
+        Check(view.Project(0x98,640,480,cutout) == 1, "World cutout must not use the HUD clip");
+        for (size_t i=0; i<mesh.size(); ++i) {
+            const auto& v = cutout[i];
+            const float offset = i == 3 ? .125f*view.scale : 0;
+            const auto& uv = v.stq[0];
+            const float u = uv[2] == 0 ? uv[0] : uv[0]/uv[2];
+            Check(v.x == (mesh[i].x-shift)*view.scale && v.y == mesh[i].y &&
+                  std::abs(u - ((v.x+1)*.5f+offset)) < .00001f &&
+                  uv[1] == mesh[i].stq[0][1] && uv[2] == mesh[i].stq[0][2] &&
+                  v.stq[1] == mesh[i].stq[1] && v.stq[2] == mesh[i].stq[2], "EFB sample drift or mask distortion");
+        }
+    }
+    Ultrawide view{16.f/21};
+    auto grid = mesh;
+    for (auto& v : grid) v.stq[1] = v.stq[2] = {};
+    view.Project(0x98,640,480,grid);
+    Check(grid[0].x == mesh[0].x && grid[0].stq[0] == mesh[0].stq[0], "Water grid projected twice");
+    view.demo = true;
+    auto original = mesh;
+    view.Project(0x98,640,480,original);
+    Check(original[0].x == mesh[0].x && original[0].stq == mesh[0].stq, "Demo cutout changed");
+    view = {};
+    view.Project(0x98,640,480,original);
+    Check(original[0].x == mesh[0].x && original[0].stq == mesh[0].stq, "Native cutout changed");
+}
+
 void TestWideVisibility() {
     using namespace key::runtime::rk5e01;
     Memory::Init(key::runtime::RamConfig(2*MemoryInline::kPageSize,256));
@@ -459,6 +500,7 @@ int main() {
     try {
         TestPositionMatrix();
         TestUltrawide();
+        TestScreenCopyProjection();
         TestWideVisibility();
         TestWoolBounds();
         TestEngineTrace();

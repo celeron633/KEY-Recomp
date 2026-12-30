@@ -156,8 +156,19 @@ float Ultrawide::Project(unsigned primitive, unsigned textureWidth, unsigned tex
         ((!positioned && primitive == 0xA0 && textureWidth == 854 && textureHeight == 480) ||
          ((!positioned || hud) && primitive == 0x98 && textureWidth == 69 && textureHeight == 46))) demo = true;
     if (NativeFrame()) return 1;
-    // Deep-Dive Deep distorts an already widened EFB copy with a grid of strips.
-    if (primitive == 0x98 && textureWidth == 640 && textureHeight == 480) return 1;
+    const float offset = hud ? 0 : shift;
+    if (primitive == 0x98 && textureWidth == 640 && textureHeight == 480) {
+        // The underwater grid samples only the widened EFB. Tree cutouts
+        // also have local fabric and mask coordinates in stages 1 and 2.
+        if (vertices.empty() || vertices.front().stq[1][2] == 0 || vertices.front().stq[2][2] == 0) return 1;
+        // Project the screen sample along with the mesh. Preserve its UV
+        // offset during animation and leave the two local textures alone.
+        for (auto& v : vertices) {
+            auto& sample = v.stq[0];
+            const float q = sample[2] == 0 ? 1 : sample[2]; // As in the GX pixel shader.
+            sample[0] = (sample[0] - .5f*q*(1 + offset))*scale + .5f*q;
+        }
+    }
     if (primitive == 0x80 && vertices.size() == 6) {
         const auto& a = vertices[0];
         const auto& b = vertices[2];
@@ -175,7 +186,7 @@ float Ultrawide::Project(unsigned primitive, unsigned textureWidth, unsigned tex
             return 1;
         }
     }
-    for (auto& v : vertices) v.x = (v.x - (hud ? 0 : shift))*scale;
+    for (auto& v : vertices) v.x = (v.x - offset)*scale;
     return hud ? scale : 1;
 }
 }
