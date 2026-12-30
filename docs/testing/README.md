@@ -173,6 +173,8 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 
 ## 标题与跳过开场动画
 
+检查[超宽屏](../usage/settings.md#超宽屏)时，在下方启动命令加 `--ultrawide`。腕带、横握、白场和 1P／2P 菜单都应按 16∶9 居中，星星布料连续显示。实测 1260 × 540 隐藏窗口，前 750 次 XFB 抽取 35 张后缓冲截图，左右各 150 像素与标题菜单逐字节一致。另用 `--stage 1` 直接进入花园，第 900 次 XFB 已恢复全宽。`runtime.fifo` 用合成数据检查启动标记跨帧保持及两条退出路径。
+
 从仓库根目录运行 `.\build\rk5\key_recomp.exe --test-profile`。此参数将测试 NAND 与 SRAM 隔离在 `local/test-profile/RK5E01/`。再次运行会读回同一份测试存档。按键见[默认按键](../usage/controls.md#默认按键)。
 
 1. 经过腕带和横握说明。首次进入时确认创建存档，等游戏写入完成。实测生成 `FLF.bin`、30 份 `GF_*.jpg` 和 `banner.bin`。首次查询文件时 `-106` 表示文件不存在，重复创建目录时 `-105` 表示目录已存在。检查随后的文件创建和重命名结果。

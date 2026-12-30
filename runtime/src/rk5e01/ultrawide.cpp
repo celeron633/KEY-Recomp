@@ -31,7 +31,9 @@ void Ultrawide::NextFrame() {
     // Object updates usually run before the first background draw. Carry
     // only the last map offset, never the HUD or demo state.
     const float offset = Gameplay() && positioned ? shift : 0;
-    *this = {scale};
+    // Keep the border through the white fade until the title actually draws.
+    // A direct stage launch skips the title and supplies a BGST grid instead.
+    *this = {.scale = scale, .boot = boot && !demo && !positioned};
     previousShift = offset;
 }
 
@@ -136,13 +138,13 @@ void Ultrawide::ExpandBounds(uint32_t stack, uint32_t layer, bool drawing) {
 
 float Ultrawide::Project(unsigned primitive, unsigned textureWidth, unsigned textureHeight,
                          std::span<gx::ScreenVertex> vertices) {
-    if (scale == 1) return 1;
+    if (scale == 1 && !boot) return 1;
     // The storybook and closed curtain can precede the scripted camera.
     // Once identified, leave the rest of the frame in native coordinates.
     if (vertices.size() == 4 &&
         ((!positioned && primitive == 0xA0 && textureWidth == 854 && textureHeight == 480) ||
          ((!positioned || hud) && primitive == 0x98 && textureWidth == 69 && textureHeight == 46))) demo = true;
-    if (demo) return 1;
+    if (NativeFrame()) return 1;
     // Deep-Dive Deep distorts an already widened EFB copy with a grid of strips.
     if (primitive == 0x98 && textureWidth == 640 && textureHeight == 480) return 1;
     if (primitive == 0x80 && vertices.size() == 6) {

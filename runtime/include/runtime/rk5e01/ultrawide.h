@@ -9,8 +9,9 @@ namespace key::runtime::rk5e01 {
 struct Ultrawide {
     float scale = 1;
     float shift{};
-    bool hud{}, positioned{}, demo{};
+    bool hud{}, positioned{}, demo{}, boot{};
     float previousShift{};
+    bool NativeFrame() const { return demo || (boot && !positioned); }
     bool Gameplay() const { return scale < 1 && !demo; }
     void NextFrame();
     float CullShift() const;

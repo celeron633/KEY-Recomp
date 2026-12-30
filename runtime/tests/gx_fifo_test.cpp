@@ -69,6 +69,19 @@ void TestUltrawide() {
           HorizontalScale(3840,1600) == 20.f/27 && HorizontalScale(5120,1440) == 20.f/27, "Ultrawide limit");
     const float scale = HorizontalScale(1260,540);
     Check(scale == 16.f/21, "21:9 field of view");
+    Ultrawide startup{.scale = scale, .boot = true};
+    std::array<key::gx::ScreenVertex,4> prompt{{{-1,1},{1,1},{1,-1},{-1,-1}}};
+    for (int i=0; i<2; ++i) {
+        Check(startup.Project(0x98,64,64,prompt) == 1 && prompt[0].x == -1 && startup.NativeFrame(),
+              "Wii Remote prompts must keep native positions");
+        startup.NextFrame();
+    }
+    startup.NextFrame(); // White fade before the first title draw.
+    Check(startup.NativeFrame(), "Lost border during boot transition");
+    startup.Project(0xA0,854,480,prompt);
+    Check(startup.demo && startup.NativeFrame(), "Title did not take over the border");
+    startup.NextFrame();
+    Check(!startup.NativeFrame(), "Boot border persisted after the title");
     Memory::Init(key::runtime::RamConfig(2*MemoryInline::kPageSize,256));
     CpuContext cpu{};
     const uint32_t stack = 0x80000100;
@@ -82,9 +95,12 @@ void TestUltrawide() {
               Memory::Read32(stack+12) == std::bit_cast<uint32_t>(width), "Background camera bounds");
     };
     bounds(0x801664D8,12,16);
-    ultrawide.scale = scale;
+    ultrawide = {.scale = scale, .boot = true};
     bounds(0x801664D8,9.5f,21);
     bounds(0x80169B18,9.5f,21);
+    Check(!ultrawide.NativeFrame(), "Direct stage launch kept the boot border");
+    ultrawide.NextFrame();
+    Check(!ultrawide.NativeFrame(), "Boot border returned after the first stage frame");
     bounds(0x80169B18,12,16,4);
     bounds(0x80000000,12,16);
     ultrawide = {scale};

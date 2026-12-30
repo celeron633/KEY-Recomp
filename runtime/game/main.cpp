@@ -407,7 +407,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
         if (!options.mute) audio.Open();
         audio.Volume(active.volume);
     }
-    rk5e01::ultrawide = {window.horizontalScale};
+    rk5e01::ultrawide = {.scale = window.horizontalScale, .boot = true};
     if (options.frameLog) log.Open(options.gxProfile);
     if (options.gxProfile) renderer.SetProfile(&log.draw);
     unsigned frames = 0, textureCopies = 0;
@@ -428,7 +428,7 @@ void Run(CpuContext& cpu, const Options& options, Diagnostics& diagnostics) {
                 std::ranges::copy(pixels, dst);
             }
             ++frames;
-            if (window.hwnd && rk5e01::ultrawide.demo && window.horizontalScale < 1) {
+            if (window.hwnd && rk5e01::ultrawide.NativeFrame() && window.horizontalScale < 1) {
                 if (!starCloth) {
                     // BgBackImage's repeating CMPR texture, also available before stage loading.
                     const auto tile = key::gx::TextureImage::Decode(0xE3FCFF);
