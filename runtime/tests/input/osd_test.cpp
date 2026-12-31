@@ -12,6 +12,24 @@ void Check(bool valid, const char* message) {
     if (!valid) throw std::runtime_error(message);
 }
 
+void PhysicalOutput(HWND window) {
+    using namespace key::gx;
+    Check(AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(window),
+                                       DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2),
+          "Game window lacks per-monitor DPI awareness");
+    D3D11Renderer renderer(640, 480, Adapter::Warp, {5, 1, false});
+    renderer.AttachWindow(window, false);
+    renderer.Clear({0, 0, 0, 1});
+    for (const auto width : {3840, 960}) {
+        const auto height = width * 9 / 16;
+        Check(SetWindowPos(window, nullptr, 0, 0, width, height, SWP_NOACTIVATE | SWP_NOZORDER), "Resize window");
+        renderer.Present();
+        const auto info = renderer.Presentation();
+        Check(info.inputWidth == 3200 && info.inputHeight == 2400, "5x EFB changed with window size");
+        Check(info.outputWidth == width && info.outputHeight == height, "Output differs from physical client size");
+    }
+}
+
 void Config(const fs::path& file) {
     Check(LoadSettings(file) == Settings{.chinese = false} && !fs::exists(file), "Missing file defaults to English");
     std::ofstream(file) << R"({"version":1,"fullscreen":true})";
@@ -281,6 +299,7 @@ int main() {
     int result = 0;
     try {
         Check(window, "OSD fixture");
+        PhysicalOutput(window);
         Config(file);
         Reconstruction(file,window);
         Menu(file, window);

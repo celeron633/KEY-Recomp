@@ -5,8 +5,27 @@
 
 namespace key::runtime {
 namespace {
+void ResizeClient(HWND window, int width, int height, UINT dpi) {
+    RECT rect{0, 0, width, height};
+    AdjustWindowRectExForDpi(&rect, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+    SetWindowPos(window, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
+                 SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
+}
+
 LRESULT CALLBACK WindowProc(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
     auto* self = reinterpret_cast<Window*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (msg == WM_DPICHANGED) {
+        RECT rect = *reinterpret_cast<const RECT*>(lp);
+        // A borderless window must still cover exactly one monitor after a DPI change.
+        if (GetWindowLongPtrW(window, GWL_STYLE) & WS_POPUP) {
+            MONITORINFO info{sizeof(info)};
+            if (GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &info))
+                rect = info.rcMonitor;
+        }
+        SetWindowPos(window, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
     if (self && self->menu->Message(window, msg, wp, lp)) return 0;
     if (msg == WM_CLOSE || (msg == WM_KEYDOWN && wp == VK_ESCAPE && self && self->escapeExits)) {
         PostQuitMessage(0);
@@ -52,11 +71,12 @@ void Window::Open(GamepadInput& pad, Settings& active, const Settings& disk, con
     wc.lpszClassName = L"KEY-Recomp";
     if (!RegisterClassW(&wc)) throw std::runtime_error("Cannot register game window");
     wideWindow = active.ultrawide;
-    RECT rect{0, 0, wideWindow ? 1260 : 960, 540};
-    AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
     hwnd = CreateWindowW(wc.lpszClassName, L"KEY-Recomp | RK5E01", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                         rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, wc.hInstance, nullptr);
+                         CW_USEDEFAULT, CW_USEDEFAULT, nullptr, nullptr, wc.hInstance, nullptr);
     if (!hwnd) throw std::runtime_error("Cannot open game window");
+    const auto dpi = GetDpiForWindow(hwnd);
+    ResizeClient(hwnd, MulDiv(wideWindow ? 1260 : 960, dpi, USER_DEFAULT_SCREEN_DPI),
+                 MulDiv(540, dpi, USER_DEFAULT_SCREEN_DPI), dpi);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
     volume = active.volume;
     escapeExits = std::ranges::find(active.controls.keys, VK_ESCAPE) == active.controls.keys.end();
@@ -69,10 +89,7 @@ void Window::UpdateAspect(bool ultrawide) {
     RECT client{};
     if (!GetClientRect(hwnd, &client) || !client.right || !client.bottom) return;
     if (!fullscreen && !IsZoomed(hwnd) && wideWindow != ultrawide) {
-        RECT rect{0, 0, MulDiv(client.bottom, ultrawide ? 21 : 16, 9), client.bottom};
-        AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
-        SetWindowPos(hwnd, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
-                     SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
+        ResizeClient(hwnd, MulDiv(client.bottom, ultrawide ? 21 : 16, 9), client.bottom, GetDpiForWindow(hwnd));
         wideWindow = ultrawide;
         GetClientRect(hwnd, &client);
     }

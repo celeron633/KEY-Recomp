@@ -17,7 +17,7 @@ OUTPUT = ROOT / "build/installer"
 NAME = "KEY-Recomp-Setup"
 SOURCES = ["CMakeLists.txt", "CMakePresets.json", "LICENSE", pipeline.ICON, "gx", "runtime", "prebuilt",
            "third_party/fsr1", "third_party/wiicompiled", "tools/gx_audit"]
-EXTENSIONS = {".cpp", ".h", ".cmake", ".inc", ".in", ".rc", ".ico", ".md", ".cs", ".csproj", ".txt"}
+EXTENSIONS = {".cpp", ".h", ".cmake", ".inc", ".in", ".rc", ".manifest", ".ico", ".md", ".cs", ".csproj", ".txt"}
 
 
 def bundle_sources(path: Path, cli: Path, packages: Path) -> None:

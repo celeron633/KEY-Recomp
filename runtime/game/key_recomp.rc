@@ -1,1 +1,4 @@
+#include <winres.h>
+
 1 ICON "KEY.ico"
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "key_recomp.manifest"

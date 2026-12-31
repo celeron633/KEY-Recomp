@@ -17,15 +17,11 @@ target_link_libraries(rk5_translated PRIVATE runtime)
 target_precompile_headers(rk5_translated PRIVATE <guest_abi/guest_abi_pch.h>)
 target_compile_options(rk5_translated PRIVATE -g0 -Wno-parentheses-equality)
 
-enable_language(RC)
-set_source_files_properties(key_recomp.rc PROPERTIES
-    INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/assets"
-    OBJECT_DEPENDS "${PROJECT_SOURCE_DIR}/assets/KEY.ico")
-add_executable(key_recomp main.cpp window.cpp audio_output.cpp key_recomp.rc
+add_executable(key_recomp main.cpp window.cpp audio_output.cpp
     ../native/render.cpp ../native/main.cpp ../native/scene.cpp ../native/pos_matrix.cpp ../native/services/ios.cpp
     ../native/devices/wpad.cpp
     ../native/threading/scheduler.cpp ../native/devices/dsp.cpp ../src/threading/continuations.cpp)
 target_include_directories(key_recomp PRIVATE ../native)
 target_compile_definitions(key_recomp PRIVATE _WIN32_WINNT=0x0A00)
-target_link_libraries(key_recomp PRIVATE runtime osd rk5_translated gx_audit_core bcrypt xaudio2_9 ole32)
+target_link_libraries(key_recomp PRIVATE key_window_resources runtime osd rk5_translated gx_audit_core bcrypt xaudio2_9 ole32)
 target_link_options(key_recomp PRIVATE -Wl,--stack,16777216)
