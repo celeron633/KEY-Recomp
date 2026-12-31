@@ -81,6 +81,53 @@ void Config(const fs::path& file) {
     SaveSettings(file, {});
 }
 
+void FullscreenShortcut(const fs::path& file, HWND window) {
+    Settings active;
+    active.ultrawide = true; // Session override.
+    GamepadInput input;
+    Overlay menu(input, active, {}, file, false);
+    constexpr LPARAM alt = 1u << 29, repeat = 1u << 30;
+    const auto key = [&](unsigned vk) {
+        menu.Message(window, WM_KEYDOWN, vk, 0);
+        menu.Message(window, WM_KEYUP, vk, 0);
+        menu.Tick();
+    };
+    const auto toggle = [&] {
+        Check(menu.Message(window, WM_SYSKEYDOWN, VK_RETURN, alt), "Alt+Enter not consumed");
+        Check(menu.Message(window, WM_SYSCHAR, VK_RETURN, alt), "Alt+Enter system character leaked");
+        Check(menu.Message(window, WM_SYSKEYDOWN, VK_RETURN, alt | repeat), "Alt+Enter repeat leaked");
+        Check(menu.Message(window, WM_KEYDOWN, VK_RETURN, repeat), "Enter leaked after releasing Alt");
+        Check(menu.Message(window, WM_KEYUP, VK_RETURN, 0), "Shortcut key-up leaked");
+        menu.Tick();
+    };
+    Check(!menu.Message(window, WM_KEYDOWN, VK_RETURN, 0), "Game Enter consumed");
+    menu.Message(window, WM_KEYUP, VK_RETURN, 0);
+    toggle();
+    Check(active.fullscreen && LoadSettings(file) == Settings{.fullscreen = true}, "Fullscreen shortcut save");
+    key(VK_F10);
+    key(VK_LEFT);
+    toggle();
+    Check(menu.Visible() && !active.fullscreen && menu.Volume() == 99 && LoadSettings(file) == Settings{},
+          "Shortcut applied other edits or closed the menu");
+    key('S');
+    Check(active.volume == 99 && !active.fullscreen && !LoadSettings(file).fullscreen, "Stale fullscreen draft");
+    key('E');
+    key(VK_RETURN);
+    key('S');
+    Check(active.fullscreen && LoadSettings(file).fullscreen, "Menu did not restore fullscreen");
+    toggle();
+    key('D');
+    Check(!active.fullscreen && !LoadSettings(file).fullscreen, "Discard undid shortcut");
+    menu.Message(window, WM_KILLFOCUS, 0, 0);
+    toggle();
+    Check(!active.fullscreen, "Unfocused shortcut");
+    menu.Message(window, WM_SETFOCUS, 0, 0);
+    SaveSettings(file, Settings{.volume = 13});
+    toggle();
+    Check(active.fullscreen && LoadSettings(file) == Settings{.volume = 13}, "Shortcut overwrote external edits");
+    SaveSettings(file, {});
+}
+
 void Reconstruction(const fs::path& file, HWND window) {
     using namespace key::gx;
     Settings saved{.fsr1=true,.quality={2,1,true}};
@@ -301,6 +348,7 @@ int main() {
         Check(window, "OSD fixture");
         PhysicalOutput(window);
         Config(file);
+        FullscreenShortcut(file, window);
         Reconstruction(file,window);
         Menu(file, window);
         PadMenu(file);

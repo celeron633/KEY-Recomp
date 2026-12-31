@@ -91,26 +91,40 @@ void Overlay::Discard() {
     releasing = true;
 }
 
+bool Overlay::Persist(const Settings& data) {
+    try {
+        if (loadError || LoadSettings(file) != saved)
+            throw std::runtime_error("Invalid or externally modified OSD configuration");
+        SaveSettings(file, data);
+        saved = data;
+        return true;
+    } catch (const std::exception& error) {
+        std::cerr << "[key] " << error.what() << '\n';
+        status = Status::Error;
+        return false;
+    }
+}
+
+void Overlay::ToggleFullscreen() {
+    active.fullscreen = !active.fullscreen;
+    if (open) draft.fullscreen = active.fullscreen;
+    // Keep pending menu edits and command-line overrides out of this save.
+    auto data = saved;
+    data.fullscreen = active.fullscreen;
+    Persist(data);
+}
+
 void Overlay::Save(bool close) {
     if (calibration || capture != Capture::Idle) return;
     if (draft != active) {
-        try {
-            if (loadError || LoadSettings(file) != saved)
-                throw std::runtime_error("Invalid or externally modified OSD configuration");
-            auto data = draft;
-            data.motion = Merge(saved.motion, active.motion, draft.motion);
-            if (draft.dlss == active.dlss) data.dlss = saved.dlss;
-            if (draft.geometryMotion == active.geometryMotion) data.geometryMotion = saved.geometryMotion;
-            if (draft.ultrawide == active.ultrawide) data.ultrawide = saved.ultrawide;
-            SaveSettings(file, data);
-            saved = data;
-            active = draft;
-            ConfigureWpad(active.motion, active.controls.keys);
-        } catch (const std::exception& error) {
-            std::cerr << "[key] " << error.what() << '\n';
-            status = Status::Error;
-            return;
-        }
+        auto data = draft;
+        data.motion = Merge(saved.motion, active.motion, draft.motion);
+        if (draft.dlss == active.dlss) data.dlss = saved.dlss;
+        if (draft.geometryMotion == active.geometryMotion) data.geometryMotion = saved.geometryMotion;
+        if (draft.ultrawide == active.ultrawide) data.ultrawide = saved.ultrawide;
+        if (!Persist(data)) return;
+        active = draft;
+        ConfigureWpad(active.motion, active.controls.keys);
     }
     status = Status::Saved;
     if (close) Discard();
@@ -309,16 +323,28 @@ bool Overlay::Message(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
         if (!focused) {
             Suspend();
             held.reset();
+            altEnter = false;
             mouseDown = false;
             ImGui::GetIO().ClearInputMouse();
         }
         WpadFocus(focused && !open && !releasing);
         return false;
     }
+    constexpr LPARAM alt = 1u << 29;
+    if (msg == WM_SYSCHAR && wp == VK_RETURN && (lp & alt)) return true;
     if (down || msg == WM_KEYUP || msg == WM_SYSKEYUP) {
         if (wp >= held.size() || (wp == VK_F4 && msg == WM_SYSKEYDOWN)) return false;
         held.set(wp, down);
         const bool repeat = lp & (1u << 30);
+        // Consume the entire chord even if Alt is released before Enter.
+        if (wp == VK_RETURN) {
+            if (down && !repeat) altEnter = msg == WM_SYSKEYDOWN && (lp & alt);
+            if (altEnter) {
+                if (down && !repeat && focused) ToggleFullscreen();
+                if (!down) altEnter = false;
+                return true;
+            }
+        }
         if (open) {
             const bool arrow = wp >= VK_LEFT && wp <= VK_DOWN;
             if (down && focused && (!repeat || (arrow && capture == Capture::Idle))) Navigate(unsigned(wp));

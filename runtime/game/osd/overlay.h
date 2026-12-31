@@ -55,7 +55,7 @@ private:
     }
     Settings saved, draft;
     std::filesystem::path file;
-    bool loadError{}, open{}, focused = true, releasing{}, mouseDown{}, initialized{}, cjk{};
+    bool loadError{}, open{}, focused = true, releasing{}, mouseDown{}, altEnter{}, initialized{}, cjk{};
     std::bitset<256> held;
     uint64_t previous{}, blocked{};
     uint32_t device{};
@@ -79,6 +79,8 @@ private:
         return counts[tab];
     }
     void Open();
+    bool Persist(const Settings& data);
+    void ToggleFullscreen();
     void Save(bool close);
     void Discard();
     void Page(int index);

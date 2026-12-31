@@ -445,8 +445,8 @@ void Overlay::Help() {
         ImGui::Spacing();
         heading(T(GraphicsText[row].en,GraphicsText[row].zh));
         if (row == Fullscreen)
-            text(T("Use borderless fullscreen on this monitor. Save to switch immediately.",
-                   "在当前显示器上使用无边框全屏。保存后立即切换。"));
+            text(T("Save to apply borderless fullscreen, or press Alt+Enter to switch and save it now.",
+                   "保存后切换无边框全屏。按 Alt+Enter 可立即切换并只保存全屏设置。"));
         else if (row == Ultrawide)
             text(T("Save to widen the window to 21:9. In fullscreen, the view follows the monitor. Some stages may have gaps at the edges.",
                    "保存后窗口调整为 21:9，全屏时视野跟随显示器比例。部分关卡边缘可能缺少背景。"));
