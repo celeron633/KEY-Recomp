@@ -17,6 +17,7 @@ struct Label {
     const char* zh;
 };
 constexpr Label Tabs[]{{"Basic", "基本"}, {"Graphics", "图形"}, {"Controls", "按键"}, {"Motion", "体感"}};
+constexpr Label BasicText[]{{"Master volume", "主音量"}, {"OSD Language", "菜单语言"}, {"Show FPS", "显示帧率"}};
 constexpr Label GraphicsText[]{{"Fullscreen", "全屏"}, {"Internal resolution", "内部分辨率"},
                                {"Anti-aliasing", "抗锯齿"}, {"AMD FSR 1", "AMD FSR 1"},
                                {"NVIDIA DLSS", "NVIDIA DLSS"}, {"Geometry motion", "几何运动矢量"},
@@ -221,6 +222,7 @@ void Overlay::Layout() {
 }
 
 void Overlay::Rows() {
+    static_assert(std::size(BasicText) == BasicRows);
     static_assert(std::size(MotionText) == MotionRows);
     static_assert(std::size(GraphicsText) == GraphicsRows);
     const auto label = [&](Label l) { return T(l.en, l.zh); };
@@ -264,13 +266,13 @@ void Overlay::Rows() {
     const auto width = ImGui::GetContentRegionAvail().x;
     for (int i = 0; i < RowCount(); ++i) {
         const bool binding = tab == Bindings && i < Actions.size();
-        const bool volume = tab == Basic && !i;
+        const bool volume = tab == Basic && i == MasterVolume;
         const bool slider = volume || (tab == Bindings && !binding);
         const bool action = tab == Motion && i >= Calibrate;
         const bool locked = tab == Graphics && ((i == Fsr1 && NvidiaActive()) ||
             (i == Vectors && draft.dlss == gx::DlssMode::Off) ||
             ((i == Nvidia || i == Vectors) && presentation.status == gx::DlssStatus::MotionDebug));
-        const auto title = tab == Basic          ? (i ? T("OSD Language", "菜单语言") : T("Master volume", "主音量"))
+        const auto title = tab == Basic          ? label(BasicText[i])
                            : tab == Graphics     ? label(GraphicsText[i])
                            : tab == Motion       ? label(MotionText[i])
                            : binding             ? label(ActionsText[i])
@@ -299,6 +301,7 @@ void Overlay::Rows() {
             for (int j = 0; j < n; ++j) {
                 const ImVec2 at{pos.x + name + j * cell, pos.y + 6 * u};
                 std::string value = binding ? (j ? KeyName(draft.controls.keys[i]) : PadName(draft.controls.pad[i]))
+                                    : tab == Basic && i == ShowFps ? on(draft.showFps)
                                     : tab == Basic    ? (draft.chinese && cjk ? "简体中文" : "English")
                                     : tab == Graphics ? graphicsValue(i)
                                                       : motionValue(i);
@@ -477,12 +480,15 @@ void Overlay::Help() {
         return;
     }
     heading(T("SETTINGS", "设置说明"));
-    if (!row)
+    if (row == MasterVolume)
         text(T("Adjust master volume from 0 to 100%. Use left and right for 1% steps. Set to 0% to mute.",
                "左右键每次调整 1% 音量，也可拖动滑块。设为 0% 时静音。"));
-    else
+    else if (row == Language)
         text(T("Choose English or Simplified Chinese for this menu. Game text stays unchanged.",
                "选择英语或简体中文。此选项只影响菜单，游戏文本保持不变。"));
+    else
+        text(T("Show the output frame rate in the top right during gameplay.",
+               "在游戏画面右上角显示输出帧率。"));
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();

@@ -23,5 +23,6 @@ add_executable(key_recomp main.cpp window.cpp audio_output.cpp
     ../native/threading/scheduler.cpp ../native/devices/dsp.cpp ../src/threading/continuations.cpp)
 target_include_directories(key_recomp PRIVATE ../native)
 target_compile_definitions(key_recomp PRIVATE _WIN32_WINNT=0x0A00)
-target_link_libraries(key_recomp PRIVATE key_window_resources runtime osd rk5_translated gx_audit_core bcrypt xaudio2_9 ole32)
+target_link_libraries(key_recomp PRIVATE key_window_resources runtime osd hud imgui_dx11
+    rk5_translated gx_audit_core bcrypt xaudio2_9 ole32)
 target_link_options(key_recomp PRIVATE -Wl,--stack,16777216)

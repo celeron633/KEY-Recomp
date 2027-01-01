@@ -53,7 +53,7 @@
 
 ## 内部分辨率与抗锯齿
 
-[runtime.osd](#游戏内设置) 与游戏链接同一份窗口资源。测试检查隐藏窗口实际启用了 PerMonitorV2，并用 WARP 验证 5 倍输入保持 3200 × 2400，输出随客户区从 3840 × 2160 变为 960 × 540。
+[runtime.osd](#游戏内设置) 与游戏链接同一份窗口资源。测试检查隐藏窗口实际启用了 PerMonitorV2，并用 WARP 验证 5 倍输入保持 3200 × 2400，输出随客户区从 3840 × 2160 变为 960 × 540。每次成功向窗口提交画面时，呈现计数增加一次。未绑定窗口时提交命令不计数。
 
 本机在 2560 × 1440、100% 缩放下用隔离配置启动游戏，确认普通窗口、超宽窗口、无边框全屏的客户区分别为 960 × 540、1260 × 540、2560 × 1440。三次均启用 PerMonitorV2，启动日志均为 `DX11 EFB=3200x2400`。实际 250% 缩放和跨屏切换待验证。
 
@@ -156,8 +156,8 @@ Deep-Dive Deep（关卡 22），RTX 3060，DX11 硬件设备，2 倍内部分辨
 
 ```powershell
 cmake --preset windows -B build/input -DKEY_TEST_GAMEPAD=ON -DCMAKE_C_COMPILER=x86_64-w64-mingw32-clang
-cmake --build build/input --target runtime_gamepad_test runtime_osd_test -j6
-ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
+cmake --build build/input --target runtime_gamepad_test runtime_osd_test runtime_fps_test -j6
+ctest --test-dir build/input -R '^runtime\.(gamepad|osd|fps)$' --output-on-failure
 ```
 
 `runtime.gamepad` 注入左摇杆、右摇杆、扳机、肩键、面键、加速度计和陀螺仪样本，检查方向、量程及传感器数据，验证改绑、自动来源避让、阈值、校准匹配和预览设备切换，移除设备后应读到空状态。本机通过上述测试。使用隔离存档、静音、扳机倾斜和右摇杆指针启动窗口版，完成 224 次显示复制后正常退出。该检查只覆盖启动和退出。
@@ -171,6 +171,8 @@ ctest --test-dir build/input -R '^runtime\.(gamepad|osd)$' --output-on-failure
 本机用隔离配置向游戏窗口投递按键消息。5 倍内部分辨率下，先后用快捷键进入全屏、在图形页用快捷键退出全屏、用菜单保存开启全屏、关闭菜单后用快捷键退出全屏。客户区在 960 × 540 和 2560 × 1440 之间切换，四次均与配置文件一致，两次退出全屏均恢复原位置。
 
 没有配置文件或配置缺少 `language` 字段时，OSD 默认使用英语。已有 `en` 或 `zh-CN` 时应保留对应的语言偏好。
+
+[runtime.fps](../../runtime/tests/hud/fps_test.cpp) 独立于菜单，用合成时间和累计呈现数检查半秒采样、59.94 FPS 取整和 144 FPS 输出。隐藏窗口用 WARP 渲染黑底并读取后缓冲，首个采样完成前应无亮点，之后在 960 × 540 和 2560 × 1080 下亮点应只出现在右上角，游戏 EFB 应保持不变。`runtime.osd` 另检查[显示帧率](../usage/settings.md#显示帧率)在旧配置中默认关闭、开关保存和放弃更改。
 
 上方命令中的 [runtime.osd](../../runtime/tests/input/osd_test.cpp) 使用临时 JSON、隐藏窗口、WARP 和虚拟手柄。检查旧配置默认值、画质档位、NVIDIA 模式循环、几何运动开关、WARP 回退、命令行覆盖隔离、FSR 1 预览、保存与放弃更改、配置往返、非法值和外部修改保护、音量预览、语言切换、键盘冲突交换、失焦取消、鼠标放弃、手柄组合键和摇杆方向录入。菜单开关前后 EFB 读回应逐字节一致。
 

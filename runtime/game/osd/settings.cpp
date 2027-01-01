@@ -50,6 +50,7 @@ Json Encode(const Settings& settings) {
     Json data{{"version", 1},
               {"volume", settings.volume},
               {"language", settings.chinese ? "zh-CN" : "en"},
+              {"show_fps", settings.showFps},
               {"fullscreen", settings.fullscreen},
               {"ultrawide", settings.ultrawide},
               {"resolution_scale", settings.quality.scale},
@@ -87,6 +88,7 @@ Settings Decode(const Json& data) {
     const auto language = data.value("language", "en");
     Require(language == "en" || language == "zh-CN", "language");
     s.chinese = language == "zh-CN";
+    s.showFps = data.value("show_fps", false);
     s.fullscreen = data.value("fullscreen", false);
     s.ultrawide = data.value("ultrawide", false);
     Number(data, "resolution_scale", s.quality.scale, 1, 8);

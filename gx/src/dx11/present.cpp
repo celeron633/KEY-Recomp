@@ -172,6 +172,7 @@ void D3D11Renderer::Present() {
         gpu.BindTargets();
     }
     if (gpu.motionTarget) gpu.ResetMotion();
-    Check(impl_->swap->Present(impl_->syncInterval, 0), "Present GX display copy");
+    Check(gpu.swap->Present(gpu.syncInterval, 0), "Present GX display copy");
+    ++gpu.stats.presentations;
 }
 }

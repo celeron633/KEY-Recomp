@@ -20,7 +20,7 @@ python tools/build/build.py "D:\Games\Kirby.wbfs"
 
 ## 本地游戏构建
 
-`game` 预设面向 Windows 10 及以上的 x64 主机，使用硬件 D3D11 设备。首次配置会从 GitHub 下载 [SDL 3.4.10](../../runtime/game/input/CMakeLists.txt)、[Dear ImGui 1.92.5 和 nlohmann/json 3.12.0](../../runtime/game/osd/CMakeLists.txt)，核对 SHA-256 后静态构建，无需另放 SDL3.dll。`verify` 预设无需下载这些依赖。游戏构建使用本地解包数据和仓库随附的映射。
+`game` 预设面向 Windows 10 及以上的 x64 主机，使用硬件 D3D11 设备。首次配置会从 GitHub 下载 [SDL 3.4.10](../../runtime/game/input/CMakeLists.txt)、[Dear ImGui 1.92.5](../../runtime/game/ui/CMakeLists.txt) 和 [nlohmann/json 3.12.0](../../runtime/game/osd/CMakeLists.txt)，核对 SHA-256 后静态构建，无需另放 SDL3.dll。`verify` 预设无需下载这些依赖。游戏构建使用本地解包数据和仓库随附的映射。
 
 | 路径 | 输入 |
 | --- | --- |

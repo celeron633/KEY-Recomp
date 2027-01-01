@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "overlay.h"
 #include <imgui.h>
-#include <backends/imgui_impl_dx11.h>
-#include <d3d11.h>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -35,10 +33,7 @@ MotionSettings Merge(MotionSettings saved, const MotionSettings& active, const M
 Overlay::Overlay(GamepadInput& input, Settings& current, const Settings& disk, std::filesystem::path path, bool error)
     : gamepad(input), active(current), runningQuality(current.quality), saved(disk), file(std::move(path)),
       loadError(error) {
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
     auto& io = ImGui::GetIO();
-    io.IniFilename = io.LogFilename = nullptr;
     wchar_t windows[MAX_PATH]{};
     GetWindowsDirectoryW(windows, MAX_PATH);
     const auto fonts = std::filesystem::path(windows) / "Fonts";
@@ -53,8 +48,6 @@ Overlay::Overlay(GamepadInput& input, Settings& current, const Settings& disk, s
 
 Overlay::~Overlay() {
     gamepad.EndPreview();
-    if (initialized) ImGui_ImplDX11_Shutdown();
-    ImGui::DestroyContext();
 }
 
 bool Overlay::Chord(const PadSample& pad) {
@@ -194,8 +187,10 @@ void Overlay::Change(int direction) {
     status = Status::None;
     const auto step = direction ? direction : 1;
     if (tab == Basic) {
-        if (row == 0)
+        if (row == MasterVolume)
             draft.volume = std::clamp(draft.volume + step, 0, 100);
+        else if (row == ShowFps)
+            draft.showFps = !draft.showFps;
         else if (cjk)
             draft.chinese = !draft.chinese;
         else
@@ -463,21 +458,8 @@ void Overlay::Tick() {
     if (open && tab == Motion) Preview(pad, dt);
 }
 
-void Overlay::Draw(ID3D11DeviceContext* context, unsigned w, unsigned h, gx::PresentationInfo info) {
+void Overlay::Draw(gx::PresentationInfo info) {
     presentation = info;
-    if (!initialized) {
-        ID3D11Device* device = nullptr;
-        context->GetDevice(&device);
-        initialized = ImGui_ImplDX11_Init(device, context);
-        device->Release();
-        if (!initialized) throw std::runtime_error("Cannot initialize OSD renderer");
-    }
-    auto& io = ImGui::GetIO();
-    io.DisplaySize = {float(w), float(h)};
-    ImGui_ImplDX11_NewFrame();
-    ImGui::NewFrame();
     if (open) Layout();
-    ImGui::Render();
-    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 }
 }

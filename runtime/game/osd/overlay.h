@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <bitset>
 #include <chrono>
+#include <optional>
 
 namespace key::runtime {
 class Overlay {
@@ -20,11 +21,12 @@ public:
     bool Fsr1Enabled() const { return open ? draft.fsr1 : active.fsr1; }
     gx::DlssMode Dlss() const { return open ? draft.dlss : active.dlss; }
     bool GeometryMotion() const { return open ? draft.geometryMotion : active.geometryMotion; }
-    void Draw(ID3D11DeviceContext*, unsigned width, unsigned height, gx::PresentationInfo info);
+    void Draw(gx::PresentationInfo info);
     static bool Chord(const PadSample& pad);
 
 private:
     enum Tab { Basic, Graphics, Bindings, Motion, TabCount };
+    enum BasicRow { MasterVolume, Language, ShowFps, BasicRows };
     enum GraphicsRow { Fullscreen, Resolution, AntiAliasing, Fsr1, Nvidia, Vectors, Ultrawide, GraphicsRows };
     enum MotionRow {
         Controller,
@@ -55,7 +57,7 @@ private:
     }
     Settings saved, draft;
     std::filesystem::path file;
-    bool loadError{}, open{}, focused = true, releasing{}, mouseDown{}, altEnter{}, initialized{}, cjk{};
+    bool loadError{}, open{}, focused = true, releasing{}, mouseDown{}, altEnter{}, cjk{};
     std::bitset<256> held;
     uint64_t previous{}, blocked{};
     uint32_t device{};
@@ -75,7 +77,7 @@ private:
 
     const char* T(const char* en, const char* zh) const { return draft.chinese && cjk ? zh : en; }
     int RowCount() const {
-        constexpr int counts[]{2, GraphicsRows, int(Actions.size()) + 2, MotionRows};
+        constexpr int counts[]{BasicRows, GraphicsRows, int(Actions.size()) + 2, MotionRows};
         return counts[tab];
     }
     void Open();

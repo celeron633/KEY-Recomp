@@ -62,6 +62,7 @@ Window::~Window() {
 
 void Window::Open(GamepadInput& pad, Settings& active, const Settings& disk, const std::filesystem::path& file,
                   bool loadError) {
+    ui.emplace();
     menu.emplace(pad, active, disk, file, loadError);
     WNDCLASSW wc{};
     wc.lpfnWndProc = WindowProc;
@@ -129,10 +130,21 @@ bool Window::Pump() {
 bool Window::Frame(gx::D3D11Renderer& renderer, AudioOutput& audio, const Settings& active) {
     menu->Tick();
     renderer.SetFsr1(menu->Fsr1Enabled());
-    if (visible != menu->Visible()) {
-        visible = menu->Visible();
-        if (visible)
-            renderer.SetOverlay([this,&renderer](auto... args) { menu->Draw(args...,renderer.Presentation()); });
+    const bool visible = menu->Visible();
+    if (active.showFps && !visible)
+        fps.Update(renderer.Stats().presentations, FpsCounter::Clock::now());
+    else
+        fps = {};
+    const bool drawOverlay = visible || active.showFps;
+    if (overlayEnabled != drawOverlay) {
+        overlayEnabled = drawOverlay;
+        if (overlayEnabled)
+            renderer.SetOverlay([this, &renderer](auto* context, unsigned w, unsigned h) {
+                ui->Begin(context, w, h);
+                if (menu->Visible()) menu->Draw(renderer.Presentation());
+                else fps.Draw();
+                ui->End();
+            });
         else
             renderer.SetOverlay({});
     }

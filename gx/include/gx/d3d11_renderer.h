@@ -48,6 +48,7 @@ struct DrawProfile;
 struct RendererStats {
     uint64_t draws{}, uploads{}, uploadBytes{};
     uint64_t dlssFrames{}, dlaaFrames{}; // DLAA is a subset of successful Streamline frames.
+    uint64_t presentations{};
 };
 enum class CullMode : uint32_t { None, Back, Front, All };
 enum class TriangleTopology { List, Strip, Fan };
